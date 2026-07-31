@@ -1,0 +1,4 @@
+# Prevent this folder from ever being served directly, even if someone
+# requests /config/supabase.php by URL. PHP files included by other
+# scripts are unaffected -- this only blocks direct HTTP access.
+Require all denied
