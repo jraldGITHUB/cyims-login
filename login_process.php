@@ -92,7 +92,7 @@ if (($profile['status'] ?? 'inactive') !== 'active') {
 
 $destination = match ($profile['role'] ?? null) {
     'focal_person' => '/dashboard/focal.php',
-    'mswdo_head' => '/dashboard/head.php',
+    'head' => '/dashboard/head.php',
     default => null,
 };
 

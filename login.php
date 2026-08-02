@@ -10,7 +10,7 @@ if (session_status() === PHP_SESSION_NONE) {
 // Already signed in? Send them straight to their dashboard instead of
 // showing the login form again.
 if (!empty($_SESSION['user']['role'])) {
-    $target = $_SESSION['user']['role'] === 'mswdo_head' ? '/dashboard/head.php' : '/dashboard/focal.php';
+    $target = $_SESSION['user']['role'] === 'head' ? '/dashboard/head.php' : '/dashboard/focal.php';
     header('Location: ' . BASE_URL . $target);
     exit;
 }
