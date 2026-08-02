@@ -12,7 +12,7 @@ require_once __DIR__ . '/../config/app.php';
  *   require_role(['focal_person']);
  *
  * A page both roles may see would instead call:
- *   require_role(['focal_person', 'mswdo_head']);
+ *   require_role(['focal_person', 'head']);
  */
 
 if (session_status() === PHP_SESSION_NONE) {
@@ -21,7 +21,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 /**
  * @param array<string> $allowedRoles Roles permitted on the calling page,
- *                                     e.g. ['focal_person'] or ['mswdo_head']
+ *                                     e.g. ['focal_person'] or ['head']
  */
 function require_role(array $allowedRoles): void
 {

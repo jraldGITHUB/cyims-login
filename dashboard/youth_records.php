@@ -1,0 +1,328 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../config/app.php';
+require_once __DIR__ . '/../includes/session_guard.php';
+require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/dashboard_layout.php';
+
+require_role(['focal_person', 'head']);
+
+$accessToken = $_SESSION['user']['access_token'] ?? '';
+$userName = $_SESSION['user']['name'] ?? 'Staff';
+$userRole = $_SESSION['user']['role'] ?? 'focal_person';
+$isHead = $userRole === 'head';
+$isFocal = !$isHead;
+
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$csrfToken = $_SESSION['csrf_token'];
+
+$flashError = $_SESSION['flash_error'] ?? null;
+$flashSuccess = $_SESSION['flash_success'] ?? null;
+unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+
+// Repopulated after a failed add/edit so the person doesn't retype everything.
+$oldInput = $_SESSION['old_youth_input'] ?? null;
+unset($_SESSION['old_youth_input']);
+
+// ---- Filters, all in the URL so they're bookmarkable/shareable ----
+$search = trim((string) ($_GET['search'] ?? ''));
+$filterBarangay = trim((string) ($_GET['barangay'] ?? ''));
+$filterCategory = trim((string) ($_GET['category'] ?? ''));
+$filterEmployment = trim((string) ($_GET['employment_status'] ?? ''));
+$page = max(1, (int) ($_GET['page'] ?? 1));
+$perPage = 12;
+
+// ---- Load every record once. Fine at municipal scale (hundreds of
+// rows); if this ever grows into the tens of thousands, swap this for
+// server-side filtering via PostgREST query params + a get_youth_count()
+// RPC instead of filtering/paging in PHP. ----
+$connectionError = null;
+$allResult = supabase_select(
+    $accessToken,
+    'youth_records',
+    'select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,created_at&order=created_at.asc'
+);
+$allRecords = $allResult['rows'];
+if (!$allResult['ok']) {
+    $connectionError = $allResult['error'];
+}
+
+// Friendly display ID, stable across the full (unfiltered) creation order.
+foreach ($allRecords as $i => &$row) {
+    $year = !empty($row['created_at']) ? date('Y', (int) strtotime((string) $row['created_at'])) : date('Y');
+    $row['display_id'] = 'YTH-' . $year . '-' . str_pad((string) ($i + 1), 3, '0', STR_PAD_LEFT);
+}
+unset($row);
+
+$barangayOptions = array_values(array_unique(array_filter(array_map(
+    static fn(array $r): string => (string) ($r['barangay'] ?? ''),
+    $allRecords
+))));
+sort($barangayOptions);
+
+// ---- Filter + search in PHP ----
+$filtered = array_values(array_filter($allRecords, static function (array $r) use ($search, $filterBarangay, $filterCategory, $filterEmployment): bool {
+    if ($search !== '') {
+        $haystack = strtolower(($r['full_name'] ?? '') . ' ' . ($r['barangay'] ?? '') . ' ' . ($r['display_id'] ?? ''));
+        if (strpos($haystack, strtolower($search)) === false) {
+            return false;
+        }
+    }
+    if ($filterBarangay !== '' && ($r['barangay'] ?? '') !== $filterBarangay) {
+        return false;
+    }
+    if ($filterCategory !== '' && ($r['category'] ?? '') !== $filterCategory) {
+        return false;
+    }
+    if ($filterEmployment !== '' && ($r['employment_status'] ?? '') !== $filterEmployment) {
+        return false;
+    }
+    return true;
+}));
+
+// Newest additions first.
+$filtered = array_reverse($filtered);
+
+$totalFound = count($filtered);
+$totalPages = max(1, (int) ceil($totalFound / $perPage));
+$page = min($page, $totalPages);
+$pageRecords = array_slice($filtered, ($page - 1) * $perPage, $perPage);
+
+// ---- Add/edit modal state ----
+$editId = (string) ($_GET['edit'] ?? '');
+$editRecord = null;
+if ($editId !== '') {
+    foreach ($allRecords as $r) {
+        if ($r['id'] === $editId) {
+            $editRecord = $r;
+            break;
+        }
+    }
+}
+$showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldInput !== null);
+$modalTitle = $editId !== '' ? 'Edit youth record' : 'Add youth record';
+
+// Values to prefill the form with: failed-submit input takes priority,
+// then an existing record being edited, then blank defaults.
+$formValues = $oldInput ?? $editRecord ?? [
+    'full_name' => '', 'barangay' => '', 'age' => '', 'sex' => '',
+    'category' => '', 'employment_status' => 'Unemployed',
+    'skills' => '', 'interests' => '',
+];
+
+function qs(array $overrides = []): string
+{
+    $params = array_merge($_GET, $overrides);
+    unset($params['add'], $params['edit']);
+    $params = array_filter($params, static fn($v) => $v !== '' && $v !== null);
+    return htmlspecialchars('?' . http_build_query($params));
+}
+
+$activeNav = 'youth_records';
+$recordsSubtitle = (int) $totalFound . ' record' . ($totalFound === 1 ? '' : 's') . ' found';
+dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboard/youth_records.css']);
+?>
+
+      <?php if ($connectionError): ?>
+        <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
+          <p style="margin:0; font-size:0.85rem; color:#a90f21;">
+            <strong>Showing partial or empty data.</strong>
+            Couldn't reach Supabase: <?= htmlspecialchars($connectionError) ?>.
+          </p>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($flashSuccess): ?>
+        <div class="panel" style="border-color:#bfe0c8; background:#eaf3ec; margin-bottom:1.5rem;">
+          <p style="margin:0; font-size:0.85rem; color:#2f6b46;"><?= htmlspecialchars($flashSuccess) ?></p>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($flashError && !$showModal): ?>
+        <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
+          <p style="margin:0; font-size:0.85rem; color:#a90f21;"><?= htmlspecialchars($flashError) ?></p>
+        </div>
+      <?php endif; ?>
+
+      <div class="panel yr-filters-panel">
+        <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
+          <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, or barangay…" class="yr-search">
+
+          <select name="barangay">
+            <option value="">All barangays</option>
+            <?php foreach ($barangayOptions as $b): ?>
+              <option value="<?= htmlspecialchars($b) ?>" <?= $filterBarangay === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
+            <?php endforeach; ?>
+          </select>
+
+          <select name="category">
+            <option value="">ISY / OSY</option>
+            <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
+            <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
+          </select>
+
+          <select name="employment_status">
+            <option value="">Any employment status</option>
+            <option value="Employed" <?= $filterEmployment === 'Employed' ? 'selected' : '' ?>>Employed</option>
+            <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+          </select>
+
+          <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
+          <?php if ($search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== ''): ?>
+            <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
+          <?php endif; ?>
+        </form>
+
+        <?php if ($isFocal): ?>
+          <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
+        <?php endif; ?>
+      </div>
+
+      <div class="panel yr-table-panel">
+        <?php if (empty($pageRecords)): ?>
+          <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">
+            <?= $totalFound === 0 && $search === '' && $filterBarangay === '' && $filterCategory === '' && $filterEmployment === ''
+                ? ($isFocal ? 'No youth records yet. Click "+ Add Youth" to encode the first one.' : 'No youth records yet.')
+                : 'No records match your search or filters.' ?>
+          </p>
+        <?php else: ?>
+          <div class="yr-table-scroll">
+            <table class="yr-table">
+              <thead>
+                <tr>
+                  <th>Youth ID</th>
+                  <th>Full Name</th>
+                  <th>Age / Sex</th>
+                  <th>Barangay</th>
+                  <th>Classification</th>
+                  <th>Employment</th>
+                  <th>Skills</th>
+                  <?php if ($isFocal): ?><th></th><?php endif; ?>
+                </tr>
+              </thead>
+              <tbody>
+                <?php foreach ($pageRecords as $r): ?>
+                  <tr>
+                    <td class="yr-id"><?= htmlspecialchars($r['display_id']) ?></td>
+                    <td><span class="yr-name"><?= htmlspecialchars($r['full_name']) ?></span></td>
+                    <td><?= (int) $r['age'] ?> yrs · <?= htmlspecialchars($r['sex'] ?? '—') ?></td>
+                    <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
+                    <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($r['category']) ?></span></td>
+                    <td><span class="pill <?= $r['employment_status'] === 'Employed' ? 'blue' : 'gold' ?>"><?= htmlspecialchars($r['employment_status']) ?></span></td>
+                    <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
+                    <?php if ($isFocal): ?>
+                    <td class="yr-actions">
+                      <a class="yr-icon-btn" title="Edit" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?edit=<?= urlencode($r['id']) ?><?= '&' . ltrim(qs(), '?') ?>">
+                        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5l3 3-9 9-3.5.5.5-3.5z"/></svg>
+                      </a>
+                      <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_delete.php" onsubmit="return confirm('Delete the record for <?= htmlspecialchars(addslashes($r['full_name'])) ?>? This can\'t be undone.');" style="display:inline;">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                        <input type="hidden" name="record_id" value="<?= htmlspecialchars($r['id']) ?>">
+                        <input type="hidden" name="full_name" value="<?= htmlspecialchars($r['full_name']) ?>">
+                        <button type="submit" class="yr-icon-btn yr-icon-btn-danger" title="Delete">
+                          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M8 6V4.5a1 1 0 011-1h2a1 1 0 011 1V6M6 6l.6 9.4a1 1 0 001 .9h4.8a1 1 0 001-.9L14 6"/></svg>
+                        </button>
+                      </form>
+                    </td>
+                    <?php endif; ?>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+
+          <?php if ($totalPages > 1): ?>
+            <div class="yr-pagination">
+              <?php for ($p = 1; $p <= $totalPages; $p++): ?>
+                <a class="yr-page-link <?= $p === $page ? 'is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs(['page' => $p]) ?>"><?= $p ?></a>
+              <?php endfor; ?>
+            </div>
+          <?php endif; ?>
+        <?php endif; ?>
+      </div>
+
+<?php dashboard_footer(); ?>
+
+<!-- Add / Edit modal -->
+<div class="yr-modal-backdrop <?= $showModal ? 'is-open' : '' ?>" id="yr-modal-backdrop">
+  <div class="yr-modal">
+    <div class="yr-modal-head">
+      <h2><?= htmlspecialchars($modalTitle) ?></h2>
+      <a class="yr-modal-close" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">✕</a>
+    </div>
+
+    <?php if ($flashError && $showModal): ?>
+      <div class="yr-modal-error"><?= htmlspecialchars($flashError) ?></div>
+    <?php endif; ?>
+
+    <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_save.php" class="yr-form">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+      <input type="hidden" name="record_id" value="<?= htmlspecialchars($editId) ?>">
+
+      <div class="yr-form-row">
+        <label>Full name
+          <input type="text" name="full_name" required value="<?= htmlspecialchars((string) ($formValues['full_name'] ?? '')) ?>">
+        </label>
+      </div>
+
+      <div class="yr-form-row yr-form-grid">
+        <label>Age
+          <input type="number" name="age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
+        </label>
+        <label>Sex
+          <select name="sex" required>
+            <option value="">Select…</option>
+            <option value="Male" <?= ($formValues['sex'] ?? '') === 'Male' ? 'selected' : '' ?>>Male</option>
+            <option value="Female" <?= ($formValues['sex'] ?? '') === 'Female' ? 'selected' : '' ?>>Female</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Barangay
+          <input type="text" name="barangay" value="<?= htmlspecialchars((string) ($formValues['barangay'] ?? '')) ?>">
+        </label>
+      </div>
+
+      <div class="yr-form-row yr-form-grid">
+        <label>Classification
+          <select name="category" required>
+            <option value="">Select…</option>
+            <option value="ISY" <?= ($formValues['category'] ?? '') === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
+            <option value="OSY" <?= ($formValues['category'] ?? '') === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
+          </select>
+        </label>
+        <label>Employment status
+          <select name="employment_status" required>
+            <option value="Unemployed" <?= ($formValues['employment_status'] ?? 'Unemployed') === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+            <option value="Employed" <?= ($formValues['employment_status'] ?? '') === 'Employed' ? 'selected' : '' ?>>Employed</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Skills
+          <textarea name="skills" rows="2" placeholder="e.g. Carpentry, cooking, computer literacy"><?= htmlspecialchars((string) ($formValues['skills'] ?? '')) ?></textarea>
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Interests
+          <textarea name="interests" rows="2" placeholder="e.g. Interested in a livelihood or NC II training"><?= htmlspecialchars((string) ($formValues['interests'] ?? '')) ?></textarea>
+        </label>
+      </div>
+
+      <div class="yr-modal-actions">
+        <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">Cancel</a>
+        <button type="submit" class="yr-btn yr-btn-primary"><?= $editId !== '' ? 'Save changes' : 'Add youth' ?></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+</body>
+</html>
