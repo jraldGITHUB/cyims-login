@@ -28,6 +28,9 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 $oldInput = $_SESSION['old_youth_input'] ?? null;
 unset($_SESSION['old_youth_input']);
 
+$importSkipped = $_SESSION['import_skipped'] ?? null;
+unset($_SESSION['import_skipped']);
+
 // ---- Filters, all in the URL so they're bookmarkable/shareable ----
 $search = trim((string) ($_GET['search'] ?? ''));
 $filterBarangay = trim((string) ($_GET['barangay'] ?? ''));
@@ -104,6 +107,7 @@ if ($editId !== '') {
     }
 }
 $showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldInput !== null);
+$showImportModal = $isFocal && !empty($_GET['import']);
 $modalTitle = $editId !== '' ? 'Edit youth record' : 'Add youth record';
 
 // Values to prefill the form with: failed-submit input takes priority,
@@ -139,6 +143,17 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <?php if ($flashSuccess): ?>
         <div class="panel" style="border-color:#bfe0c8; background:#eaf3ec; margin-bottom:1.5rem;">
           <p style="margin:0; font-size:0.85rem; color:#2f6b46;"><?= htmlspecialchars($flashSuccess) ?></p>
+        </div>
+      <?php endif; ?>
+
+      <?php if (!empty($importSkipped)): ?>
+        <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
+          <p style="margin:0 0 0.5rem; font-size:0.85rem; font-weight:700; color:#8a6d00;">Rows skipped during import:</p>
+          <ul style="margin:0; padding-left:1.2rem; font-size:0.8rem; color:#5b6472;">
+            <?php foreach ($importSkipped as $line): ?>
+              <li><?= htmlspecialchars($line) ?></li>
+            <?php endforeach; ?>
+          </ul>
         </div>
       <?php endif; ?>
 
@@ -178,6 +193,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </form>
 
         <?php if ($isFocal): ?>
+          <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
           <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
         <?php endif; ?>
       </div>
@@ -319,6 +335,48 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="yr-modal-actions">
         <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">Cancel</a>
         <button type="submit" class="yr-btn yr-btn-primary"><?= $editId !== '' ? 'Save changes' : 'Add youth' ?></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Import spreadsheet modal -->
+<div class="yr-modal-backdrop <?= $showImportModal ? 'is-open' : '' ?>" id="yr-import-modal-backdrop">
+  <div class="yr-modal">
+    <div class="yr-modal-head">
+      <h2>Import spreadsheet</h2>
+      <a class="yr-modal-close" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">✕</a>
+    </div>
+
+    <?php if ($flashError && $showImportModal): ?>
+      <div class="yr-modal-error"><?= htmlspecialchars($flashError) ?></div>
+    <?php endif; ?>
+
+    <p style="font-size:0.82rem; color:var(--ink-500); margin:0 0 1rem;">
+      Upload a <strong>.csv</strong> file. Each row is checked against the same rules as the Add
+      Youth form — required fields, age 15–30, valid sex/classification/employment values — before
+      it's saved. Any row that doesn't match is skipped and listed for you afterward, nothing else
+      is silently dropped.
+      If your file is an Excel <code>.xlsx</code>, save it as CSV first
+      (<em>File → Save As → CSV</em>).
+    </p>
+
+    <p style="margin:0 0 1.1rem;">
+      <a href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_import_template.php" style="font-size:0.82rem; font-weight:600; color:var(--blue-700);">⭳ Download CSV template</a>
+    </p>
+
+    <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_import.php" enctype="multipart/form-data" class="yr-form">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+
+      <div class="yr-form-row">
+        <label>CSV file
+          <input type="file" name="csv_file" accept=".csv,text/csv" required>
+        </label>
+      </div>
+
+      <div class="yr-modal-actions">
+        <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">Cancel</a>
+        <button type="submit" class="yr-btn yr-btn-primary">Import</button>
       </div>
     </form>
   </div>
