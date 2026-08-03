@@ -121,7 +121,7 @@ $formValues = $oldInput ?? $editRecord ?? [
 function qs(array $overrides = []): string
 {
     $params = array_merge($_GET, $overrides);
-    unset($params['add'], $params['edit']);
+    unset($params['add'], $params['edit'], $params['import']);
     $params = array_filter($params, static fn($v) => $v !== '' && $v !== null);
     return htmlspecialchars('?' . http_build_query($params));
 }
@@ -165,37 +165,43 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
       <div class="panel yr-filters-panel">
         <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
-          <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, or barangay…" class="yr-search">
+          <div class="yr-filters-row1">
+            <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, or barangay…" class="yr-search">
 
-          <select name="barangay">
-            <option value="">All barangays</option>
-            <?php foreach ($barangayOptions as $b): ?>
-              <option value="<?= htmlspecialchars($b) ?>" <?= $filterBarangay === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
-            <?php endforeach; ?>
-          </select>
+            <?php if ($isFocal): ?>
+              <div class="yr-filters-actions">
+                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
+                <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
+              </div>
+            <?php endif; ?>
+          </div>
 
-          <select name="category">
-            <option value="">ISY / OSY</option>
-            <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
-            <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
-          </select>
+          <div class="yr-filters-row2">
+            <select name="barangay">
+              <option value="">All barangays</option>
+              <?php foreach ($barangayOptions as $b): ?>
+                <option value="<?= htmlspecialchars($b) ?>" <?= $filterBarangay === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
+              <?php endforeach; ?>
+            </select>
 
-          <select name="employment_status">
-            <option value="">Any employment status</option>
-            <option value="Employed" <?= $filterEmployment === 'Employed' ? 'selected' : '' ?>>Employed</option>
-            <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
-          </select>
+            <select name="category">
+              <option value="">ISY / OSY</option>
+              <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
+              <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
+            </select>
 
-          <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
-          <?php if ($search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== ''): ?>
-            <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
-          <?php endif; ?>
+            <select name="employment_status">
+              <option value="">Any employment status</option>
+              <option value="Employed" <?= $filterEmployment === 'Employed' ? 'selected' : '' ?>>Employed</option>
+              <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+            </select>
+
+            <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
+            <?php if ($search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== ''): ?>
+              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
+            <?php endif; ?>
+          </div>
         </form>
-
-        <?php if ($isFocal): ?>
-          <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
-          <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
-        <?php endif; ?>
       </div>
 
       <div class="panel yr-table-panel">

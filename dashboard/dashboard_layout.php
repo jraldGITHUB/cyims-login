@@ -59,6 +59,7 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
       <li><a class="nav-link<?= $activeNav === 'dashboard' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/<?= $isHead ? 'head' : 'focal' ?>.php">Dashboard</a></li>
       <li><a class="nav-link<?= $activeNav === 'youth_records' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Youth Records</a></li>
       <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">Training Programs <span class="nav-soon">Soon</span></a></li>
+      <li><a class="nav-link<?= $activeNav === 'recommend' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_recommend.php">Recommendations</a></li>
       <?php if ($isHead): ?>
       <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">Staff Accounts <span class="nav-soon">Soon</span></a></li>
       <?php endif; ?>
@@ -109,4 +110,4 @@ function dashboard_footer(): void
   </div>
 </div>
 <?php
-}   
+}
