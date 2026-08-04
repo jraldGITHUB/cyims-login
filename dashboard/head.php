@@ -66,8 +66,11 @@ $activeNav = 'dashboard';
 dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Development Office');
 ?>
       <?php if ($connectionError): ?>
-        <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
-          <p style="margin:0; font-size:0.85rem; color:#a90f21;">
+        <div class="alert-banner" role="alert">
+          <span class="alert-icon" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l8.2 14.2a1 1 0 0 1-.87 1.5H2.67a1 1 0 0 1-.87-1.5L10 2.5z"/><line x1="10" y1="8" x2="10" y2="11.5"/><circle cx="10" cy="14.3" r="0.9" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <p>
             <strong>Showing partial or empty data.</strong>
             Couldn't reach Supabase or the dashboard schema isn't set up yet:
             <?= htmlspecialchars($connectionError) ?>.
@@ -204,7 +207,7 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
             <h2 style="font-size:0.95rem;">Recent activity</h2>
           </div>
           <?php if (empty($activity)): ?>
-            <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No activity logged yet.</p>
+            <p class="empty-state">No activity logged yet.</p>
           <?php else: ?>
             <ul class="activity-list">
               <?php foreach ($activity as $item): ?>
@@ -225,7 +228,7 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
             <h2 style="font-size:0.95rem;">MSWDO staff</h2>
           </div>
           <?php if (empty($staff)): ?>
-            <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No staff profiles found.</p>
+            <p class="empty-state">No staff profiles found.</p>
           <?php else: ?>
             <ul class="program-list">
               <?php foreach ($staff as $person): ?>

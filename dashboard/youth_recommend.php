@@ -23,7 +23,7 @@ $programName = trim((string) ($_GET['program'] ?? ''));
  */
 function gemini_generate(string $prompt): array
 {
-    if (GEMINI_API_KEY === '' || GEMINI_API_KEY === 'YOUR-GEMINI-API-KEY') {
+    if (GEMINI_API_KEY === '' || GEMINI_API_KEY === 'AQ.Ab8RN6KRmW7lmz5EvJOnMiqxRYMbXKSIc4Rj0cGsJ_kACpUO_Q') {
         return ['ok' => false, 'text' => '', 'error' => 'Gemini API key is not set. Edit config/gemini.php with your real key from https://aistudio.google.com/apikey.'];
     }
 
