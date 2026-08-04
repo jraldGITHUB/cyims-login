@@ -1,0 +1,238 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../config/app.php';
+require_once __DIR__ . '/../includes/session_guard.php';
+require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/dashboard_layout.php';
+
+require_role(['focal_person', 'head']);
+
+$accessToken = $_SESSION['user']['access_token'] ?? '';
+$userRole = $_SESSION['user']['role'] ?? 'focal_person';
+$isFocal = $userRole === 'focal_person';
+
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$csrfToken = $_SESSION['csrf_token'];
+
+$flashError = $_SESSION['flash_error'] ?? null;
+$flashSuccess = $_SESSION['flash_success'] ?? null;
+unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+
+$oldInput = $_SESSION['old_program_input'] ?? null;
+unset($_SESSION['old_program_input']);
+
+$search = trim((string) ($_GET['search'] ?? ''));
+$filterStatus = trim((string) ($_GET['status'] ?? ''));
+
+$connectionError = null;
+
+$allResult = supabase_select(
+    $accessToken, 'training_programs',
+    'select=id,name,description,status,slots,start_date,end_date,location,min_age,max_age,education_requirement,focus_skill&order=start_date.asc'
+);
+$allPrograms = $allResult['rows'];
+if (!$allResult['ok']) {
+    $connectionError = $allResult['error'];
+}
+
+// Real participant counts, from the view Phase 2 already built --
+// nothing invented here.
+$summaryResult = supabase_select($accessToken, 'training_participation_summary', 'select=program_name,total_enrolled,completion_rate_pct');
+$summaryByName = [];
+foreach ($summaryResult['rows'] ?? [] as $row) {
+    $summaryByName[$row['program_name']] = $row;
+}
+
+$filtered = array_values(array_filter($allPrograms, static function (array $p) use ($search, $filterStatus): bool {
+    if ($search !== '') {
+        $haystack = strtolower(($p['name'] ?? '') . ' ' . ($p['description'] ?? '') . ' ' . ($p['location'] ?? '') . ' ' . ($p['focus_skill'] ?? ''));
+        if (strpos($haystack, strtolower($search)) === false) {
+            return false;
+        }
+    }
+    if ($filterStatus !== '' && ($p['status'] ?? '') !== $filterStatus) {
+        return false;
+    }
+    return true;
+}));
+
+$editId = (string) ($_GET['edit'] ?? '');
+$editRecord = null;
+if ($editId !== '') {
+    foreach ($allPrograms as $p) {
+        if ($p['id'] === $editId) { $editRecord = $p; break; }
+    }
+}
+$showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldInput !== null);
+$modalTitle = $editId !== '' ? 'Edit training program' : 'Add training program';
+$formValues = $oldInput ?? $editRecord ?? [
+    'name' => '', 'description' => '', 'status' => 'Upcoming', 'slots' => '', 'start_date' => '',
+    'end_date' => '', 'location' => '', 'min_age' => '', 'max_age' => '', 'education_requirement' => '', 'focus_skill' => '',
+];
+
+function qs(array $overrides = []): string
+{
+    $params = array_merge($_GET, $overrides);
+    unset($params['add'], $params['edit']);
+    $params = array_filter($params, static fn($v) => $v !== '' && $v !== null);
+    return htmlspecialchars('?' . http_build_query($params));
+}
+
+$activeNav = 'training_programs';
+dashboard_header('training_programs', 'Training Programs', (int) count($filtered) . ' program' . (count($filtered) === 1 ? '' : 's'), ['/dashboard/training_programs.css']);
+?>
+
+<?php if ($connectionError): ?>
+  <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
+    <p style="margin:0; font-size:0.85rem; color:#a90f21;"><?= htmlspecialchars($connectionError) ?></p>
+  </div>
+<?php endif; ?>
+<?php if ($flashSuccess): ?>
+  <div class="panel" style="border-color:#bfe0c8; background:#eaf3ec; margin-bottom:1.5rem;">
+    <p style="margin:0; font-size:0.85rem; color:#2f6b46;"><?= htmlspecialchars($flashSuccess) ?></p>
+  </div>
+<?php endif; ?>
+<?php if ($flashError && !$showModal): ?>
+  <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
+    <p style="margin:0; font-size:0.85rem; color:#a90f21;"><?= htmlspecialchars($flashError) ?></p>
+  </div>
+<?php endif; ?>
+
+<div class="panel yr-filters-panel">
+  <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">
+    <div class="yr-filters-row1">
+      <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search programs…" class="yr-search">
+      <?php if ($isFocal): ?>
+        <div class="yr-filters-actions">
+          <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?add=1<?= $search !== '' || $filterStatus !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Program</a>
+        </div>
+      <?php endif; ?>
+    </div>
+    <div class="yr-filters-row2">
+      <select name="status">
+        <option value="">All statuses</option>
+        <option value="Upcoming" <?= $filterStatus === 'Upcoming' ? 'selected' : '' ?>>Upcoming</option>
+        <option value="Active" <?= $filterStatus === 'Active' ? 'selected' : '' ?>>Active</option>
+        <option value="Completed" <?= $filterStatus === 'Completed' ? 'selected' : '' ?>>Completed</option>
+      </select>
+      <button type="submit" class="yr-btn yr-btn-outline">Apply</button>
+      <?php if ($search !== '' || $filterStatus !== ''): ?>
+        <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">Clear</a>
+      <?php endif; ?>
+    </div>
+  </form>
+</div>
+
+<?php if (empty($filtered)): ?>
+  <div class="panel"><div class="empty-state"><p><?= empty($allPrograms) ? 'No training programs yet.' : 'No programs match your search or filter.' ?></p></div></div>
+<?php else: ?>
+  <div class="tp-grid">
+    <?php foreach ($filtered as $p): ?>
+      <?php
+        $summary = $summaryByName[$p['name']] ?? null;
+        $enrolled = $summary['total_enrolled'] ?? 0;
+        $slots = (int) $p['slots'];
+        $pct = $slots > 0 ? min(100, round($enrolled / $slots * 100)) : 0;
+      ?>
+      <div class="tp-card">
+        <div class="tp-card-top">
+          <span class="pill <?= $p['status'] === 'Active' ? 'blue' : ($p['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($p['status']) ?></span>
+          <?php if ($isFocal): ?>
+            <div class="tp-card-actions">
+              <a class="yr-icon-btn" title="Edit" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?edit=<?= urlencode($p['id']) ?><?= '&' . ltrim(qs(), '?') ?>">
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5l3 3-9 9-3.5.5.5-3.5z"/></svg>
+              </a>
+              <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_program_delete.php" onsubmit="return confirm('Delete <?= htmlspecialchars(addslashes($p['name'])) ?>? This can\'t be undone.');" style="display:inline;">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                <input type="hidden" name="program_id" value="<?= htmlspecialchars($p['id']) ?>">
+                <input type="hidden" name="name" value="<?= htmlspecialchars($p['name']) ?>">
+                <button type="submit" class="yr-icon-btn yr-icon-btn-danger" title="Delete">
+                  <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M8 6V4.5a1 1 0 011-1h2a1 1 0 011 1V6M6 6l.6 9.4a1 1 0 001 .9h4.8a1 1 0 001-.9L14 6"/></svg>
+                </button>
+              </form>
+            </div>
+          <?php endif; ?>
+        </div>
+
+        <p class="tp-name"><?= htmlspecialchars($p['name']) ?></p>
+        <?php if (!empty($p['description'])): ?><p class="tp-desc"><?= htmlspecialchars($p['description']) ?></p><?php endif; ?>
+
+        <div class="tp-meta-grid">
+          <?php if (!empty($p['start_date'])): ?>
+            <div><span class="tp-meta-label">Duration</span><span class="tp-meta-value"><?= htmlspecialchars(date('M j, Y', (int) strtotime($p['start_date']))) ?><?= !empty($p['end_date']) ? ' – ' . htmlspecialchars(date('M j, Y', (int) strtotime($p['end_date']))) : '' ?></span></div>
+          <?php endif; ?>
+          <?php if (!empty($p['location'])): ?>
+            <div><span class="tp-meta-label">Location</span><span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span></div>
+          <?php endif; ?>
+          <?php if (!empty($p['min_age']) || !empty($p['max_age'])): ?>
+            <div><span class="tp-meta-label">Age range</span><span class="tp-meta-value"><?= (int) ($p['min_age'] ?? 15) ?>–<?= (int) ($p['max_age'] ?? 30) ?> yrs</span></div>
+          <?php endif; ?>
+          <?php if (!empty($p['education_requirement'])): ?>
+            <div><span class="tp-meta-label">Education</span><span class="tp-meta-value"><?= htmlspecialchars($p['education_requirement']) ?></span></div>
+          <?php endif; ?>
+        </div>
+
+        <?php if (!empty($p['focus_skill'])): ?><span class="tag-chip"><?= htmlspecialchars($p['focus_skill']) ?></span><?php endif; ?>
+
+        <div class="tp-progress">
+          <div class="tp-progress-head"><span>Participants</span><span><?= (int) $enrolled ?> / <?= $slots ?></span></div>
+          <div class="tp-progress-track"><div class="tp-progress-fill" style="width: <?= $pct ?>%;"></div></div>
+        </div>
+      </div>
+    <?php endforeach; ?>
+  </div>
+<?php endif; ?>
+
+<!-- Add / Edit modal -->
+<div class="yr-modal-backdrop <?= $showModal ? 'is-open' : '' ?>">
+  <div class="yr-modal">
+    <div class="yr-modal-head">
+      <h2><?= htmlspecialchars($modalTitle) ?></h2>
+      <a class="yr-modal-close" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php<?= qs() ?>">✕</a>
+    </div>
+    <?php if ($flashError && $showModal): ?><div class="yr-modal-error"><?= htmlspecialchars($flashError) ?></div><?php endif; ?>
+
+    <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_program_save.php" class="yr-form">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+      <input type="hidden" name="program_id" value="<?= htmlspecialchars($editId) ?>">
+
+      <div class="yr-form-row"><label>Program name<input type="text" name="name" required value="<?= htmlspecialchars((string) ($formValues['name'] ?? '')) ?>"></label></div>
+      <div class="yr-form-row"><label>Description<textarea name="description" rows="2"><?= htmlspecialchars((string) ($formValues['description'] ?? '')) ?></textarea></label></div>
+
+      <div class="yr-form-row yr-form-grid">
+        <label>Status<select name="status" required>
+          <option value="Upcoming" <?= ($formValues['status'] ?? '') === 'Upcoming' ? 'selected' : '' ?>>Upcoming</option>
+          <option value="Active" <?= ($formValues['status'] ?? '') === 'Active' ? 'selected' : '' ?>>Active</option>
+          <option value="Completed" <?= ($formValues['status'] ?? '') === 'Completed' ? 'selected' : '' ?>>Completed</option>
+        </select></label>
+        <label>Slots<input type="number" name="slots" min="0" required value="<?= htmlspecialchars((string) ($formValues['slots'] ?? '')) ?>"></label>
+      </div>
+
+      <div class="yr-form-row yr-form-grid">
+        <label>Start date<input type="date" name="start_date" value="<?= htmlspecialchars((string) ($formValues['start_date'] ?? '')) ?>"></label>
+        <label>End date<input type="date" name="end_date" value="<?= htmlspecialchars((string) ($formValues['end_date'] ?? '')) ?>"></label>
+      </div>
+
+      <div class="yr-form-row"><label>Location<input type="text" name="location" value="<?= htmlspecialchars((string) ($formValues['location'] ?? '')) ?>"></label></div>
+
+      <div class="yr-form-row yr-form-grid">
+        <label>Min age<input type="number" name="min_age" min="0" value="<?= htmlspecialchars((string) ($formValues['min_age'] ?? '')) ?>"></label>
+        <label>Max age<input type="number" name="max_age" min="0" value="<?= htmlspecialchars((string) ($formValues['max_age'] ?? '')) ?>"></label>
+      </div>
+
+      <div class="yr-form-row"><label>Education requirement<input type="text" name="education_requirement" placeholder="e.g. Senior High" value="<?= htmlspecialchars((string) ($formValues['education_requirement'] ?? '')) ?>"></label></div>
+      <div class="yr-form-row"><label>Focus skill tag<input type="text" name="focus_skill" placeholder="e.g. Electrical Wiring" value="<?= htmlspecialchars((string) ($formValues['focus_skill'] ?? '')) ?>"></label></div>
+
+      <div class="yr-modal-actions">
+        <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php<?= qs() ?>">Cancel</a>
+        <button type="submit" class="yr-btn yr-btn-primary"><?= $editId !== '' ? 'Save changes' : 'Add program' ?></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+</body>
+</html>
