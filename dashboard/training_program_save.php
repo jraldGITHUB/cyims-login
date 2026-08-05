@@ -48,7 +48,7 @@ $focusSkill = trim((string) ($_POST['focus_skill'] ?? ''));
 if ($name === '') {
     tp_fail('Program name is required.', $oldInput, $programId);
 }
-if (!in_array($status, ['Upcoming', 'Active', 'Completed'], true)) {
+if (!in_array($status, ['Upcoming', 'Active', 'Completed', 'Inactive'], true)) {
     tp_fail('Please select a valid status.', $oldInput, $programId);
 }
 if ($slotsRaw === '' || $slots < 0) {

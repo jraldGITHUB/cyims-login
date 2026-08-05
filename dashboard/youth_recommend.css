@@ -1,57 +1,20 @@
 /*
-  Recommendations page -- mode tabs, youth/program profile card, and
-  ranked match result cards. Loaded after dashboard.css, reuses its
-  :root tokens.
+  Recommendations page -- program picker, profile card, and ranked
+  match result table. Loaded after dashboard.css, reuses its :root
+  tokens.
 */
 
-/* ---------- Mode tabs ---------- */
-
-.rec-mode-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.85rem;
-  margin-bottom: 1.25rem;
-}
-
-.rec-mode-tab {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 1rem 1.15rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--white);
-  text-decoration: none;
-  color: var(--ink-900);
-}
-
-.rec-mode-tab:hover {
-  border-color: var(--blue-500);
-}
-
-.rec-mode-tab strong {
-  font-family: var(--font-display);
-  font-style: italic;
-  font-size: 1rem;
-  font-weight: 560;
-  color: var(--blue-900);
-}
-
-.rec-mode-tab span {
-  font-size: 0.78rem;
-  color: var(--ink-500);
-}
-
-.rec-mode-tab.is-active {
-  background: var(--blue-50);
-  border-color: var(--blue-500);
-}
-
-.rec-mode-tab.is-active strong {
-  color: var(--blue-700);
-}
-
 /* ---------- Picker form ---------- */
+
+.rec-picker-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.rec-picker-row select {
+  flex: 1;
+}
 
 .rec-picker-form select {
   width: 100%;
@@ -204,8 +167,9 @@
 }
 
 @media (max-width: 640px) {
-  .rec-mode-tabs {
-    grid-template-columns: 1fr;
+  .rec-picker-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .rec-result-head {

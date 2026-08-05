@@ -59,7 +59,7 @@ unset($_SESSION['old_email']);
       </div>
 
       <h1></h1>
-      <p>  One record per youth, one place to plan their next skills or livelihood training.</p>
+      
     </div>
 
     <p class="brand-footer">

@@ -39,7 +39,11 @@ if (!$allResult['ok']) {
 }
 
 // Real participant counts, from the view Phase 2 already built --
-// nothing invented here.
+// nothing invented here. This also doubles as the source of truth for
+// whether a program has actually been implemented (i.e. someone has
+// ever actually enrolled), independent of whatever status label it
+// currently carries -- a "Completed" program with zero enrollments is
+// a data-entry red flag, and this makes that visible.
 $summaryResult = supabase_select($accessToken, 'training_participation_summary', 'select=program_name,total_enrolled,completion_rate_pct');
 $summaryByName = [];
 foreach ($summaryResult['rows'] ?? [] as $row) {
@@ -73,6 +77,9 @@ $formValues = $oldInput ?? $editRecord ?? [
     'end_date' => '', 'location' => '', 'min_age' => '', 'max_age' => '', 'education_requirement' => '', 'focus_skill' => '',
 ];
 
+// Status -> pill color + card accent, one place so the two never drift apart.
+$statusColors = ['Upcoming' => 'gold', 'Active' => 'blue', 'Completed' => 'green', 'Inactive' => 'gray'];
+
 function qs(array $overrides = []): string
 {
     $params = array_merge($_GET, $overrides);
@@ -104,7 +111,10 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 <div class="panel yr-filters-panel">
   <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">
     <div class="yr-filters-row1">
-      <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search programs…" class="yr-search">
+      <div class="tp-search-wrap">
+        <svg class="tp-search-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M17 17l-4-4"/></svg>
+        <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search programs…" class="yr-search tp-search-input">
+      </div>
       <?php if ($isFocal): ?>
         <div class="yr-filters-actions">
           <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?add=1<?= $search !== '' || $filterStatus !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Program</a>
@@ -117,6 +127,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         <option value="Upcoming" <?= $filterStatus === 'Upcoming' ? 'selected' : '' ?>>Upcoming</option>
         <option value="Active" <?= $filterStatus === 'Active' ? 'selected' : '' ?>>Active</option>
         <option value="Completed" <?= $filterStatus === 'Completed' ? 'selected' : '' ?>>Completed</option>
+        <option value="Inactive" <?= $filterStatus === 'Inactive' ? 'selected' : '' ?>>Inactive</option>
       </select>
       <button type="submit" class="yr-btn yr-btn-outline">Apply</button>
       <?php if ($search !== '' || $filterStatus !== ''): ?>
@@ -136,10 +147,24 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         $enrolled = $summary['total_enrolled'] ?? 0;
         $slots = (int) $p['slots'];
         $pct = $slots > 0 ? min(100, round($enrolled / $slots * 100)) : 0;
+        $implemented = $enrolled > 0;
+        $statusKey = strtolower($p['status'] ?? '');
+        $statusColor = $statusColors[$p['status']] ?? 'gray';
       ?>
-      <div class="tp-card">
+      <div class="tp-card tp-status-<?= htmlspecialchars($statusKey) ?>">
         <div class="tp-card-top">
-          <span class="pill <?= $p['status'] === 'Active' ? 'blue' : ($p['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($p['status']) ?></span>
+          <div class="tp-badges">
+            <span class="pill <?= $statusColor ?>"><?= htmlspecialchars($p['status']) ?></span>
+            <span class="tp-impl-badge <?= $implemented ? 'is-yes' : 'is-no' ?>" title="<?= $implemented ? 'Youth have actually enrolled in this program' : 'No youth have enrolled in this program yet' ?>">
+              <?php if ($implemented): ?>
+                <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M6.5 10.3l2.3 2.3 4.7-5"/></svg>
+                Implemented
+              <?php else: ?>
+                <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5" stroke-dasharray="2.2 2.2"/></svg>
+                Not yet implemented
+              <?php endif; ?>
+            </span>
+          </div>
           <?php if ($isFocal): ?>
             <div class="tp-card-actions">
               <a class="yr-icon-btn" title="Edit" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?edit=<?= urlencode($p['id']) ?><?= '&' . ltrim(qs(), '?') ?>">
@@ -162,23 +187,35 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 
         <div class="tp-meta-grid">
           <?php if (!empty($p['start_date'])): ?>
-            <div><span class="tp-meta-label">Duration</span><span class="tp-meta-value"><?= htmlspecialchars(date('M j, Y', (int) strtotime($p['start_date']))) ?><?= !empty($p['end_date']) ? ' – ' . htmlspecialchars(date('M j, Y', (int) strtotime($p['end_date']))) : '' ?></span></div>
+            <div class="tp-meta-item">
+              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="14" height="12" rx="1.5"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg></span>
+              <span><span class="tp-meta-label">Duration</span><span class="tp-meta-value"><?= htmlspecialchars(date('M j, Y', (int) strtotime($p['start_date']))) ?><?= !empty($p['end_date']) ? ' – ' . htmlspecialchars(date('M j, Y', (int) strtotime($p['end_date']))) : '' ?></span></span>
+            </div>
           <?php endif; ?>
           <?php if (!empty($p['location'])): ?>
-            <div><span class="tp-meta-label">Location</span><span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span></div>
+            <div class="tp-meta-item">
+              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg></span>
+              <span><span class="tp-meta-label">Location</span><span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span></span>
+            </div>
           <?php endif; ?>
           <?php if (!empty($p['min_age']) || !empty($p['max_age'])): ?>
-            <div><span class="tp-meta-label">Age range</span><span class="tp-meta-value"><?= (int) ($p['min_age'] ?? 15) ?>–<?= (int) ($p['max_age'] ?? 30) ?> yrs</span></div>
+            <div class="tp-meta-item">
+              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="2.3"/><path d="M2.5 16c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5"/><circle cx="14.5" cy="7" r="1.8"/><path d="M12.8 11.7c1.9.3 3.2 1.8 3.2 4"/></svg></span>
+              <span><span class="tp-meta-label">Age range</span><span class="tp-meta-value"><?= (int) ($p['min_age'] ?? 15) ?>–<?= (int) ($p['max_age'] ?? 30) ?> yrs</span></span>
+            </div>
           <?php endif; ?>
           <?php if (!empty($p['education_requirement'])): ?>
-            <div><span class="tp-meta-label">Education</span><span class="tp-meta-value"><?= htmlspecialchars($p['education_requirement']) ?></span></div>
+            <div class="tp-meta-item">
+              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l8-3.5L18 8l-8 3.5L2 8z"/><path d="M5.5 9.8v3.4c0 1 2 2.3 4.5 2.3s4.5-1.3 4.5-2.3V9.8"/></svg></span>
+              <span><span class="tp-meta-label">Education</span><span class="tp-meta-value"><?= htmlspecialchars($p['education_requirement']) ?></span></span>
+            </div>
           <?php endif; ?>
         </div>
 
         <?php if (!empty($p['focus_skill'])): ?><span class="tag-chip"><?= htmlspecialchars($p['focus_skill']) ?></span><?php endif; ?>
 
         <div class="tp-progress">
-          <div class="tp-progress-head"><span>Participants</span><span><?= (int) $enrolled ?> / <?= $slots ?></span></div>
+          <div class="tp-progress-head"><span>Participants</span><span><?= (int) $enrolled ?> / <?= $slots ?> <span class="tp-progress-pct">(<?= $pct ?>%)</span></span></div>
           <div class="tp-progress-track"><div class="tp-progress-fill" style="width: <?= $pct ?>%;"></div></div>
         </div>
       </div>
@@ -207,6 +244,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
           <option value="Upcoming" <?= ($formValues['status'] ?? '') === 'Upcoming' ? 'selected' : '' ?>>Upcoming</option>
           <option value="Active" <?= ($formValues['status'] ?? '') === 'Active' ? 'selected' : '' ?>>Active</option>
           <option value="Completed" <?= ($formValues['status'] ?? '') === 'Completed' ? 'selected' : '' ?>>Completed</option>
+          <option value="Inactive" <?= ($formValues['status'] ?? '') === 'Inactive' ? 'selected' : '' ?>>Inactive</option>
         </select></label>
         <label>Slots<input type="number" name="slots" min="0" required value="<?= htmlspecialchars((string) ($formValues['slots'] ?? '')) ?>"></label>
       </div>

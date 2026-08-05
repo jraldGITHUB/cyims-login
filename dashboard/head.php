@@ -262,7 +262,7 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
         labels: ['In-School (ISY)', 'Out-of-School (OSY)'],
         datasets: [{
           data: [<?= (int) $stats['isy'] ?>, <?= (int) $stats['osy'] ?>],
-          backgroundColor: ['#0038a8', '#fcd116'],
+          backgroundColor: ['#163a6b', '#c99b1f'],
           borderWidth: 0,
         }],
       },

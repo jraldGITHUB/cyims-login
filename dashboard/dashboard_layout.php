@@ -39,7 +39,7 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
 <meta name="robots" content="noindex, nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560;9..144,620&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/dashboard.css">
 <?php foreach ($extraStylesheets as $sheet): ?>
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL . $sheet) ?>">
@@ -49,6 +49,9 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
 <div class="app-shell">
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
+      <span class="sidebar-brand-mark">
+        <img src="<?= htmlspecialchars(BASE_URL) ?>/assets/img/libona-seal.png" width="34" height="34" alt="Seal of the Municipality of Libona, Province of Bukidnon">
+      </span>
       <span class="sidebar-brand-text">
         <strong>CYIMS</strong>
         <span>MSWDO Libona</span>
