@@ -39,7 +39,7 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
 <meta name="robots" content="noindex, nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560;9..144,620&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/dashboard.css">
 <?php foreach ($extraStylesheets as $sheet): ?>
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL . $sheet) ?>">
@@ -47,16 +47,29 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
 </head>
 <body>
 <div class="app-shell">
+
+  <!-- Tap-outside overlay: closes the sidebar on mobile without needing
+       a close button inside it. Invisible by default; becomes a semi-
+       transparent backdrop behind the drawer when sidebar.is-open. -->
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="
+    document.getElementById('sidebar').classList.remove('is-open');
+    document.getElementById('sidebar-overlay').classList.remove('is-active');
+  "></div>
+
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
-      <span class="sidebar-brand-mark">
-        <img src="<?= htmlspecialchars(BASE_URL) ?>/assets/img/libona-seal.png" width="34" height="34" alt="Seal of the Municipality of Libona, Province of Bukidnon">
-      </span>
+      <img
+        src="<?= htmlspecialchars(BASE_URL) ?>/assets/images/libona-seal.png"
+        alt="Seal of the Municipality of Libona"
+        class="sidebar-seal"
+        width="38"
+        height="38"
+        onerror="this.style.display='none'"
+      >
       <span class="sidebar-brand-text">
         <strong>CYIMS</strong>
         <span>MSWDO Libona</span>
       </span>
-      <button class="sidebar-toggle" type="button" aria-label="Toggle menu" onclick="document.getElementById('sidebar').classList.toggle('is-open')">☰</button>
     </div>
     <ul class="sidebar-nav">
       <li><a class="nav-link<?= $activeNav === 'dashboard' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/<?= $isHead ? 'head' : 'focal' ?>.php">Dashboard</a></li>
@@ -76,12 +89,34 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
       </span>
     </div>
   </aside>
+
   <div class="app-main">
     <header class="topbar">
+      <!-- Hamburger only visible on mobile, lives in topbar (not sidebar)
+           so it's always reachable even when the sidebar is off-screen. -->
+      <button
+        class="topbar-hamburger"
+        type="button"
+        aria-label="Open menu"
+        onclick="
+          document.getElementById('sidebar').classList.toggle('is-open');
+          document.getElementById('sidebar-overlay').classList.toggle('is-active');
+        "
+      >
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <line x1="3" y1="5" x2="17" y2="5"/>
+          <line x1="3" y1="10" x2="17" y2="10"/>
+          <line x1="3" y1="15" x2="17" y2="15"/>
+        </svg>
+      </button>
+
       <div class="topbar-title">
         <h1><?= htmlspecialchars($pageTitle) ?></h1>
-        <?php if ($pageSubtitle !== ''): ?><p><?= htmlspecialchars($pageSubtitle) ?></p><?php endif; ?>
+        <?php if ($pageSubtitle !== ''): ?>
+          <p class="topbar-subtitle"><?= htmlspecialchars($pageSubtitle) ?></p>
+        <?php endif; ?>
       </div>
+
       <div class="topbar-actions">
         <div class="topbar-user">
           <span class="avatar"><?= $initial ?></span>

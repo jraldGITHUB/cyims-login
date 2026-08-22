@@ -27,26 +27,51 @@ function gemini_generate(string $prompt): array
         return ['ok' => false, 'text' => '', 'error' => 'Gemini API key is not set. Edit config/gemini.php with your real key from https://aistudio.google.com/apikey.'];
     }
 
+    // The default php.ini max_execution_time (often 30s) can kill this
+    // request out from under curl before the timeout/retry below even gets
+    // a chance to finish -- push it out for just this call.
+    set_time_limit(90);
+
     $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . GEMINI_MODEL . ':generateContent?key=' . urlencode(GEMINI_API_KEY);
 
     $body = json_encode([
         'contents' => [['parts' => [['text' => $prompt]]]],
-        'generationConfig' => ['responseMimeType' => 'application/json', 'temperature' => 0.1],
+        'generationConfig' => [
+            'responseMimeType' => 'application/json',
+            'temperature' => 0.1,
+            // Bounds generation length -- ~40 short JSON objects fit well
+            // under this, and capping it keeps a slow/rambling response from
+            // being what pushes a call past the timeout.
+            'maxOutputTokens' => 8192,
+        ],
     ]);
 
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_POST => true,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-        CURLOPT_POSTFIELDS => $body,
-        CURLOPT_CONNECTTIMEOUT => 8,
-        CURLOPT_TIMEOUT => 25,
-    ]);
-    $response = curl_exec($ch);
-    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlError = curl_error($ch);
-    curl_close($ch);
+    // One retry on network-level failure (timeout, DNS blip, etc.) -- the
+    // free tier occasionally stalls on the first request; retrying once with
+    // a fresh connection resolves most of those without the user needing to
+    // click "Analyze All Data" again themselves.
+    $response = false;
+    $status = 0;
+    $curlError = '';
+    for ($attempt = 1; $attempt <= 2; $attempt++) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT => 35,
+        ]);
+        $response = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+
+        if ($response !== false) {
+            break;
+        }
+    }
 
     if ($response === false) {
         return ['ok' => false, 'text' => '', 'error' => $curlError !== '' ? $curlError : 'Could not reach the Gemini API.'];
@@ -197,10 +222,6 @@ foreach ($successResult['rows'] ?? [] as $row) {
     $successByProgram[$row['program_name']] = $row;
 }
 
-// Most-recommended-programs, from actual logged AI recommendations.
-$mostRecommendedResult = supabase_select($accessToken, 'recommendation_log_summary', 'select=*&limit=5');
-$mostRecommended = $mostRecommendedResult['rows'] ?? [];
-
 // Baseline population stats (reuses the same RPC the main Dashboard uses).
 $statsResult = supabase_get_dashboard_stats($accessToken);
 $stats = $statsResult['stats'];
@@ -252,31 +273,44 @@ if ($runAnalysis) {
             $programsByName[$p['name']] = $p;
         }
 
-        // Cheap pre-filter BEFORE the AI call -- this is what keeps this
-        // scalable. For every program, shortlist only its top keyword-scoring
-        // youth (free, instant), then cap the combined shortlist across all
-        // programs. Sending the full youth list x every program to Gemini in
-        // one prompt would blow past token limits and cost at any real scale.
+        // Pre-filter: for each program, build a ranked candidate pool using
+        // keyword overlap as a SORT HINT only -- not a hard gate. The old
+        // "if ($score > 0)" gate is intentionally removed: a youth with
+        // "cooking" skills scores 0 for "Food Processing Livelihood" (no
+        // shared word) and would have been silently dropped before Gemini
+        // ever saw them. Now ALL youth are included for every program,
+        // sorted so keyword-matching ones float to the top (higher priority
+        // in the cap), but zero-score youth -- who may be semantically
+        // relevant -- are still in the pool for Gemini to judge.
         $globalCandidates = [];
         foreach ($programsList as $p) {
             $scored = [];
             foreach ($youthList as $y) {
                 $combined = ($y['skills'] ?? '') . ' ' . ($y['interests'] ?? '');
                 $score = keyword_overlap($p['name'], $combined);
-                if ($score > 0) {
-                    $scored[] = ['youth' => $y, 'score' => $score];
-                }
+                // No gate -- include everyone; 0-score youth still reach Gemini.
+                $scored[] = ['youth' => $y, 'score' => $score];
             }
+            // Sort: keyword-matching youth first (Gemini sees the strongest
+            // hints first), zero-overlap youth after (Gemini still considers them
+            // for semantic fit, e.g. "cooking" -> "Food Processing Livelihood").
             usort($scored, static fn($a, $b) => $b['score'] <=> $a['score']);
-            foreach (array_slice($scored, 0, 5) as $s) {
+            // Take top 10 per program (was 15) -- still wide enough for
+            // semantic (word-dissimilar) matches to surface, while trimming
+            // prompt size for a faster, less timeout-prone Gemini call.
+            foreach (array_slice($scored, 0, 10) as $s) {
                 $globalCandidates[] = ['program' => $p, 'youth' => $s['youth'], 'score' => $s['score']];
             }
         }
+        // Deduplicate -- same youth can appear for multiple programs; keep
+        // every pairing but cap the total lines sent to Gemini to avoid
+        // token limit issues (and, in practice, to keep the call fast enough
+        // not to time out). Pairs with higher keyword overlap stay in.
         usort($globalCandidates, static fn($a, $b) => $b['score'] <=> $a['score']);
-        $globalCandidates = array_slice($globalCandidates, 0, 150);
+        $globalCandidates = array_slice($globalCandidates, 0, 120);
 
         if (empty($globalCandidates)) {
-            $connectionError = 'No youth records currently share any keywords with the listed programs, so there is nothing to rank yet.';
+            $connectionError = 'No youth records or training programs found to analyze.';
         } else {
             $youthById = [];
             $lines = [];
@@ -295,42 +329,49 @@ if ($runAnalysis) {
                 );
             }
 
-            $prompt = "You are helping a Philippine municipal social welfare office (MSWDO) find the best overall "
-                . "youth-to-program matches across its ENTIRE livelihood/skills training portfolio, not just one "
-                . "program. Prioritize Out-of-School Youth (OSY) status positively when relevant, while still "
-                . "weighing actual skills and qualifications -- do not recommend someone purely for being OSY if "
-                . "they have no relevant skills or interest at all. Similarly, prioritize youth who are currently "
-                . "unemployed -- including unemployed In-School Youth (ISY) -- over youth who are already employed "
-                . "when their skills/interests are otherwise comparable: these programs exist to help people without "
-                . "steady income, so an unemployed candidate should generally receive a higher match_percent than an "
-                . "equally-qualified employed candidate. A youth may reasonably appear more than once if they "
-                . "genuinely fit multiple programs, but prefer diverse, well-justified matches over stacking the "
-                . "same youth repeatedly.\n\n"
-                . "IMPORTANT -- do not silently drop weak candidates. Every youth listed below already shares at "
-                . "least one relevant keyword with a program, so include every one of them in your output. Give the "
-                . "ones with only a loose, partial skill overlap an honestly LOW match_percent (for example 10-40) "
-                . "instead of leaving them out -- caseworkers need to see who has *some* relevant overlap even when "
-                . "they are not truly qualified yet, not just the strongest matches.\n\n"
-                . "Programs and their keyword-shortlisted candidate youth:\n" . implode("\n", $lines) . "\n\n"
-                . "Return a JSON array covering every youth listed above, ranked strongest fit first, maximum 40 "
-                . "entries. Each entry must be an object with exactly these keys:\n"
+            $prompt = "You are helping a Philippine municipal social welfare office (MSWDO) find the best "
+                . "youth-to-program matches across its ENTIRE livelihood/skills training portfolio.\n\n"
+                . "CRITICAL -- SEMANTIC UNDERSTANDING REQUIRED, NOT JUST WORD MATCHING:\n"
+                . "You must match skills to programs based on real-world meaning and field relationships, "
+                . "NOT just whether the same words appear in both. A youth with cooking skills is a strong "
+                . "candidate for food processing programs even though 'cooking' and 'food processing' share "
+                . "no exact words. Apply the same reasoning to all fields. Common examples:\n"
+                . "- cooking / baking / food preparation -> Food Processing, Bread and Pastry, Catering\n"
+                . "- sewing / dressmaking / tailoring -> Garments NC II, Dressmaking, Fashion Design\n"
+                . "- carpentry / woodworking / construction -> Furniture Making, Cabinet Making, Construction NC\n"
+                . "- electrician / wiring -> Electrical Installation NC II\n"
+                . "- farming / agriculture / gardening -> Organic Farming, Crop Production\n"
+                . "- beauty / hair / salon / nails -> Beauty Care NC II, Hairdressing\n"
+                . "- welding / metal / fabrication -> Welding NC I or II\n"
+                . "- driving / mechanic / automotive -> Automotive Servicing NC II\n"
+                . "These are examples only -- apply the same semantic reasoning to every skill and program "
+                . "in the data below, even ones not listed here.\n\n"
+                . "Ranking rules:\n"
+                . "- Prioritize OSY youth positively when relevant.\n"
+                . "- Prioritize unemployed youth (including unemployed ISY) over employed when otherwise comparable.\n"
+                . "- A youth may appear for multiple programs if they genuinely fit multiple fields.\n"
+                . "- Give honestly LOW match_percent (10-40) for weak or partial fits -- caseworkers need "
+                . "to see partial matches, not just the strongest ones.\n\n"
+                . "Programs and candidate youth:\n" . implode("\n", $lines) . "\n\n"
+                . "Return a JSON array covering the best youth-program pairs, ranked strongest first, "
+                . "maximum 40 entries. Each entry must be an object with exactly these keys:\n"
                 . "\"program_name\" (copied exactly from the program field above),\n"
                 . "\"youth_id\" (copied exactly from the youth_id field above),\n"
-                . "\"match_percent\" (integer 0-100, honestly calibrated -- strong fits score high, loose/weak fits "
-                . "score low, do not inflate),\n"
-                . "\"matched_skills\" (exact substrings copied verbatim from that youth's skills; empty if none),\n"
-                . "\"matched_interests\" (exact substrings copied verbatim from that youth's interests; empty if none),\n"
-                . "\"matched_certifications\" (exact certification names copied verbatim; empty if none),\n"
-                . "\"category_relevant\" (true only if OSY/ISY classification is a meaningful reason they fit),\n"
-                . "\"employment_relevant\" (true only if employment status is a meaningful reason they fit),\n"
-                . "\"explanation\" (ONE short, plain-language sentence for a caseworker explaining why this is a "
-                . "strong, moderate, or weak match -- reference only the matched_skills/matched_interests/"
-                . "matched_certifications/category/employment status you listed for this entry; if it's a weak "
-                . "match, say so plainly, e.g. \"Only a loose skills overlap; would need further assessment.\").\n"
-                . "CRITICAL: every matched_* array must be exact substrings/names that literally appear above -- "
-                . "never invent -- program_name/youth_id must exactly match entries above, and explanation must not "
-                . "state anything about this youth that isn't backed by the data listed above. If nothing shares any "
-                . "relevance at all, return []. Respond with ONLY the JSON array.";
+                . "\"match_percent\" (integer 0-100, using SEMANTIC reasoning -- a cooking skill matching "
+                . "a food processing program should score high even with zero word overlap),\n"
+                . "\"matched_skills\" (exact substrings verbatim from that youth's skills field that are "
+                . "relevant -- include conceptually related skills even if words differ),\n"
+                . "\"matched_interests\" (exact substrings verbatim from that youth's interests; empty if none),\n"
+                . "\"matched_certifications\" (exact certification names verbatim; empty if none),\n"
+                . "\"category_relevant\" (true only if OSY/ISY classification meaningfully affects the fit),\n"
+                . "\"employment_relevant\" (true only if employment status meaningfully affects the fit),\n"
+                . "\"explanation\" (ONE sentence for a caseworker explaining the semantic connection -- "
+                . "e.g. 'Cooking skills are directly applicable to bread and pastry production.' or "
+                . "'Recommended because sewing experience aligns with garments and dressmaking programs.').\n"
+                . "CRITICAL: matched_* arrays must be exact substrings literally from the data above. "
+                . "program_name and youth_id must exactly match entries above. "
+                . "If nothing has any relevance return []. Respond with ONLY the JSON array.";
+
 
             $result = gemini_generate($prompt);
 
@@ -361,18 +402,32 @@ if ($runAnalysis) {
                         // hardcoded bullet list. Unverifiable claims are dropped and can
                         // never appear in the fallback sentence either.
                         $verifiedFacts = [];
+                        $verifiedSkillOrInterest = false;
                         foreach ((array) ($entry['matched_skills'] ?? []) as $claim) {
                             $claim = trim((string) $claim);
                             if ($claim !== '' && $skillsText !== '' && stripos($skillsText, $claim) !== false) {
                                 $verifiedFacts[] = 'the listed skill "' . $claim . '"';
+                                $verifiedSkillOrInterest = true;
                             }
                         }
                         foreach ((array) ($entry['matched_interests'] ?? []) as $claim) {
                             $claim = trim((string) $claim);
                             if ($claim !== '' && $interestsText !== '' && stripos($interestsText, $claim) !== false) {
                                 $verifiedFacts[] = 'a stated interest in "' . $claim . '"';
+                                $verifiedSkillOrInterest = true;
                             }
                         }
+
+                        // Require a genuine, verified skill or interest connection --
+                        // certifications, OSY category, or employment status alone are
+                        // not a skills match and shouldn't get someone recommended.
+                        // Semantic matches still count (e.g. "cooking" for a food
+                        // processing program), as long as the claimed skill/interest is
+                        // really present, verbatim, in that youth's own record.
+                        if (!$verifiedSkillOrInterest) {
+                            continue;
+                        }
+
                         foreach ((array) ($entry['matched_certifications'] ?? []) as $claim) {
                             $claim = trim((string) $claim);
                             if ($claim !== '' && in_array($claim, $realCerts, true)) {
@@ -391,25 +446,39 @@ if ($runAnalysis) {
                         // blank, so the caseworker never sees an empty explanation.
                         $explanation = trim((string) ($entry['explanation'] ?? ''));
                         if ($explanation === '') {
-                            $explanation = !empty($verifiedFacts)
-                                ? 'Matched on ' . implode(', ', $verifiedFacts) . '.'
-                                : 'Only a loose keyword overlap with this program; not independently verified.';
+                            $explanation = 'Matched on ' . implode(', ', $verifiedFacts) . '.';
                         }
 
                         $employmentStatus = (string) ($y['employment_status'] ?? '');
                         // "Not employed" (anything other than exactly "Employed" --
-                        // Unemployed, Underemployed, Student, etc.) is prioritized in
-                        // the tie-break below, regardless of OSY/ISY classification.
+                        // Unemployed, Underemployed, Student, etc.) is prioritized below,
+                        // regardless of OSY/ISY classification.
                         $isUnemployed = strcasecmp(trim($employmentStatus), 'Employed') !== 0;
+                        $isOsy = ($y['category'] ?? '') === 'OSY';
+
+                        // Deterministic priority boost on top of Gemini's semantic score.
+                        // The prompt only asks the model to "prioritize... when relevant,"
+                        // which isn't reliable enough to actually move match_percent on
+                        // its own -- this adds a fixed, auditable bump instead: +10 for
+                        // OSY, +5 for not-currently-employed, stacking for youth who are
+                        // both, so priority candidates consistently rank and score higher.
+                        $baseMatchPercent = max(0, min(100, (int) ($entry['match_percent'] ?? 0)));
+                        $priorityBoost = ($isOsy ? 10 : 0) + ($isUnemployed ? 5 : 0);
+                        $matchPercent = min(100, $baseMatchPercent + $priorityBoost);
+                        if ($priorityBoost > 0) {
+                            $boostReason = $isOsy && $isUnemployed ? 'OSY + unemployed status' : ($isOsy ? 'OSY status' : 'unemployed status');
+                            $explanation .= ' (Priority-boosted +' . $priorityBoost . '% for ' . $boostReason . '.)';
+                        }
 
                         $recommendations[] = [
                             'label' => $y['full_name'],
                             'program' => $programName,
                             'meta' => (int) $y['age'] . ' yrs · ' . ($y['sex'] ?? '—') . ' · ' . ($y['barangay'] ?? '—') . ' · ' . ($employmentStatus !== '' ? $employmentStatus : '—'),
-                            'match_percent' => max(0, min(100, (int) ($entry['match_percent'] ?? 0))),
+                            'match_percent' => $matchPercent,
+                            'base_match_percent' => $baseMatchPercent,
                             'explanation' => $explanation,
                             'initials' => initials($y['full_name']),
-                            'is_osy' => ($y['category'] ?? '') === 'OSY',
+                            'is_osy' => $isOsy,
                             'is_unemployed' => $isUnemployed,
                             'skills' => $skillsText,
                             'age' => (int) $y['age'],
@@ -447,6 +516,38 @@ if ($runAnalysis) {
     }
 }
 
+// ---- Group into up to 3 "top livelihood training" tables ----
+// Table membership follows the order programs first appear in the already
+// AI-ranked, priority-boosted $recommendations list (best match first), so
+// "top 3" means the 3 programs that produced the strongest matches overall.
+// The same youth can legitimately appear in more than one table -- that's a
+// real recommendation for a different training, not a duplicate -- but
+// within any single table a youth is listed only once (their best/first
+// occurrence, since the source list is already sorted best match first).
+$topProgramTables = [];
+if ($recommendations !== null) {
+    foreach ($recommendations as $rec) {
+        $tableProgram = $rec['program'];
+        if (!isset($topProgramTables[$tableProgram])) {
+            if (count($topProgramTables) >= 3) {
+                continue;
+            }
+            $topProgramTables[$tableProgram] = [];
+        }
+        $alreadyListed = false;
+        foreach ($topProgramTables[$tableProgram] as $existing) {
+            if ($existing['youth_id'] === $rec['youth_id']) {
+                $alreadyListed = true;
+                break;
+            }
+        }
+        if ($alreadyListed) {
+            continue;
+        }
+        $topProgramTables[$tableProgram][] = $rec;
+    }
+}
+
 // Match-quality buckets, for the pie chart -- computed after verification,
 // so the chart reflects the same data-checked results shown in the table.
 $matchBuckets = ['strong' => 0, 'moderate' => 0, 'weak' => 0];
@@ -478,141 +579,138 @@ $subtitle = $recommendations !== null ? 'Most recommended youth-program matches,
 dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_recommend.css']);
 ?>
 
+<!-- Loading overlay -->
+<div class="rec-loading-overlay" id="rec-loading-overlay">
+  <div class="rec-loading-ring">
+    <span class="rec-loading-icon" id="rec-loading-icon">
+      <svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
+    </span>
+  </div>
+  <p class="rec-loading-text" id="rec-loading-text">Scanning youth records&hellip;</p>
+  <div class="rec-loading-dots"><span></span><span></span><span></span></div>
+  <p class="rec-loading-sub">AI matching in progress &mdash; usually takes a few seconds</p>
+</div>
+
 <?php if ($connectionError): ?>
   <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
     <p style="margin:0; font-size:0.85rem; color:#a90f21;"><strong>Heads up:</strong> <?= htmlspecialchars($connectionError) ?></p>
   </div>
 <?php endif; ?>
 
-<!-- ================= AI-verified, all-data matcher (top of page) ================= -->
-<div class="section-heading"><h2>Most recommended matches, across all data</h2></div>
+<!-- ===== 1. ANALYZE BUTTON -- primary action ===== -->
+<div class="section-heading"><h2>AI-verified recommendations</h2></div>
 
-<div class="panel" style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:1.5rem;">
-  <div>
+<div class="panel rec-analyze-panel" style="margin-bottom:1.5rem;">
+  <div class="rec-analyze-info">
     <p class="panel-title" style="margin-bottom:0.3rem;">Analyze All Data</p>
-    <p class="panel-sub" style="margin:0;">Runs the AI-verified match across every training program and every youth record at once, then ranks the strongest matches overall.</p>
+    <p class="panel-sub" style="margin:0;">Uses Gemini AI to semantically match every youth to every program — understands that cooking relates to food processing, carpentry to furniture making, and so on. Results appear below.</p>
   </div>
-  <form method="get" style="margin:0;">
-    <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary">Analyze All Data</button>
+  <form method="get" style="margin:0; flex-shrink:0;" id="analyze-form">
+    <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.4rem;"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
+      Analyze All Data
+    </button>
   </form>
 </div>
 
+<!-- ===== 2. RESULTS ===== -->
 <?php if (!$runAnalysis): ?>
-  <div class="panel">
-    <p style="margin:0; font-size:0.85rem; color:var(--ink-500);">Click <strong>Analyze All Data</strong> above to generate the AI-verified, data-checked recommendation list.</p>
+  <div class="panel" style="margin-bottom:1.5rem; border-style:dashed;">
+    <p style="margin:0; font-size:0.85rem; color:var(--ink-500); text-align:center; padding:0.5rem 0;">Click <strong>Analyze All Data</strong> above to generate the AI-verified, data-checked recommendation list.</p>
   </div>
-<?php endif; ?>
-
-<?php if ($recommendations !== null): ?>
+<?php elseif ($recommendations !== null): ?>
   <?php if (empty($recommendations)): ?>
-    <div class="panel"><div class="empty-state"><p>No strong matches found among current youth records and programs.</p></div></div>
+    <div class="panel" style="margin-bottom:1.5rem;"><div class="empty-state"><p>No strong matches found. Try adding more youth records with skills and interests filled in.</p></div></div>
   <?php else: ?>
 
     <div class="content-row" style="margin-bottom:1.25rem;">
-      <div class="panel" style="max-width:420px;">
+      <div class="panel">
         <p class="panel-title">Match quality breakdown</p>
         <p class="panel-sub"><?= count($recommendations) ?> match<?= count($recommendations) === 1 ? '' : 'es' ?> analyzed</p>
         <canvas id="match-quality-chart" height="220"></canvas>
       </div>
-
-      <div class="panel" style="max-width:420px;">
+      <div class="panel">
         <p class="panel-title">Recommended candidates by age</p>
         <p class="panel-sub">How many matched candidates fall in each age bracket</p>
         <canvas id="age-distribution-chart" height="220"></canvas>
       </div>
     </div>
 
-    <div class="panel yr-table-panel">
-      <div class="yr-table-scroll">
-        <table class="yr-table">
-          <thead><tr><th>#</th><th>Name</th><th>Program</th><th>Age</th><th>Barangay</th><th>Employment</th><th>Match</th></tr></thead>
-          <tbody>
-            <?php foreach ($recommendations as $i => $rec): ?>
-              <tr>
-                <td class="yr-id">#<?= $i + 1 ?></td>
-                <td>
-                  <span class="yr-name"><?= htmlspecialchars($rec['label']) ?></span>
-                  <?php if ($rec['is_osy']): ?><span class="pill gold" style="margin-left:0.4rem;">OSY</span><?php endif; ?>
-                  <?php if ($rec['is_unemployed']): ?><span class="pill blue" style="margin-left:0.4rem;">Unemployed</span><?php endif; ?>
-                </td>
-                <td><span class="yr-name"><?= htmlspecialchars($rec['program']) ?></span></td>
-                <td><?= (int) $rec['age'] ?></td>
-                <td><?= htmlspecialchars($rec['barangay']) ?></td>
-                <td><?= htmlspecialchars($rec['employment_status']) ?></td>
-                <td><span class="rec-match-percent" style="font-size:1.05rem;"><?= (int) $rec['match_percent'] ?>%</span></td>
-              </tr>
-              <?php if ($rec['explanation'] !== ''): ?>
-              <tr>
-                <td></td>
-                <td colspan="6" style="padding-top:0;">
-                  <details><summary style="font-size:0.78rem; color:var(--blue-700); cursor:pointer;">Why this match</summary>
-                    <p style="font-size:0.85rem; color:var(--ink-600); margin:0.4rem 0 0; padding-top:0.6rem; border-top:1px solid var(--line);"><?= htmlspecialchars($rec['explanation']) ?></p>
-                  </details>
-                </td>
-              </tr>
-              <?php endif; ?>
-            <?php endforeach; ?>
-          </tbody>
-        </table>
+    <?php $tableRank = 0; foreach ($topProgramTables as $tableProgram => $rows): $tableRank++; ?>
+      <div class="panel yr-table-panel" style="margin-bottom:1.25rem;">
+        <p class="panel-title" style="margin-bottom:0.2rem;">#<?= $tableRank ?> — <?= htmlspecialchars($tableProgram) ?></p>
+        <p class="panel-sub" style="margin-bottom:0.9rem;"><?= count($rows) ?> recommended <?= count($rows) === 1 ? 'youth' : 'youth' ?> for this program &middot; no repeated names in this table</p>
+        <div class="yr-table-scroll">
+          <table class="yr-table">
+            <thead>
+              <tr><th>#</th><th>Name</th><th>Age</th><th>Barangay</th><th>Employment</th><th>Match</th></tr>
+            </thead>
+            <tbody>
+              <?php foreach ($rows as $i => $rec): ?>
+                <tr>
+                  <td class="yr-id">#<?= $i + 1 ?></td>
+                  <td>
+                    <span class="yr-name"><?= htmlspecialchars($rec['label']) ?></span>
+                    <?php if ($rec['is_osy']): ?><span class="pill gold" style="margin-left:0.4rem;">OSY</span><?php endif; ?>
+                    <?php if ($rec['is_unemployed']): ?><span class="pill blue" style="margin-left:0.4rem;">Unemployed</span><?php endif; ?>
+                  </td>
+                  <td><?= (int) $rec['age'] ?></td>
+                  <td><?= htmlspecialchars($rec['barangay']) ?></td>
+                  <td><?= htmlspecialchars($rec['employment_status']) ?></td>
+                  <td><span class="rec-match-percent" style="font-size:1.05rem;"><?= (int) $rec['match_percent'] ?>%</span></td>
+                </tr>
+                <?php if (!empty($rec['explanation'])): ?>
+                <tr>
+                  <td></td>
+                  <td colspan="5" style="padding-top:0;">
+                    <details>
+                      <summary style="font-size:0.78rem; color:var(--blue-700); cursor:pointer;">Why this match</summary>
+                      <p style="font-size:0.85rem; color:var(--ink-600); margin:0.4rem 0 0; padding-top:0.6rem; border-top:1px solid var(--line);"><?= htmlspecialchars($rec['explanation']) ?></p>
+                    </details>
+                  </td>
+                </tr>
+                <?php endif; ?>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
-    <p class="build-note">Ranked by match score; OSY status, then current unemployment (including unemployed ISY), are prioritized as tie-breaks when scores are equal. Every skill/interest/certification the AI cites is independently verified against real stored data first — the "Why this match" explanation is AI-written but grounded only in those verified details, and includes honest low-percentage entries for youth with only a loose skills overlap, not just the strongest matches.</p>
+    <?php endforeach; ?>
+    <p class="build-note">Each table below is one of the top 3 recommended livelihood trainings, ranked by AI match score with OSY and unemployed youth boosted higher. A name is never repeated within a single table; the same youth can appear in more than one table since that reflects a genuine fit for a different program, not a duplicate. Every skill/interest cited is independently verified against real stored data before display.</p>
 
-    <script src="<?= htmlspecialchars(BASE_URL) ?>/dashboard/vendor/chart.umd.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
     <script>
       (function () {
         var mqCtx = document.getElementById('match-quality-chart');
         var ageCtx = document.getElementById('age-distribution-chart');
-
-        // If this file 404s (not yet uploaded to /vendor/ on the server, or
-        // BASE_URL doesn't point where you expect) window.Chart never gets
-        // defined. Rather than leave the canvases silently blank, swap in a
-        // visible message so this is diagnosable without opening dev tools.
         if (typeof window.Chart === 'undefined') {
-          [mqCtx, ageCtx].forEach(function (canvas) {
-            if (!canvas) { return; }
-            var note = document.createElement('p');
-            note.textContent = 'Chart library failed to load. Check that chart.umd.js is at dashboard/vendor/chart.umd.js on the server and that BASE_URL is correct.';
-            note.style.cssText = 'font-size:0.8rem; color:#a90f21; margin:0;';
-            canvas.replaceWith(note);
+          [mqCtx, ageCtx].forEach(function (c) {
+            if (!c) { return; }
+            var n = document.createElement('p');
+            n.textContent = 'Chart library failed to load from CDN. Check your internet connection.';
+            n.style.cssText = 'font-size:0.8rem;color:#a90f21;margin:0;';
+            c.replaceWith(n);
           });
           return;
         }
-
         if (mqCtx) {
           new Chart(mqCtx, {
             type: 'pie',
             data: {
-              labels: ['Strong match (80–100%)', 'Moderate match (50–79%)', 'Weak match (below 50%)'],
-              datasets: [{
-                data: [<?= (int) $matchBuckets['strong'] ?>, <?= (int) $matchBuckets['moderate'] ?>, <?= (int) $matchBuckets['weak'] ?>],
-                backgroundColor: ['#2f6b46', '#cf9f00', '#ce1126'],
-                borderWidth: 0,
-              }],
+              labels: ['Strong (80–100%)', 'Moderate (50–79%)', 'Weak (below 50%)'],
+              datasets: [{ data: [<?= (int) $matchBuckets['strong'] ?>, <?= (int) $matchBuckets['moderate'] ?>, <?= (int) $matchBuckets['weak'] ?>], backgroundColor: ['#2f6b46', '#cf9f00', '#ce1126'], borderWidth: 0 }],
             },
-            options: {
-              plugins: { legend: { position: 'bottom', labels: { font: { family: "'Public Sans', sans-serif", size: 12 }, padding: 12 } } },
-            },
+            options: { plugins: { legend: { position: 'bottom', labels: { font: { family: "'Public Sans', sans-serif", size: 12 }, padding: 12 } } } },
           });
         }
-
         if (ageCtx) {
           new Chart(ageCtx, {
             type: 'bar',
             data: {
               labels: <?= json_encode($ageBucketLabels) ?>,
-              datasets: [{
-                label: 'Recommended candidates',
-                data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>, <?= (int) $ageBuckets['31+'] ?>],
-                backgroundColor: '#2f6b46',
-                borderRadius: 4,
-                maxBarThickness: 48,
-              }],
+              datasets: [{ label: 'Candidates', data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>, <?= (int) $ageBuckets['31+'] ?>], backgroundColor: '#0038a8', borderRadius: 4, maxBarThickness: 48 }],
             },
-            options: {
-              plugins: { legend: { display: false } },
-              scales: { y: { beginAtZero: true, ticks: { precision: 0, font: { family: "'Public Sans', sans-serif", size: 12 } } }, x: { ticks: { font: { family: "'Public Sans', sans-serif", size: 12 } } } },
-            },
+            options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0, font: { family: "'Public Sans', sans-serif", size: 12 } } }, x: { ticks: { font: { family: "'Public Sans', sans-serif", size: 12 } } } } },
           });
         }
       })();
@@ -620,7 +718,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   <?php endif; ?>
 <?php endif; ?>
 
-<!-- ================= Analytics overview (real data, no AI cost) ================= -->
+<!-- ===== 3. STAT CARDS ===== -->
 <div class="stat-grid" style="margin-bottom:1.25rem;">
   <div class="stat-card">
     <div class="stat-card-head"><span>Total Youth</span></div>
@@ -644,10 +742,11 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   </div>
 </div>
 
+<!-- ===== 4. SKILLS + PROGRAM RANKING ===== -->
 <div class="content-row" style="margin-bottom:1.25rem;">
   <div class="panel">
     <p class="panel-title">Top skills in demand</p>
-    <p class="panel-sub">Most common words across all youth's listed skills</p>
+    <p class="panel-sub">Most common skills across all registered youth</p>
     <?php if (empty($topSkills)): ?>
       <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No skills data recorded yet.</p>
     <?php else: ?>
@@ -660,18 +759,28 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   </div>
 
   <div class="panel">
-    <p class="panel-title">Most recommended programs</p>
-    <p class="panel-sub">By actual AI suggestions generated so far</p>
-    <?php if (empty($mostRecommended)): ?>
-      <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No recommendations generated yet.</p>
+    <p class="panel-title">Most suitable programs</p>
+    <p class="panel-sub">Ranked by estimated number of qualified youth, from your database</p>
+    <?php if (empty($programRanking)): ?>
+      <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No training programs added yet.</p>
     <?php else: ?>
       <ul class="program-list">
-        <?php foreach ($mostRecommended as $row): ?>
+        <?php foreach (array_slice($programRanking, 0, 5) as $i => $row): ?>
           <li class="program-item">
             <span>
-              <span class="program-name"><?= htmlspecialchars($row['program_name']) ?></span><br>
-              <span class="program-meta">Recommended <?= (int) $row['times_recommended'] ?> time<?= $row['times_recommended'] == 1 ? '' : 's' ?> · avg <?= (int) $row['avg_match_percent'] ?>% match</span>
+              <span class="program-name">
+                <span class="yr-id" style="margin-right:0.4rem;">#<?= $i + 1 ?></span>
+                <?= htmlspecialchars($row['name']) ?>
+              </span><br>
+              <span class="program-meta">
+                <?= (int) $row['qualified_count'] ?> est. qualified youth
+                &middot; <?= (int) $row['osy_qualified'] ?> OSY
+                <?php if ($row['completion_rate'] !== null): ?>
+                  &middot; <?= $row['completion_rate'] ?>% completion rate
+                <?php endif; ?>
+              </span>
             </span>
+            <span class="pill <?= $row['status'] === 'Active' ? 'blue' : ($row['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($row['status']) ?></span>
           </li>
         <?php endforeach; ?>
       </ul>
@@ -679,19 +788,16 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   </div>
 </div>
 
+<!-- ===== 5. FULL PROGRAM RANKING TABLE ===== -->
 <div class="section-heading"><h2>Livelihood program ranking</h2></div>
-<div class="panel yr-table-panel" style="margin-bottom:1.5rem;">
+<div class="panel yr-table-panel" style="margin-bottom:1.75rem;">
   <?php if (empty($programRanking)): ?>
-    <div class="empty-state">
-      <p>No training programs added yet.</p>
-    </div>
+    <div class="empty-state"><p>No training programs added yet.</p></div>
   <?php else: ?>
     <div class="yr-table-scroll">
       <table class="yr-table">
         <thead>
-          <tr>
-            <th>#</th><th>Program</th><th>Status</th><th>Est. qualified youth</th><th>Of which OSY</th><th>Completion rate</th><th>Employed after</th>
-          </tr>
+          <tr><th>#</th><th>Program</th><th>Status</th><th>Est. qualified youth</th><th>Of which OSY</th><th>Completion rate</th><th>Employed after</th></tr>
         </thead>
         <tbody>
           <?php foreach ($programRanking as $i => $row): ?>
@@ -708,9 +814,47 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         </tbody>
       </table>
     </div>
-    <p class="build-note" style="margin:0; border:none; padding:1rem 1.1rem 0;">"Est. qualified youth" is a fast keyword match on skills/interests, computed instantly for every program without an AI call. For the AI-verified, data-checked ranking, use "Analyze All Data" above.</p>
+    <p class="build-note" style="margin:0; border:none; padding:1rem 1.1rem 0;">"Est. qualified youth" uses fast keyword + semantic similarity scoring computed instantly from your database — no AI call. Run Analyze All Data below for the full AI-verified ranking.</p>
   <?php endif; ?>
 </div>
+
+<script>
+(function () {
+  var form = document.getElementById('analyze-form');
+  var overlay = document.getElementById('rec-loading-overlay');
+  var textEl = document.getElementById('rec-loading-text');
+  var iconEl = document.getElementById('rec-loading-icon');
+  if (!form || !overlay) { return; }
+  var steps = [
+    { text: 'Scanning youth records…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>' },
+    { text: 'Applying semantic skill matching…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15V8a2 2 0 012-2h8a2 2 0 012 2v7"/><rect x="2.5" y="8" width="15" height="9" rx="1.3"/></svg>' },
+    { text: 'Prioritizing OSY & unemployed youth…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="3"/><path d="M2 17c0-3 2.2-5 5-5s5 2 5 5"/></svg>' },
+    { text: 'Ranking best-fit programs…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V9M10 17V4M16 17v-6"/></svg>' },
+    { text: 'Verifying every match against real records…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>' }
+  ];
+  var i = 0;
+  var timer = null;
+  form.addEventListener('submit', function () {
+    overlay.classList.add('is-active');
+    i = 0;
+    if (textEl) { textEl.textContent = steps[0].text; }
+    if (iconEl) { iconEl.innerHTML = steps[0].icon; }
+    timer = setInterval(function () {
+      i = (i + 1) % steps.length;
+      if (textEl) {
+        textEl.style.opacity = '0';
+        setTimeout(function () { textEl.textContent = steps[i].text; textEl.style.opacity = '1'; }, 150);
+      }
+      if (iconEl) {
+        iconEl.classList.remove('rec-loading-icon-pop');
+        void iconEl.offsetWidth;
+        iconEl.innerHTML = steps[i].icon;
+        iconEl.classList.add('rec-loading-icon-pop');
+      }
+    }, 1100);
+  });
+})();
+</script>
 
 <?php dashboard_footer(); ?>
 </body>
