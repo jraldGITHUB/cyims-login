@@ -16,6 +16,13 @@ $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userId = $_SESSION['user']['id'] ?? null;
 $runAnalysis = isset($_GET['run']);
 
+// Single-program search -- separate button/form from "Analyze Top 3
+// Trainings" above. Triggered by picking one program from the dropdown
+// and submitting; scoped to just that program instead of the whole
+// portfolio.
+$searchProgramId = $_GET['program_id'] ?? '';
+$runProgramSearch = isset($_GET['search_program']) && $searchProgramId !== '';
+
 /**
  * Calls the Gemini API and returns the raw text response.
  *
@@ -49,7 +56,7 @@ function gemini_generate(string $prompt): array
     // One retry on network-level failure (timeout, DNS blip, etc.) -- the
     // free tier occasionally stalls on the first request; retrying once with
     // a fresh connection resolves most of those without the user needing to
-    // click "Analyze All Data" again themselves.
+    // click the button again themselves.
     $response = false;
     $status = 0;
     $curlError = '';
@@ -111,11 +118,12 @@ function initials(string $name): string
 /**
  * Free, instant, deterministic keyword-overlap score between a program
  * name and a block of youth text (skills + interests). This is what
- * powers the population-wide ranking table AND the pre-filter for the
- * "Analyze All Data" AI call -- running Gemini against every youth x
- * every program combo would not scale past a handful of records, so
- * this narrows things down first, for free, before anything gets sent
- * to the model. Returns a plain integer count of overlapping meaningful words.
+ * powers the population-wide ranking table AND the pre-filter for both
+ * AI call modes ("Analyze Top 3 Trainings" and the single-program
+ * search) -- running Gemini against every youth x every program combo
+ * would not scale past a handful of records, so this narrows things
+ * down first, for free, before anything gets sent to the model. Returns
+ * a plain integer count of overlapping meaningful words.
  */
 function keyword_overlap(string $programName, string $combinedText): int
 {
@@ -172,6 +180,203 @@ function age_bucket(int $age): string
         return '25-30';
     }
     return '31+';
+}
+
+/**
+ * AI-verified match for ONE specific training program against all youth.
+ * Same semantic-matching + verification + OSY/unemployed priority-boost
+ * rules as the "Analyze Top 3 Trainings" flow below, just scoped to a
+ * single program so it can be triggered from the program picker without
+ * touching that flow at all.
+ *
+ * @return array{ok: bool, recommendations: array, error: ?string}
+ */
+function gemini_match_single_program(array $program, array $youthList, ?string $userId, string $accessToken): array
+{
+    $scored = [];
+    foreach ($youthList as $y) {
+        $combined = ($y['skills'] ?? '') . ' ' . ($y['interests'] ?? '');
+        $scored[] = ['youth' => $y, 'score' => keyword_overlap($program['name'], $combined)];
+    }
+    usort($scored, static fn($a, $b) => $b['score'] <=> $a['score']);
+    // Wider pool than the all-programs pass (40 vs 10) -- only one program
+    // per call here, so there's token budget to spare.
+    $candidates = array_slice($scored, 0, 40);
+
+    if (empty($candidates)) {
+        return ['ok' => false, 'recommendations' => [], 'error' => 'No youth records found to match against.'];
+    }
+
+    $youthById = [];
+    $lines = [];
+    foreach ($candidates as $c) {
+        $y = $c['youth'];
+        $youthById[$y['id']] = $y;
+        $lines[] = sprintf(
+            '- youth_id: %s | %s | age %d | %s | %s | %s | employment: %s | skills: %s | interests: %s | certifications: %s | completed: %s',
+            $y['id'], $y['full_name'], (int) $y['age'], $y['sex'] ?? '', $y['category'] ?? '', $y['barangay'] ?? '',
+            $y['employment_status'] ?? '',
+            ($y['skills'] ?? '') !== '' ? $y['skills'] : 'none',
+            ($y['interests'] ?? '') !== '' ? $y['interests'] : 'none',
+            !empty($y['certifications']) ? implode('; ', $y['certifications']) : 'none',
+            !empty($y['completed_programs']) ? implode('; ', $y['completed_programs']) : 'none'
+        );
+    }
+
+    $prompt = "You are helping a Philippine municipal social welfare office (MSWDO) find the best "
+        . "candidate youth for ONE specific livelihood/skills training program: \"" . $program['name'] . "\" "
+        . "(status: " . ($program['status'] ?? 'Upcoming') . ").\n\n"
+        . "CRITICAL -- SEMANTIC UNDERSTANDING REQUIRED, NOT JUST WORD MATCHING:\n"
+        . "Match youth to this program based on real-world meaning and field relationships, NOT just "
+        . "whether the same words appear in both the program name and the youth's skills/interests. "
+        . "A youth with cooking skills is a strong candidate for a food processing program even though "
+        . "'cooking' and 'food processing' share no exact words. Examples: sewing/dressmaking -> Garments; "
+        . "carpentry/woodworking -> Furniture/Cabinet Making; electrician/wiring -> Electrical Installation; "
+        . "farming/gardening -> Agriculture programs; beauty/hair/salon -> Beauty Care/Hairdressing; "
+        . "welding/metal -> Welding; driving/mechanic -> Automotive Servicing. These are examples only -- "
+        . "apply the same reasoning to whatever this program actually is.\n\n"
+        . "Ranking rules:\n"
+        . "- Only include a youth if there is a genuine, real-world connection you could defend to a "
+        . "caseworker in one concrete sentence. If nothing genuinely connects, leave them out entirely -- "
+        . "do not invent or stretch a link just to give them a score. It is normal for most candidates to "
+        . "have no genuine match.\n"
+        . "- Prioritize OSY youth positively when relevant, but only among genuine matches.\n"
+        . "- Prioritize unemployed youth (including unemployed ISY) over employed when otherwise comparable.\n"
+        . "- Use match_percent to reflect real strength of fit: 70-100 direct/obvious, 40-69 solid but "
+        . "partial, 15-39 only a real minor connection you can concretely explain. Omit anything weaker.\n\n"
+        . "Candidate youth:\n" . implode("\n", $lines) . "\n\n"
+        . "Return a JSON array of the best-fit youth for this program, ranked strongest first, at most "
+        . "20 entries -- fewer if fewer than 20 have a genuine connection. Never pad the list. Each entry "
+        . "must be an object with exactly these keys:\n"
+        . "\"youth_id\" (copied exactly from above),\n"
+        . "\"match_percent\" (integer 0-100, using SEMANTIC reasoning),\n"
+        . "\"matched_skills\" (exact substrings verbatim from that youth's skills field),\n"
+        . "\"matched_interests\" (exact substrings verbatim from that youth's interests; empty if none),\n"
+        . "\"matched_certifications\" (exact certification names verbatim; empty if none),\n"
+        . "\"category_relevant\" (true only if OSY/ISY classification meaningfully affects the fit),\n"
+        . "\"employment_relevant\" (true only if employment status meaningfully affects the fit),\n"
+        . "\"explanation\" (ONE sentence for a caseworker explaining the semantic connection).\n"
+        . "CRITICAL: matched_* arrays must be exact substrings literally from the data above. youth_id "
+        . "must exactly match an entry above. If nothing has any relevance return []. Respond with ONLY "
+        . "the JSON array.";
+
+    $result = gemini_generate($prompt);
+    if (!$result['ok']) {
+        return ['ok' => false, 'recommendations' => [], 'error' => $result['error']];
+    }
+
+    $parsed = json_decode($result['text'], true);
+    if (!is_array($parsed)) {
+        return ['ok' => false, 'recommendations' => [], 'error' => 'Gemini\'s response could not be understood. Try again.'];
+    }
+
+    $recommendations = [];
+    foreach ($parsed as $entry) {
+        if (!is_array($entry) || !isset($entry['youth_id']) || !isset($youthById[$entry['youth_id']])) {
+            continue;
+        }
+        $y = $youthById[$entry['youth_id']];
+        $skillsText = (string) ($y['skills'] ?? '');
+        $interestsText = (string) ($y['interests'] ?? '');
+        $realCerts = $y['certifications'] ?? [];
+
+        // Cross-check every claim against the real record before trusting
+        // it -- same verification discipline as the all-programs flow.
+        $verifiedFacts = [];
+        $verifiedSkillOrInterest = false;
+        foreach ((array) ($entry['matched_skills'] ?? []) as $claim) {
+            $claim = trim((string) $claim);
+            if ($claim !== '' && $skillsText !== '' && stripos($skillsText, $claim) !== false) {
+                $verifiedFacts[] = 'the listed skill "' . $claim . '"';
+                $verifiedSkillOrInterest = true;
+            }
+        }
+        foreach ((array) ($entry['matched_interests'] ?? []) as $claim) {
+            $claim = trim((string) $claim);
+            if ($claim !== '' && $interestsText !== '' && stripos($interestsText, $claim) !== false) {
+                $verifiedFacts[] = 'a stated interest in "' . $claim . '"';
+                $verifiedSkillOrInterest = true;
+            }
+        }
+
+        // Require a genuine, verified skill or interest connection -- same
+        // rule as the all-programs flow.
+        if (!$verifiedSkillOrInterest) {
+            continue;
+        }
+
+        foreach ((array) ($entry['matched_certifications'] ?? []) as $claim) {
+            $claim = trim((string) $claim);
+            if ($claim !== '' && in_array($claim, $realCerts, true)) {
+                $verifiedFacts[] = 'the "' . $claim . '" certification';
+            }
+        }
+        if (!empty($entry['category_relevant'])) {
+            $verifiedFacts[] = 'their ' . $y['category'] . ' classification';
+        }
+        if (!empty($entry['employment_relevant'])) {
+            $verifiedFacts[] = 'their employment status (' . $y['employment_status'] . ')';
+        }
+
+        $explanation = trim((string) ($entry['explanation'] ?? ''));
+        if ($explanation === '') {
+            $explanation = 'Matched on ' . implode(', ', $verifiedFacts) . '.';
+        }
+
+        $employmentStatus = (string) ($y['employment_status'] ?? '');
+        $isUnemployed = strcasecmp(trim($employmentStatus), 'Employed') !== 0;
+        $isOsy = ($y['category'] ?? '') === 'OSY';
+
+        // Same deterministic priority boost as the all-programs flow: +10
+        // for OSY, +5 for not-currently-employed, stacking for both.
+        $baseMatchPercent = max(0, min(100, (int) ($entry['match_percent'] ?? 0)));
+        $priorityBoost = ($isOsy ? 10 : 0) + ($isUnemployed ? 5 : 0);
+        $matchPercent = min(100, $baseMatchPercent + $priorityBoost);
+        if ($priorityBoost > 0) {
+            $boostReason = $isOsy && $isUnemployed ? 'OSY + unemployed status' : ($isOsy ? 'OSY status' : 'unemployed status');
+            $explanation .= ' (Priority-boosted +' . $priorityBoost . '% for ' . $boostReason . '.)';
+        }
+
+        $recommendations[] = [
+            'label' => $y['full_name'],
+            'meta' => (int) $y['age'] . ' yrs · ' . ($y['sex'] ?? '—') . ' · ' . ($y['barangay'] ?? '—') . ' · ' . ($employmentStatus !== '' ? $employmentStatus : '—'),
+            'match_percent' => $matchPercent,
+            'explanation' => $explanation,
+            'initials' => initials($y['full_name']),
+            'is_osy' => $isOsy,
+            'is_unemployed' => $isUnemployed,
+            'age' => (int) $y['age'],
+            'barangay' => $y['barangay'] ?? '—',
+            'employment_status' => $employmentStatus !== '' ? $employmentStatus : '—',
+            'youth_id' => $y['id'],
+        ];
+    }
+
+    // Rank by match first, then break ties in favor of OSY, then
+    // unemployed -- same transparent, deterministic tie-break as the
+    // all-programs flow.
+    usort($recommendations, static function ($a, $b) {
+        if ($a['match_percent'] !== $b['match_percent']) {
+            return $b['match_percent'] <=> $a['match_percent'];
+        }
+        if ($a['is_osy'] !== $b['is_osy']) {
+            return $b['is_osy'] <=> $a['is_osy'];
+        }
+        return $b['is_unemployed'] <=> $a['is_unemployed'];
+    });
+
+    if (!empty($recommendations)) {
+        $logRows = [];
+        foreach ($recommendations as $rec) {
+            $logRows[] = [
+                'mode' => 'single_program', 'youth_id' => $rec['youth_id'], 'program_name' => $program['name'],
+                'match_percent' => $rec['match_percent'], 'created_by' => $userId,
+            ];
+        }
+        supabase_insert($accessToken, 'recommendation_log', $logRows);
+    }
+
+    return ['ok' => true, 'recommendations' => $recommendations, 'error' => null];
 }
 
 $connectionError = null;
@@ -257,9 +462,9 @@ usort($programRanking, static fn($a, $b) => $b['qualified_count'] <=> $a['qualif
 $topSkills = top_skill_tokens($youthList, 10);
 
 // ---- AI-verified matching across ALL programs and ALL youth at once ----
-// There is no per-program picker anymore -- one button ("Analyze All Data")
-// runs a single AI-verified pass over the whole dataset and returns the
-// strongest youth-program matches overall.
+// One button ("Analyze Top 3 Trainings") runs a single AI-verified pass
+// over the whole dataset and returns the strongest youth-program matches
+// overall.
 $recommendations = null;
 
 if ($runAnalysis) {
@@ -542,36 +747,134 @@ if ($runAnalysis) {
     }
 }
 
-// ---- Group into up to 3 "top livelihood training" tables ----
-// Table membership follows the order programs first appear in the already
-// AI-ranked, priority-boosted $recommendations list (best match first), so
-// "top 3" means the 3 programs that produced the strongest matches overall.
-// The same youth can legitimately appear in more than one table -- that's a
-// real recommendation for a different training, not a duplicate -- but
-// within any single table a youth is listed only once (their best/first
-// occurrence, since the source list is already sorted best match first).
-$topProgramTables = [];
+// ---- Single-program search: pick one training, see its recommended participants ----
+$selectedProgram = null;
+$programSearchResults = null;
+if ($runProgramSearch) {
+    foreach ($programsList as $p) {
+        if ((string) $p['id'] === (string) $searchProgramId) {
+            $selectedProgram = $p;
+            break;
+        }
+    }
+    if ($selectedProgram === null) {
+        $connectionError = $connectionError ?? 'Selected training program was not found.';
+    } elseif (empty($youthList)) {
+        $connectionError = $connectionError ?? 'No youth records exist yet to match against.';
+    } else {
+        $singleResult = gemini_match_single_program($selectedProgram, $youthList, $userId, $accessToken);
+        if (!$singleResult['ok']) {
+            $connectionError = $connectionError ?? $singleResult['error'];
+        } else {
+            $programSearchResults = $singleResult['recommendations'];
+        }
+    }
+}
+
+// ---- Distinct-youth counts per program, from the verified $recommendations ----
+// Computed once and reused in two places below: (1) to decide which 3
+// programs get their own "top livelihood training" table -- and in what
+// order -- and (2) to refresh the "Most suitable programs" / full ranking
+// panels further down with AI-verified numbers instead of the frozen
+// keyword estimate.
+$aiVerifiedByProgram = [];
 if ($recommendations !== null) {
     foreach ($recommendations as $rec) {
-        $tableProgram = $rec['program'];
-        if (!isset($topProgramTables[$tableProgram])) {
-            if (count($topProgramTables) >= 3) {
+        $pname = $rec['program'];
+        if (!isset($aiVerifiedByProgram[$pname])) {
+            $aiVerifiedByProgram[$pname] = ['youth_ids' => [], 'osy_ids' => []];
+        }
+        if (!in_array($rec['youth_id'], $aiVerifiedByProgram[$pname]['youth_ids'], true)) {
+            $aiVerifiedByProgram[$pname]['youth_ids'][] = $rec['youth_id'];
+            if ($rec['is_osy']) {
+                $aiVerifiedByProgram[$pname]['osy_ids'][] = $rec['youth_id'];
+            }
+        }
+    }
+}
+
+// ---- Group into up to 3 "top livelihood training" tables ----
+// The 3 programs shown are whichever have the MOST verified participants
+// -- highest headcount takes the #1 spot -- not whichever program happened
+// to contain the single highest match_percent pairing. A program with 4
+// genuine matches outranks one with 2, even if that other program's best
+// single match scored higher. Within each chosen table, rows stay ordered
+// by AI match score (OSY/unemployed boosted higher), since $recommendations
+// is already sorted that way. The same youth can legitimately appear in
+// more than one table -- that's a real recommendation for a different
+// program, not a duplicate -- but within any single table a youth is
+// listed only once.
+$topProgramTables = [];
+if (!empty($aiVerifiedByProgram)) {
+    $programsByParticipantCount = $aiVerifiedByProgram;
+    uasort($programsByParticipantCount, static function ($a, $b) {
+        return count($b['youth_ids']) <=> count($a['youth_ids']);
+    });
+    $top3ProgramNames = array_slice(array_keys($programsByParticipantCount), 0, 3);
+
+    foreach ($top3ProgramNames as $tableProgram) {
+        $topProgramTables[$tableProgram] = [];
+        foreach ($recommendations as $rec) {
+            if ($rec['program'] !== $tableProgram) {
                 continue;
             }
-            $topProgramTables[$tableProgram] = [];
+            $alreadyListed = false;
+            foreach ($topProgramTables[$tableProgram] as $existing) {
+                if ($existing['youth_id'] === $rec['youth_id']) {
+                    $alreadyListed = true;
+                    break;
+                }
+            }
+            if ($alreadyListed) {
+                continue;
+            }
+            $topProgramTables[$tableProgram][] = $rec;
         }
-        $alreadyListed = false;
-        foreach ($topProgramTables[$tableProgram] as $existing) {
-            if ($existing['youth_id'] === $rec['youth_id']) {
-                $alreadyListed = true;
-                break;
+    }
+}
+
+// ---- Refresh program ranking with AI-verified counts once analysis has run ----
+// $programRanking above is built with free, instant keyword overlap --
+// useful as a default/starting view, but on its own it never changes no
+// matter how many times "Analyze Top 3 Trainings" or "Search a Specific
+// Training" is run. Once real AI data exists for a program -- from either
+// flow -- replace that program's count with the actual number of distinct
+// youth Gemini found a genuine, verified connection for. A single-program
+// search only verifies THAT one program, so counts are refreshed per row,
+// not as an all-or-nothing switch: a program you've searched shows its
+// real verified number even if the other rows are still keyword estimates.
+$rankingVerifiedByProgram = $aiVerifiedByProgram;
+if ($runProgramSearch && $selectedProgram !== null && $programSearchResults !== null) {
+    $searchedYouthIds = [];
+    $searchedOsyIds = [];
+    foreach ($programSearchResults as $rec) {
+        if (!in_array($rec['youth_id'], $searchedYouthIds, true)) {
+            $searchedYouthIds[] = $rec['youth_id'];
+            if ($rec['is_osy']) {
+                $searchedOsyIds[] = $rec['youth_id'];
             }
         }
-        if ($alreadyListed) {
-            continue;
-        }
-        $topProgramTables[$tableProgram][] = $rec;
     }
+    // The dedicated single-program search checks a wider candidate pool
+    // (40 youth vs. 10 per program in the all-programs pass), so when both
+    // exist for the same program, this fresher, more thorough result wins.
+    $rankingVerifiedByProgram[$selectedProgram['name']] = ['youth_ids' => $searchedYouthIds, 'osy_ids' => $searchedOsyIds];
+}
+$aiVerifiedProgramNames = array_keys($rankingVerifiedByProgram);
+$usingAiRanking = !empty($rankingVerifiedByProgram);
+foreach ($programRanking as &$row) {
+    if (in_array($row['name'], $aiVerifiedProgramNames, true)) {
+        $verified = $rankingVerifiedByProgram[$row['name']];
+        $row['qualified_count'] = count($verified['youth_ids']);
+        $row['osy_qualified'] = count($verified['osy_ids']);
+        $row['ai_verified'] = true;
+    } else {
+        $row['ai_verified'] = false;
+    }
+}
+unset($row);
+if ($usingAiRanking) {
+    usort($programRanking, static fn($a, $b) => $b['qualified_count'] <=> $a['qualified_count']);
 }
 
 // Match-quality buckets, for the pie chart -- computed after verification,
@@ -628,21 +931,36 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 
 <div class="panel rec-analyze-panel" style="margin-bottom:1.5rem;">
   <div class="rec-analyze-info">
-    <p class="panel-title" style="margin-bottom:0.3rem;">Analyze All Data</p>
+    <p class="panel-title" style="margin-bottom:0.3rem;">Analyze Top 3 Trainings</p>
     <p class="panel-sub" style="margin:0;">Uses Gemini AI to semantically match every youth to every program — understands that cooking relates to food processing, carpentry to furniture making, and so on. Results appear below.</p>
   </div>
   <form method="get" style="margin:0; flex-shrink:0;" id="analyze-form">
     <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
       <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.4rem;"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
-      Analyze All Data
+      Analyze Top 3 Trainings
     </button>
   </form>
 </div>
 
-<!-- ===== 2. RESULTS ===== -->
+<!-- ===== 1b. SEARCH A SPECIFIC TRAINING ===== -->
+<div class="panel" style="margin-bottom:1.5rem;">
+  <p class="panel-title" style="margin-bottom:0.3rem;">Search a Specific Training</p>
+  <p class="panel-sub" style="margin-bottom:0.9rem;">Pick one livelihood training program to see its AI-verified, data-checked recommended participants.</p>
+  <form method="get" class="rec-picker-row rec-picker-form" id="search-program-form" style="max-width:560px;">
+    <select name="program_id" required>
+      <option value="">Select a training program…</option>
+      <?php foreach ($programsList as $p): ?>
+        <option value="<?= htmlspecialchars((string) $p['id']) ?>" <?= $searchProgramId === (string) $p['id'] ? 'selected' : '' ?>><?= htmlspecialchars($p['name']) ?></option>
+      <?php endforeach; ?>
+    </select>
+    <button type="submit" name="search_program" value="1" class="yr-btn yr-btn-primary">Search Participants</button>
+  </form>
+</div>
+
+<!-- ===== 2. RESULTS (Analyze Top 3 Trainings) ===== -->
 <?php if (!$runAnalysis): ?>
   <div class="panel" style="margin-bottom:1.5rem; border-style:dashed;">
-    <p style="margin:0; font-size:0.85rem; color:var(--ink-500); text-align:center; padding:0.5rem 0;">Click <strong>Analyze All Data</strong> above to generate the AI-verified, data-checked recommendation list.</p>
+    <p style="margin:0; font-size:0.85rem; color:var(--ink-500); text-align:center; padding:0.5rem 0;">Click <strong>Analyze Top 3 Trainings</strong> above to generate the AI-verified, data-checked recommendation list.</p>
   </div>
 <?php elseif ($recommendations !== null): ?>
   <?php if (empty($recommendations)): ?>
@@ -702,7 +1020,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         </div>
       </div>
     <?php endforeach; ?>
-    <p class="build-note">Each table below is one of the top 3 recommended livelihood trainings, ranked by AI match score with OSY and unemployed youth boosted higher. A name is never repeated within a single table; the same youth can appear in more than one table since that reflects a genuine fit for a different program, not a duplicate. Every skill/interest cited is independently verified against real stored data before display.</p>
+    <p class="build-note">The 3 tables below are the programs with the most AI-verified participants overall — highest headcount first. Within each table, candidates are ordered by AI match score with OSY and unemployed youth boosted higher. A name is never repeated within a single table; the same youth can appear in more than one table since that reflects a genuine fit for a different program, not a duplicate. Every skill/interest cited is independently verified against real stored data before display.</p>
 
     <script src="/dashboard/vendor/chart.umd.min.js"></script>
     <script>
@@ -817,6 +1135,44 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   <?php endif; ?>
 <?php endif; ?>
 
+<!-- ===== 2b. RESULTS (Search a Specific Training) ===== -->
+<?php if ($runProgramSearch && $selectedProgram !== null): ?>
+  <div class="section-heading"><h2>Recommended participants — <?= htmlspecialchars($selectedProgram['name']) ?></h2></div>
+  <?php if (empty($programSearchResults)): ?>
+    <div class="panel" style="margin-bottom:1.5rem;"><div class="empty-state"><p>No genuine matches found for this program yet. Try adding more youth records with skills and interests filled in.</p></div></div>
+  <?php else: ?>
+    <div class="panel" style="margin-bottom:1.75rem;">
+      <p class="panel-sub" style="margin-bottom:1rem;"><?= count($programSearchResults) ?> recommended participant<?= count($programSearchResults) === 1 ? '' : 's' ?>, ranked strongest match first.</p>
+      <?php foreach ($programSearchResults as $i => $rec): ?>
+        <div class="rec-result-card">
+          <div class="rec-result-head">
+            <span class="rec-rank">#<?= $i + 1 ?></span>
+            <div class="rec-result-title">
+              <strong>
+                <?= htmlspecialchars($rec['label']) ?>
+                <?php if ($rec['is_osy']): ?><span class="pill gold" style="margin-left:0.4rem;">OSY</span><?php endif; ?>
+                <?php if ($rec['is_unemployed']): ?><span class="pill blue" style="margin-left:0.4rem;">Unemployed</span><?php endif; ?>
+              </strong>
+              <span><?= htmlspecialchars($rec['meta']) ?></span>
+            </div>
+            <div class="rec-result-score">
+              <span class="rec-match-percent"><?= (int) $rec['match_percent'] ?>%</span>
+            </div>
+          </div>
+          <?php if (!empty($rec['explanation'])): ?>
+            <ul class="rec-reasons">
+              <li>
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>
+                <span><?= htmlspecialchars($rec['explanation']) ?></span>
+              </li>
+            </ul>
+          <?php endif; ?>
+        </div>
+      <?php endforeach; ?>
+    </div>
+  <?php endif; ?>
+<?php endif; ?>
+
 <!-- ===== 3. STAT CARDS ===== -->
 <div class="stat-grid" style="margin-bottom:1.25rem;">
   <div class="stat-card">
@@ -859,7 +1215,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 
   <div class="panel">
     <p class="panel-title">Most suitable programs</p>
-    <p class="panel-sub">Ranked by estimated number of qualified youth, from your database</p>
+    <p class="panel-sub"><?= $usingAiRanking ? 'Ranked by qualified youth — AI-verified where you\'ve run an analysis or search, estimated otherwise' : 'Ranked by estimated number of qualified youth, from your database' ?></p>
     <?php if (empty($programRanking)): ?>
       <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No training programs added yet.</p>
     <?php else: ?>
@@ -872,7 +1228,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                 <?= htmlspecialchars($row['name']) ?>
               </span><br>
               <span class="program-meta">
-                <?= (int) $row['qualified_count'] ?> est. qualified youth
+                <?= (int) $row['qualified_count'] ?> <?= $row['ai_verified'] ? 'AI-verified youth' : 'est. qualified youth' ?>
                 &middot; <?= (int) $row['osy_qualified'] ?> OSY
                 <?php if ($row['completion_rate'] !== null): ?>
                   &middot; <?= $row['completion_rate'] ?>% completion rate
@@ -896,7 +1252,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     <div class="yr-table-scroll">
       <table class="yr-table">
         <thead>
-          <tr><th>#</th><th>Program</th><th>Status</th><th>Est. qualified youth</th><th>Of which OSY</th><th>Completion rate</th><th>Employed after</th></tr>
+          <tr><th>#</th><th>Program</th><th>Status</th><th>Qualified youth</th><th>Of which OSY</th><th>Completion rate</th><th>Employed after</th></tr>
         </thead>
         <tbody>
           <?php foreach ($programRanking as $i => $row): ?>
@@ -904,7 +1260,12 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               <td class="yr-id">#<?= $i + 1 ?></td>
               <td><span class="yr-name"><?= htmlspecialchars($row['name']) ?></span></td>
               <td><span class="pill <?= $row['status'] === 'Active' ? 'blue' : ($row['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($row['status']) ?></span></td>
-              <td><?= (int) $row['qualified_count'] ?> of <?= (int) count($youthList) ?></td>
+              <td>
+                <?= (int) $row['qualified_count'] ?> of <?= (int) count($youthList) ?>
+                <?php if ($row['ai_verified']): ?>
+                  <span class="pill green" style="margin-left:0.4rem; font-size:0.65rem;">AI-verified</span>
+                <?php endif; ?>
+              </td>
               <td><?= (int) $row['osy_qualified'] ?></td>
               <td><?= $row['completion_rate'] !== null ? $row['completion_rate'] . '%' : '—' ?></td>
               <td><?= $row['total_employed_after'] !== null ? (int) $row['total_employed_after'] : '—' ?></td>
@@ -913,17 +1274,23 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         </tbody>
       </table>
     </div>
-    <p class="build-note" style="margin:0; border:none; padding:1rem 1.1rem 0;">"Est. qualified youth" uses fast keyword + semantic similarity scoring computed instantly from your database — no AI call. Run Analyze All Data below for the full AI-verified ranking.</p>
+    <?php if ($usingAiRanking): ?>
+      <p class="build-note" style="margin:0; border:none; padding:1rem 1.1rem 0;">Rows marked <strong>AI-verified</strong> reflect real, data-checked counts from your latest "Analyze Top 3 Trainings" run or a "Search a Specific Training" lookup. Programs without that badge are still using the fast keyword estimate — run an analysis or search to verify them too.</p>
+    <?php else: ?>
+      <p class="build-note" style="margin:0; border:none; padding:1rem 1.1rem 0;">"Qualified youth" uses fast keyword + semantic similarity scoring computed instantly from your database — no AI call. Run Analyze Top 3 Trainings or search a specific training above for the AI-verified count.</p>
+    <?php endif; ?>
   <?php endif; ?>
 </div>
 
 <script>
 (function () {
-  var form = document.getElementById('analyze-form');
+  var analyzeForm = document.getElementById('analyze-form');
+  var searchForm = document.getElementById('search-program-form');
   var overlay = document.getElementById('rec-loading-overlay');
   var textEl = document.getElementById('rec-loading-text');
   var iconEl = document.getElementById('rec-loading-icon');
-  if (!form || !overlay) { return; }
+  if (!overlay || (!analyzeForm && !searchForm)) { return; }
+
   var steps = [
     { text: 'Scanning youth records…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>' },
     { text: 'Applying semantic skill matching…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15V8a2 2 0 012-2h8a2 2 0 012 2v7"/><rect x="2.5" y="8" width="15" height="9" rx="1.3"/></svg>' },
@@ -933,11 +1300,13 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   ];
   var i = 0;
   var timer = null;
-  form.addEventListener('submit', function () {
+
+  function startLoading() {
     overlay.classList.add('is-active');
     i = 0;
     if (textEl) { textEl.textContent = steps[0].text; }
     if (iconEl) { iconEl.innerHTML = steps[0].icon; }
+    if (timer) { clearInterval(timer); }
     timer = setInterval(function () {
       i = (i + 1) % steps.length;
       if (textEl) {
@@ -951,6 +1320,11 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         iconEl.classList.add('rec-loading-icon-pop');
       }
     }, 1100);
+  }
+
+  [analyzeForm, searchForm].forEach(function (form) {
+    if (!form) { return; }
+    form.addEventListener('submit', startLoading);
   });
 })();
 </script>
