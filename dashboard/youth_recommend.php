@@ -39,10 +39,10 @@ function gemini_generate(string $prompt): array
         'generationConfig' => [
             'responseMimeType' => 'application/json',
             'temperature' => 0.1,
-            // Bounds generation length -- ~40 short JSON objects fit well
+            // Bounds generation length -- 30 short JSON objects fit comfortably
             // under this, and capping it keeps a slow/rambling response from
             // being what pushes a call past the timeout.
-            'maxOutputTokens' => 8192,
+            'maxOutputTokens' => 6144,
         ],
     ]);
 
@@ -347,14 +347,29 @@ if ($runAnalysis) {
                 . "These are examples only -- apply the same semantic reasoning to every skill and program "
                 . "in the data below, even ones not listed here.\n\n"
                 . "Ranking rules:\n"
-                . "- Prioritize OSY youth positively when relevant.\n"
+                . "- Only include a pairing if there is a genuine, real-world connection you could defend "
+                . "to a caseworker in one concrete sentence. If a candidate's skills, interests, and "
+                . "certifications have NO meaningful connection to a program, leave that pairing out of "
+                . "the results entirely -- do not invent, stretch, or force a tenuous link just to give "
+                . "them a score. It is normal, and expected, for most candidates in the pool below to have "
+                . "zero genuine matches and be excluded from the result entirely.\n"
+                . "- Example of what NOT to do: do not connect carpentry to organic farming, welding to "
+                . "food processing, or cooking to crop production. Being generically 'a livelihood skill' "
+                . "is not a connection -- the actual craft, material, or knowledge must genuinely transfer "
+                . "from the skill to the program's subject matter.\n"
+                . "- Prioritize OSY youth positively when relevant, but only among genuine matches.\n"
                 . "- Prioritize unemployed youth (including unemployed ISY) over employed when otherwise comparable.\n"
                 . "- A youth may appear for multiple programs if they genuinely fit multiple fields.\n"
-                . "- Give honestly LOW match_percent (10-40) for weak or partial fits -- caseworkers need "
-                . "to see partial matches, not just the strongest ones.\n\n"
+                . "- Use match_percent to reflect the real strength of fit: 70-100 for a direct, obvious "
+                . "match; 40-69 for a solid but partial fit (e.g. a closely adjacent skill); 15-39 only for "
+                . "a real, minor connection you can concretely explain in one sentence. A pairing with no "
+                . "real connection should be omitted, never scored low just to include it.\n\n"
                 . "Programs and candidate youth:\n" . implode("\n", $lines) . "\n\n"
                 . "Return a JSON array covering the best youth-program pairs, ranked strongest first, "
-                . "maximum 40 entries. Each entry must be an object with exactly these keys:\n"
+                . "at most 30 entries -- return FEWER than 30 if fewer than 30 pairings have a genuine "
+                . "connection. Never pad the list with forced or invented matches just to reach this "
+                . "number; an empty or short array is a correct answer if that's what the data supports. "
+                . "Each entry must be an object with exactly these keys:\n"
                 . "\"program_name\" (copied exactly from the program field above),\n"
                 . "\"youth_id\" (copied exactly from the youth_id field above),\n"
                 . "\"match_percent\" (integer 0-100, using SEMANTIC reasoning -- a cooking skill matching "
@@ -504,11 +519,22 @@ if ($runAnalysis) {
                         return $b['is_unemployed'] <=> $a['is_unemployed'];
                     });
 
-                    foreach ($recommendations as $rec) {
-                        supabase_insert($accessToken, 'recommendation_log', [
-                            'mode' => 'all_data', 'youth_id' => $rec['youth_id'], 'program_name' => $rec['program'],
-                            'match_percent' => $rec['match_percent'], 'created_by' => $userId,
-                        ]);
+                    // Batch the audit-log insert into ONE request instead of one HTTP
+                    // round trip per recommendation. With up to 30 recommendations, the
+                    // old per-row loop meant up to 30 sequential calls to Supabase --
+                    // AFTER Gemini had already responded -- each blocking the page from
+                    // rendering. PostgREST (Supabase's REST API) accepts an array of rows
+                    // in a single POST and inserts them all at once, so this makes the
+                    // exact same inserts, just in 1 round trip instead of up to 30.
+                    if (!empty($recommendations)) {
+                        $logRows = [];
+                        foreach ($recommendations as $rec) {
+                            $logRows[] = [
+                                'mode' => 'all_data', 'youth_id' => $rec['youth_id'], 'program_name' => $rec['program'],
+                                'match_percent' => $rec['match_percent'], 'created_by' => $userId,
+                            ];
+                        }
+                        supabase_insert($accessToken, 'recommendation_log', $logRows);
                     }
                 }
             }
@@ -627,12 +653,12 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <div class="panel">
         <p class="panel-title">Match quality breakdown</p>
         <p class="panel-sub"><?= count($recommendations) ?> match<?= count($recommendations) === 1 ? '' : 'es' ?> analyzed</p>
-        <canvas id="match-quality-chart" height="220"></canvas>
+        <div class="rec-chart-wrap"><canvas id="match-quality-chart"></canvas></div>
       </div>
       <div class="panel">
         <p class="panel-title">Recommended candidates by age</p>
         <p class="panel-sub">How many matched candidates fall in each age bracket</p>
-        <canvas id="age-distribution-chart" height="220"></canvas>
+        <div class="rec-chart-wrap"><canvas id="age-distribution-chart"></canvas></div>
       </div>
     </div>
 
@@ -678,7 +704,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     <?php endforeach; ?>
     <p class="build-note">Each table below is one of the top 3 recommended livelihood trainings, ranked by AI match score with OSY and unemployed youth boosted higher. A name is never repeated within a single table; the same youth can appear in more than one table since that reflects a genuine fit for a different program, not a duplicate. Every skill/interest cited is independently verified against real stored data before display.</p>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+    <script src="/dashboard/vendor/chart.umd.min.js"></script>
     <script>
       (function () {
         var mqCtx = document.getElementById('match-quality-chart');
@@ -687,30 +713,103 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
           [mqCtx, ageCtx].forEach(function (c) {
             if (!c) { return; }
             var n = document.createElement('p');
-            n.textContent = 'Chart library failed to load from CDN. Check your internet connection.';
+            n.textContent = 'Chart library failed to load. Check that /dashboard/vendor/chart.umd.min.js is deployed.';
             n.style.cssText = 'font-size:0.8rem;color:#a90f21;margin:0;';
             c.replaceWith(n);
           });
           return;
         }
+
+        Chart.defaults.font.family = "'Public Sans', sans-serif";
+        Chart.defaults.color = '#5b6472';
+
         if (mqCtx) {
+          var mqTotal = <?= (int) $matchBuckets['strong'] ?> + <?= (int) $matchBuckets['moderate'] ?> + <?= (int) $matchBuckets['weak'] ?>;
           new Chart(mqCtx, {
-            type: 'pie',
+            type: 'doughnut',
             data: {
               labels: ['Strong (80–100%)', 'Moderate (50–79%)', 'Weak (below 50%)'],
-              datasets: [{ data: [<?= (int) $matchBuckets['strong'] ?>, <?= (int) $matchBuckets['moderate'] ?>, <?= (int) $matchBuckets['weak'] ?>], backgroundColor: ['#2f6b46', '#cf9f00', '#ce1126'], borderWidth: 0 }],
+              datasets: [{
+                data: [<?= (int) $matchBuckets['strong'] ?>, <?= (int) $matchBuckets['moderate'] ?>, <?= (int) $matchBuckets['weak'] ?>],
+                backgroundColor: ['#2f6b46', '#d9a300', '#ce1126'],
+                hoverBackgroundColor: ['#38835a', '#eab700', '#e01a33'],
+                borderColor: '#fff',
+                borderWidth: 2,
+                hoverOffset: 8,
+              }],
             },
-            options: { plugins: { legend: { position: 'bottom', labels: { font: { family: "'Public Sans', sans-serif", size: 12 }, padding: 12 } } } },
+            options: {
+              maintainAspectRatio: false,
+              cutout: '62%',
+              animation: { animateRotate: true, animateScale: true, duration: 700, easing: 'easeOutQuart' },
+              plugins: {
+                legend: {
+                  position: 'bottom',
+                  labels: { font: { size: 12 }, padding: 14, usePointStyle: true, pointStyle: 'circle' },
+                },
+                tooltip: {
+                  padding: 10,
+                  cornerRadius: 8,
+                  titleFont: { size: 12, weight: 'bold' },
+                  bodyFont: { size: 12 },
+                  callbacks: {
+                    label: function (ctx) {
+                      var pct = mqTotal > 0 ? Math.round((ctx.parsed / mqTotal) * 100) : 0;
+                      return ctx.label + ': ' + ctx.parsed + ' (' + pct + '%)';
+                    },
+                  },
+                },
+              },
+            },
           });
         }
+
         if (ageCtx) {
+          var barGradient = ageCtx.getContext('2d').createLinearGradient(0, 0, 0, 220);
+          barGradient.addColorStop(0, '#0038a8');
+          barGradient.addColorStop(1, '#274b9c');
+
           new Chart(ageCtx, {
             type: 'bar',
             data: {
               labels: <?= json_encode($ageBucketLabels) ?>,
-              datasets: [{ label: 'Candidates', data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>, <?= (int) $ageBuckets['31+'] ?>], backgroundColor: '#0038a8', borderRadius: 4, maxBarThickness: 48 }],
+              datasets: [{
+                label: 'Candidates',
+                data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>, <?= (int) $ageBuckets['31+'] ?>],
+                backgroundColor: barGradient,
+                hoverBackgroundColor: '#0038a8',
+                borderRadius: 6,
+                borderSkipped: false,
+                maxBarThickness: 48,
+              }],
             },
-            options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0, font: { family: "'Public Sans', sans-serif", size: 12 } } }, x: { ticks: { font: { family: "'Public Sans', sans-serif", size: 12 } } } } },
+            options: {
+              maintainAspectRatio: false,
+              animation: { duration: 700, easing: 'easeOutQuart' },
+              plugins: {
+                legend: { display: false },
+                tooltip: {
+                  padding: 10,
+                  cornerRadius: 8,
+                  titleFont: { size: 12, weight: 'bold' },
+                  bodyFont: { size: 12 },
+                  callbacks: {
+                    label: function (ctx) { return ctx.parsed.y + ' candidate' + (ctx.parsed.y === 1 ? '' : 's'); },
+                  },
+                },
+              },
+              scales: {
+                y: {
+                  beginAtZero: true,
+                  grid: { color: '#eef1f5', drawBorder: false },
+                  ticks: { precision: 0, font: { size: 12 } },
+                },
+                x: {
+                  grid: { display: false, drawBorder: false },
+                  ticks: { font: { size: 12 } },
+                },
+              },
+            },
           });
         }
       })();

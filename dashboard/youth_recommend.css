@@ -305,6 +305,15 @@
   margin-top: 0.15rem;
 }
 
+/* ---------- Chart panels (match quality / age distribution) ---------- */
+
+.rec-chart-wrap {
+  position: relative;
+  height: 260px;
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
 @media (max-width: 640px) {
   .rec-picker-row {
     flex-direction: column;
@@ -321,5 +330,9 @@
     gap: 0.6rem;
     width: 100%;
     margin-left: calc(34px + 0.85rem);
+  }
+
+  .rec-chart-wrap {
+    height: 220px;
   }
 }
