@@ -41,13 +41,23 @@ unset($_SESSION['old_email']);
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/auth.css">
+<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/skeleton.css">
 </head>
 <body>
 <div class="auth-shell">
 
   <!-- Branding panel -->
   <section class="brand-panel" aria-hidden="false">
-    <iframe class="brand-bg-frame" src="<?= htmlspecialchars(BASE_URL) ?>/assets/anim/mswdo-3d-logo-animation.html" title="" aria-hidden="true" tabindex="-1" loading="lazy"></iframe>
+    <iframe class="brand-bg-frame" src="<?= htmlspecialchars(BASE_URL) ?>/assets/anim/mswdo-3d-logo-animation.html" title="" aria-hidden="true" tabindex="-1"></iframe>
+
+    <!-- Skeleton shown until the animation iframe finishes loading.
+         JS removes this once the iframe fires 'load' (with a fallback timeout). -->
+    <div class="brand-skeleton" id="brandSkeleton" aria-hidden="true">
+      <div class="sk-mark"></div>
+      <div class="sk-line sk-w1"></div>
+      <div class="sk-line sk-w2"></div>
+      <div class="sk-line sk-w3"></div>
+    </div>
 
     <div class="brand-header">
       <div class="emblem">
@@ -120,5 +130,36 @@ unset($_SESSION['old_email']);
 </div>
 
 <script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/auth.js"></script>
+<script>
+  // Fades out the brand-panel skeleton once the animation iframe has
+  // loaded. Falls back to a hard timeout so it can never get stuck
+  // (e.g. slow network, blocked iframe, ad blocker, etc.).
+  (function () {
+    var frame = document.querySelector('.brand-bg-frame');
+    var skeleton = document.getElementById('brandSkeleton');
+    if (!skeleton) return;
+
+    var hidden = false;
+    function hideSkeleton() {
+      if (hidden) return;
+      hidden = true;
+      skeleton.classList.add('is-hidden');
+      skeleton.addEventListener('transitionend', function () {
+        skeleton.remove();
+      }, { once: true });
+    }
+
+    if (frame) {
+      frame.addEventListener('load', function () {
+        // Small buffer so the animation's first frame has time to paint
+        // before the skeleton disappears underneath it.
+        setTimeout(hideSkeleton, 250);
+      });
+    }
+
+    // Safety net: never let the skeleton block the panel indefinitely.
+    setTimeout(hideSkeleton, 4000);
+  })();
+</script>
 </body>
 </html>
