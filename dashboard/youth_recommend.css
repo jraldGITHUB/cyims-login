@@ -314,6 +314,113 @@
   margin-top: 0.75rem;
 }
 
+/* ---------- History button + panel (Analyze Top 3 Trainings /
+   Search a Specific Training) ----------
+   Small secondary button sitting inline next to each feature's primary
+   action button. Clicking it folds out a list of up to 5 saved runs
+   inside the same panel. Each list item is a plain link back to
+   ?history_analysis=N / ?history_search=N -- this is presentation only,
+   the retrieval logic lives entirely in PHP/session storage. */
+
+.rec-history-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--blue-700);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.rec-history-btn-sm:hover {
+  background: var(--blue-50);
+  border-color: var(--blue-700);
+}
+
+.rec-history-btn-sm svg {
+  flex-shrink: 0;
+}
+
+.rec-history-panel {
+  margin-top: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-50);
+  padding: 0.65rem;
+}
+
+.rec-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.rec-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  border: 1px solid transparent;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.rec-history-item:hover {
+  border-color: var(--line);
+}
+
+.rec-history-item.is-active {
+  background: var(--blue-50);
+  border-color: var(--blue-700);
+}
+
+.rec-history-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.rec-history-item-date {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-900);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rec-history-item-meta {
+  font-size: 0.76rem;
+  color: var(--ink-500);
+}
+
+.rec-history-item-badge {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--blue-700);
+  background: var(--white);
+  border: 1px solid var(--blue-700);
+  padding: 0.15rem 0.5rem;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+
 @media (max-width: 640px) {
   .rec-picker-row {
     flex-direction: column;
@@ -334,5 +441,11 @@
 
   .rec-chart-wrap {
     height: 220px;
+  }
+
+  .rec-history-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
   }
 }

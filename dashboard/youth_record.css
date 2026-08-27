@@ -1,0 +1,358 @@
+/*
+  Youth Records page -- fully self-contained.
+
+  dashboard.css still provides the app shell (sidebar/topbar/.panel/.pill
+  base) and training_programs.css has its own copy of these same rules
+  for its cards. This file intentionally duplicates the .yr-* filter bar,
+  buttons, table, pagination, and modal/form rules rather than relying on
+  dashboard.css's "Shared filter bar" section, so Youth Records doesn't
+  depend on -- or get silently changed by -- edits made for other pages.
+*/
+
+/* ---------- Filter bar ---------- */
+
+.yr-filters-panel {
+  margin-bottom: 1.25rem;
+}
+
+.yr-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.yr-filters-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.yr-filters-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.yr-filters-row2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.yr-filters-row2 select,
+.yr-filters-row1 input.yr-search {
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--ink-900);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem 0.75rem;
+  background: var(--white);
+}
+
+.yr-search {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.yr-filters-row2 select {
+  min-width: 150px;
+}
+
+/* ---------- Buttons ---------- */
+
+.yr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.yr-btn-primary {
+  background: var(--blue-700);
+  color: var(--white);
+}
+
+.yr-btn-primary:hover {
+  background: var(--blue-800);
+}
+
+.yr-btn-outline {
+  background: var(--white);
+  border-color: var(--line);
+  color: var(--ink-600);
+}
+
+.yr-btn-outline:hover {
+  background: var(--paper-50);
+}
+
+/* ---------- Data table ---------- */
+
+.yr-table-panel {
+  padding: 0;
+  overflow: hidden;
+}
+
+.yr-table-scroll {
+  overflow-x: auto;
+}
+
+.yr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.yr-table th {
+  text-align: left;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+  font-weight: 700;
+  padding: 0.9rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.yr-table td {
+  padding: 0.85rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-900);
+  vertical-align: middle;
+}
+
+.yr-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.yr-table tbody tr:hover {
+  background: var(--paper-50);
+}
+
+.yr-id {
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  color: var(--ink-500);
+  white-space: nowrap;
+}
+
+.yr-name {
+  font-weight: 600;
+}
+
+.yr-skills {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-500);
+}
+
+.yr-actions {
+  display: flex;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.yr-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink-600);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.yr-icon-btn:hover {
+  background: var(--blue-50);
+  color: var(--blue-700);
+  border-color: var(--blue-500);
+}
+
+.yr-icon-btn-danger:hover {
+  background: var(--red-50);
+  color: var(--red-700);
+  border-color: var(--red-600);
+}
+
+/* ---------- Status pills ---------- */
+/* dashboard.css's base .pill only ships .blue and .gold -- this page
+   also needs green (ISY), so all three variants live here together. */
+
+.pill.blue {
+  background: var(--blue-100);
+  color: var(--blue-700);
+}
+
+.pill.gold {
+  background: var(--gold-50);
+  color: var(--gold-600);
+}
+
+.pill.green {
+  background: var(--green-50);
+  color: var(--green-600);
+}
+
+/* ---------- Pagination ---------- */
+
+.yr-pagination {
+  display: flex;
+  gap: 0.35rem;
+  padding: 1rem 1.1rem;
+  border-top: 1px solid var(--line);
+}
+
+.yr-page-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 0.5rem;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  color: var(--ink-600);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.yr-page-link.is-active {
+  background: var(--blue-700);
+  border-color: var(--blue-700);
+  color: var(--white);
+}
+
+.yr-page-link:not(.is-active):hover {
+  background: var(--paper-50);
+}
+
+/* ---------- Add/Edit + Import modal, shared form styling ---------- */
+
+.yr-modal-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 24, 43, 0.45);
+  align-items: flex-start;
+  justify-content: center;
+  padding: 4vh 1rem;
+  overflow-y: auto;
+  z-index: 50;
+}
+
+.yr-modal-backdrop.is-open {
+  display: flex;
+}
+
+.yr-modal {
+  background: var(--white);
+  border-radius: var(--radius-md);
+  width: 100%;
+  max-width: 560px;
+  padding: 1.5rem 1.6rem 1.75rem;
+}
+
+.yr-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.yr-modal-head h2 {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 1.25rem;
+  font-weight: 560;
+  color: var(--blue-900);
+  margin: 0;
+}
+
+.yr-modal-close {
+  color: var(--ink-500);
+  text-decoration: none;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0.3rem;
+}
+
+.yr-modal-close:hover {
+  color: var(--ink-900);
+}
+
+.yr-modal-error {
+  background: var(--red-50);
+  color: var(--red-700);
+  font-size: 0.82rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-sm);
+  margin-bottom: 1rem;
+}
+
+.yr-form-row {
+  margin-bottom: 0.95rem;
+}
+
+.yr-form-row label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-600);
+  margin-bottom: 0.3rem;
+}
+
+.yr-form-row input,
+.yr-form-row select,
+.yr-form-row textarea {
+  width: 100%;
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+  color: var(--ink-900);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.75rem;
+  background: var(--white);
+}
+
+.yr-form-row textarea {
+  resize: vertical;
+}
+
+.yr-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+}
+
+.yr-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1.3rem;
+}
+
+@media (max-width: 480px) {
+  .yr-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -183,6 +183,39 @@ function age_bucket(int $age): string
 }
 
 /**
+ * Validates a saved history array from session storage, keeping only
+ * well-formed entries (arrays containing every key in $requiredKeys).
+ * Needed because an earlier version of the History feature stored a
+ * single flat entry directly under the session key (e.g.
+ * $_SESSION['rec_analysis_history']['generated_at']) instead of today's
+ * list of up to 5 entries. Anyone with that older session data still
+ * cached would otherwise hit undefined-key warnings and a fatal count()
+ * error the first time the new list-based code tries to read it. This
+ * silently drops anything that doesn't match the current shape so a
+ * stale session self-heals instead of crashing the page.
+ */
+function sanitize_rec_history(array $raw, array $requiredKeys): array
+{
+    $clean = [];
+    foreach ($raw as $entry) {
+        if (!is_array($entry)) {
+            continue;
+        }
+        $ok = true;
+        foreach ($requiredKeys as $key) {
+            if (!array_key_exists($key, $entry)) {
+                $ok = false;
+                break;
+            }
+        }
+        if ($ok) {
+            $clean[] = $entry;
+        }
+    }
+    return $clean;
+}
+
+/**
  * AI-verified match for ONE specific training program against all youth.
  * Same semantic-matching + verification + OSY/unemployed priority-boost
  * rules as the "Analyze Top 3 Trainings" flow below, just scoped to a
@@ -747,6 +780,39 @@ if ($runAnalysis) {
     }
 }
 
+// ---- History: keep up to the last 5 successful analyses so a plain page
+// refresh -- or picking an older run from the History list -- doesn't lose
+// them. Purely additive session storage -- doesn't touch the matching,
+// verification, or scoring logic above. If this request just produced a
+// fresh result, push it to the front and keep only the 5 most recent. If
+// not, show whichever saved run was explicitly picked (?history_analysis=N)
+// or, by default, the most recent one.
+if (!isset($_SESSION['rec_analysis_history']) || !is_array($_SESSION['rec_analysis_history'])) {
+    $_SESSION['rec_analysis_history'] = [];
+}
+$_SESSION['rec_analysis_history'] = sanitize_rec_history($_SESSION['rec_analysis_history'], ['recommendations', 'generated_at']);
+$recommendationsGeneratedAt = null;
+$recommendationsFromHistory = false;
+$recommendationsHistoryIndex = null;
+if ($recommendations !== null) {
+    array_unshift($_SESSION['rec_analysis_history'], [
+        'recommendations' => $recommendations,
+        'generated_at' => time(),
+    ]);
+    $_SESSION['rec_analysis_history'] = array_slice($_SESSION['rec_analysis_history'], 0, 5);
+    $recommendationsGeneratedAt = $_SESSION['rec_analysis_history'][0]['generated_at'];
+    $recommendationsHistoryIndex = 0;
+} else {
+    $requestedAnalysisIndex = isset($_GET['history_analysis']) ? (int) $_GET['history_analysis'] : 0;
+    if (isset($_SESSION['rec_analysis_history'][$requestedAnalysisIndex])) {
+        $entry = $_SESSION['rec_analysis_history'][$requestedAnalysisIndex];
+        $recommendations = $entry['recommendations'];
+        $recommendationsGeneratedAt = $entry['generated_at'];
+        $recommendationsFromHistory = true;
+        $recommendationsHistoryIndex = $requestedAnalysisIndex;
+    }
+}
+
 // ---- Single-program search: pick one training, see its recommended participants ----
 $selectedProgram = null;
 $programSearchResults = null;
@@ -768,6 +834,40 @@ if ($runProgramSearch) {
         } else {
             $programSearchResults = $singleResult['recommendations'];
         }
+    }
+}
+
+// ---- History: same capped-at-5 pattern as the full analysis above, but
+// for the single-program search. A fresh, successful search pushes to the
+// front; otherwise show whichever saved search was explicitly picked
+// (?history_search=N), or fall back to the most recent so results don't
+// vanish on refresh.
+if (!isset($_SESSION['rec_search_history']) || !is_array($_SESSION['rec_search_history'])) {
+    $_SESSION['rec_search_history'] = [];
+}
+$_SESSION['rec_search_history'] = sanitize_rec_history($_SESSION['rec_search_history'], ['program', 'results', 'generated_at']);
+$searchGeneratedAt = null;
+$searchFromHistory = false;
+$searchHistoryIndex = null;
+if ($selectedProgram !== null && $programSearchResults !== null) {
+    array_unshift($_SESSION['rec_search_history'], [
+        'program' => $selectedProgram,
+        'results' => $programSearchResults,
+        'generated_at' => time(),
+    ]);
+    $_SESSION['rec_search_history'] = array_slice($_SESSION['rec_search_history'], 0, 5);
+    $searchGeneratedAt = $_SESSION['rec_search_history'][0]['generated_at'];
+    $searchHistoryIndex = 0;
+} elseif (!$runProgramSearch) {
+    $requestedSearchIndex = isset($_GET['history_search']) ? (int) $_GET['history_search'] : 0;
+    if (isset($_SESSION['rec_search_history'][$requestedSearchIndex])) {
+        $entry = $_SESSION['rec_search_history'][$requestedSearchIndex];
+        $selectedProgram = $entry['program'];
+        $programSearchResults = $entry['results'];
+        $searchGeneratedAt = $entry['generated_at'];
+        $searchFromHistory = true;
+        $searchHistoryIndex = $requestedSearchIndex;
+        $searchProgramId = (string) $selectedProgram['id'];
     }
 }
 
@@ -844,7 +944,7 @@ if (!empty($aiVerifiedByProgram)) {
 // not as an all-or-nothing switch: a program you've searched shows its
 // real verified number even if the other rows are still keyword estimates.
 $rankingVerifiedByProgram = $aiVerifiedByProgram;
-if ($runProgramSearch && $selectedProgram !== null && $programSearchResults !== null) {
+if ($selectedProgram !== null && $programSearchResults !== null) {
     $searchedYouthIds = [];
     $searchedOsyIds = [];
     foreach ($programSearchResults as $rec) {
@@ -932,21 +1032,46 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 <div class="panel rec-analyze-panel" style="margin-bottom:1.5rem;">
   <div class="rec-analyze-info">
     <p class="panel-title" style="margin-bottom:0.3rem;">Analyze Top 3 Trainings</p>
-    <p class="panel-sub" style="margin:0;">Uses Gemini AI to semantically match every youth to every program — understands that cooking relates to food processing, carpentry to furniture making, and so on. Results appear below.</p>
+    <p class="panel-sub" style="margin:0;">Uses Gemini AI to semantically match every youth to every program.</p>
   </div>
-  <form method="get" style="margin:0; flex-shrink:0;" id="analyze-form">
-    <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
-      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.4rem;"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
-      Analyze Top 3 Trainings
-    </button>
-  </form>
+  <div style="display:flex; align-items:center; gap:0.6rem; flex-shrink:0;">
+    <form method="get" style="margin:0;" id="analyze-form">
+      <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.4rem;"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
+        Analyze Top 3 Trainings
+      </button>
+    </form>
+    <?php if (!empty($_SESSION['rec_analysis_history'])): ?>
+      <button type="button" class="rec-history-btn-sm" id="analysis-history-toggle" aria-expanded="false" aria-controls="analysis-history-panel">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
+        History
+      </button>
+    <?php endif; ?>
+  </div>
+  <?php if (!empty($_SESSION['rec_analysis_history'])): ?>
+    <div class="rec-history-panel" id="analysis-history-panel" hidden>
+      <ul class="rec-history-list">
+        <?php foreach ($_SESSION['rec_analysis_history'] as $idx => $entry): ?>
+          <li>
+            <a href="?history_analysis=<?= (int) $idx ?>" class="rec-history-item<?= $idx === $recommendationsHistoryIndex ? ' is-active' : '' ?>">
+              <span class="rec-history-item-main">
+                <span class="rec-history-item-date"><?= htmlspecialchars(date('M j, Y · g:i A', $entry['generated_at'])) ?></span>
+                <span class="rec-history-item-meta"><?= count($entry['recommendations']) ?> match<?= count($entry['recommendations']) === 1 ? '' : 'es' ?></span>
+              </span>
+              <?php if ($idx === $recommendationsHistoryIndex): ?><span class="rec-history-item-badge">Showing</span><?php endif; ?>
+            </a>
+          </li>
+        <?php endforeach; ?>
+      </ul>
+    </div>
+  <?php endif; ?>
 </div>
 
 <!-- ===== 1b. SEARCH A SPECIFIC TRAINING ===== -->
 <div class="panel" style="margin-bottom:1.5rem;">
   <p class="panel-title" style="margin-bottom:0.3rem;">Search a Specific Training</p>
   <p class="panel-sub" style="margin-bottom:0.9rem;">Pick one livelihood training program to see its AI-verified, data-checked recommended participants.</p>
-  <form method="get" class="rec-picker-row rec-picker-form" id="search-program-form" style="max-width:560px;">
+  <form method="get" class="rec-picker-row rec-picker-form" id="search-program-form" style="max-width:680px;">
     <select name="program_id" required>
       <option value="">Select a training program…</option>
       <?php foreach ($programsList as $p): ?>
@@ -954,15 +1079,38 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <?php endforeach; ?>
     </select>
     <button type="submit" name="search_program" value="1" class="yr-btn yr-btn-primary">Search Participants</button>
+    <?php if (!empty($_SESSION['rec_search_history'])): ?>
+      <button type="button" class="rec-history-btn-sm" id="search-history-toggle" aria-expanded="false" aria-controls="search-history-panel">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
+        History
+      </button>
+    <?php endif; ?>
   </form>
+  <?php if (!empty($_SESSION['rec_search_history'])): ?>
+    <div class="rec-history-panel" id="search-history-panel" hidden style="max-width:680px;">
+      <ul class="rec-history-list">
+        <?php foreach ($_SESSION['rec_search_history'] as $idx => $entry): ?>
+          <li>
+            <a href="?history_search=<?= (int) $idx ?>" class="rec-history-item<?= $idx === $searchHistoryIndex ? ' is-active' : '' ?>">
+              <span class="rec-history-item-main">
+                <span class="rec-history-item-date"><?= htmlspecialchars($entry['program']['name']) ?></span>
+                <span class="rec-history-item-meta"><?= htmlspecialchars(date('M j, Y · g:i A', $entry['generated_at'])) ?></span>
+              </span>
+              <?php if ($idx === $searchHistoryIndex): ?><span class="rec-history-item-badge">Showing</span><?php endif; ?>
+            </a>
+          </li>
+        <?php endforeach; ?>
+      </ul>
+    </div>
+  <?php endif; ?>
 </div>
 
 <!-- ===== 2. RESULTS (Analyze Top 3 Trainings) ===== -->
-<?php if (!$runAnalysis): ?>
+<?php if ($recommendations === null): ?>
   <div class="panel" style="margin-bottom:1.5rem; border-style:dashed;">
     <p style="margin:0; font-size:0.85rem; color:var(--ink-500); text-align:center; padding:0.5rem 0;">Click <strong>Analyze Top 3 Trainings</strong> above to generate the AI-verified, data-checked recommendation list.</p>
   </div>
-<?php elseif ($recommendations !== null): ?>
+<?php else: ?>
   <?php if (empty($recommendations)): ?>
     <div class="panel" style="margin-bottom:1.5rem;"><div class="empty-state"><p>No strong matches found. Try adding more youth records with skills and interests filled in.</p></div></div>
   <?php else: ?>
@@ -1020,6 +1168,9 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         </div>
       </div>
     <?php endforeach; ?>
+    <?php if ($recommendationsFromHistory && $recommendationsGeneratedAt): ?>
+      <p class="build-note" style="background:#fff8e6; border-color:#f3dfa0;">Showing your last saved analysis from <?= htmlspecialchars(date('M j, Y g:i A', $recommendationsGeneratedAt)) ?>. Click <strong>Analyze Top 3 Trainings</strong> above to refresh with current data.</p>
+    <?php endif; ?>
     <p class="build-note">The 3 tables below are the programs with the most AI-verified participants overall — highest headcount first. Within each table, candidates are ordered by AI match score with OSY and unemployed youth boosted higher. A name is never repeated within a single table; the same youth can appear in more than one table since that reflects a genuine fit for a different program, not a duplicate. Every skill/interest cited is independently verified against real stored data before display.</p>
 
     <script src="/dashboard/vendor/chart.umd.min.js"></script>
@@ -1136,13 +1287,16 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 <?php endif; ?>
 
 <!-- ===== 2b. RESULTS (Search a Specific Training) ===== -->
-<?php if ($runProgramSearch && $selectedProgram !== null): ?>
+<?php if ($selectedProgram !== null): ?>
   <div class="section-heading"><h2>Recommended participants — <?= htmlspecialchars($selectedProgram['name']) ?></h2></div>
   <?php if (empty($programSearchResults)): ?>
     <div class="panel" style="margin-bottom:1.5rem;"><div class="empty-state"><p>No genuine matches found for this program yet. Try adding more youth records with skills and interests filled in.</p></div></div>
   <?php else: ?>
     <div class="panel" style="margin-bottom:1.75rem;">
       <p class="panel-sub" style="margin-bottom:1rem;"><?= count($programSearchResults) ?> recommended participant<?= count($programSearchResults) === 1 ? '' : 's' ?>, ranked strongest match first.</p>
+      <?php if ($searchFromHistory && $searchGeneratedAt): ?>
+        <p class="build-note" style="background:#fff8e6; border-color:#f3dfa0; margin-bottom:1rem;">Showing your last saved search from <?= htmlspecialchars(date('M j, Y g:i A', $searchGeneratedAt)) ?>. Pick a program and search again to refresh with current data.</p>
+      <?php endif; ?>
       <?php foreach ($programSearchResults as $i => $rec): ?>
         <div class="rec-result-card">
           <div class="rec-result-head">
@@ -1326,6 +1480,26 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     if (!form) { return; }
     form.addEventListener('submit', startLoading);
   });
+})();
+
+// History panel toggles -- one button each for "Analyze Top 3 Trainings"
+// and "Search a Specific Training". Purely a show/hide of the already
+// server-rendered list; clicking an entry just follows its normal link
+// (?history_analysis=N or ?history_search=N), so no recommendation data
+// or logic is touched here, only whether the list is visible.
+(function () {
+  function setupHistoryToggle(toggleId, panelId) {
+    var toggle = document.getElementById(toggleId);
+    var panel = document.getElementById(panelId);
+    if (!toggle || !panel) { return; }
+    toggle.addEventListener('click', function () {
+      var isOpen = toggle.getAttribute('aria-expanded') === 'true';
+      toggle.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+      panel.hidden = isOpen;
+    });
+  }
+  setupHistoryToggle('analysis-history-toggle', 'analysis-history-panel');
+  setupHistoryToggle('search-history-toggle', 'search-history-panel');
 })();
 </script>
 
