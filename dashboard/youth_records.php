@@ -9,6 +9,27 @@ require_once __DIR__ . '/dashboard_layout.php';
 
 require_role(['focal_person', 'head']);
 
+// Fixed list of Libona barangays -- used to populate the Add/Edit
+// Barangay dropdown so entries are always spelled/spaced consistently.
+// (The filter dropdown above the table stays dynamic -- it only lists
+// barangays that already have records, which is a different purpose.)
+const LIBONA_BARANGAYS = [
+    'Capihan',
+    'Crossing',
+    'Gango',
+    'Kiliog',
+    'Kinawe',
+    'Laturan',
+    'Maambong',
+    'Nangka',
+    'Palabucan',
+    'Poblacion',
+    'Pongol',
+    'San Jose',
+    'Santa Fe',
+    'Sil-ipon',
+];
+
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userName = $_SESSION['user']['name'] ?? 'Staff';
 $userRole = $_SESSION['user']['role'] ?? 'focal_person';
@@ -306,7 +327,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
       <div class="yr-form-row">
         <label>Barangay
-          <input type="text" name="barangay" value="<?= htmlspecialchars((string) ($formValues['barangay'] ?? '')) ?>">
+          <select name="barangay" required>
+            <option value="">Select…</option>
+            <?php foreach (LIBONA_BARANGAYS as $b): ?>
+              <option value="<?= htmlspecialchars($b) ?>" <?= ($formValues['barangay'] ?? '') === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
+            <?php endforeach; ?>
+          </select>
         </label>
       </div>
 
