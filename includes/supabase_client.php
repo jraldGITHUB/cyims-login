@@ -87,6 +87,136 @@ function supabase_request(string $method, string $path, array $headers = [], ?ar
 }
 
 /**
+ * Fires several independent Supabase REST calls CONCURRENTLY instead of
+ * one after another, using PHP's curl_multi_* functions. Each entry in
+ * $requests is ['method' => ..., 'path' => ..., 'headers' => [...] (optional),
+ * 'body' => array|null (optional)] -- the same parameters supabase_request()
+ * takes for a single call. Results come back in the SAME order the
+ * requests were submitted (not completion order), each shaped exactly
+ * like a single supabase_request() call: ['ok','status','data','error'].
+ *
+ * This only changes HOW independent, unrelated reads are sent over the
+ * wire (all at once instead of queued one-by-one) -- it doesn't change
+ * what gets requested, how auth/headers are built, or how responses are
+ * interpreted, so it's safe to use anywhere a page currently makes
+ * several supabase_select()/supabase_rpc() calls that don't depend on
+ * each other's results.
+ *
+ * Falls back to plain sequential supabase_request() calls if curl_multi
+ * isn't available on this host for some reason -- same requests, same
+ * results, just without the concurrency win.
+ *
+ * @param array<int,array{method:string,path:string,headers?:array<string>,body?:?array}> $requests
+ * @return array<int,array{ok: bool, status: int, data: mixed, error: ?string}>
+ */
+function supabase_request_multi(array $requests): array
+{
+    if (empty($requests)) {
+        return [];
+    }
+
+    if (!function_exists('curl_multi_init')) {
+        $results = [];
+        foreach ($requests as $req) {
+            $results[] = supabase_request($req['method'], $req['path'], $req['headers'] ?? [], $req['body'] ?? null);
+        }
+        return $results;
+    }
+
+    $multiHandle = curl_multi_init();
+    $handles = [];
+    $defaultHeaders = [
+        'apikey: ' . SUPABASE_ANON_KEY,
+        'Content-Type: application/json',
+    ];
+
+    foreach ($requests as $i => $req) {
+        $ch = curl_init(SUPABASE_URL . $req['path']);
+        $opts = [
+            CURLOPT_CUSTOMREQUEST => $req['method'],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => array_merge($defaultHeaders, $req['headers'] ?? []),
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT => 10,
+        ];
+        $body = $req['body'] ?? null;
+        if ($body !== null) {
+            // Same "empty array becomes a JSON object" fix as supabase_request()
+            // -- PostgREST's /rpc/ endpoint expects {} not [] for no-argument calls.
+            $opts[CURLOPT_POSTFIELDS] = empty($body) ? '{}' : json_encode($body);
+        }
+        curl_setopt_array($ch, $opts);
+        curl_multi_add_handle($multiHandle, $ch);
+        $handles[$i] = $ch;
+    }
+
+    $running = null;
+    do {
+        $status = curl_multi_exec($multiHandle, $running);
+        if ($running) {
+            curl_multi_select($multiHandle, 1.0);
+        }
+    } while ($running && $status === CURLM_OK);
+
+    $results = [];
+    foreach ($handles as $i => $ch) {
+        $response = curl_multi_getcontent($ch);
+        $httpStatus = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_multi_remove_handle($multiHandle, $ch);
+        curl_close($ch);
+
+        if ($response === false && $httpStatus === 0) {
+            $results[$i] = [
+                'ok' => false,
+                'status' => 0,
+                'data' => null,
+                'error' => $curlError !== '' ? $curlError : 'Could not reach Supabase. Check SUPABASE_URL and your connection.',
+            ];
+            continue;
+        }
+
+        $decoded = json_decode((string) $response, true);
+        $ok = $httpStatus >= 200 && $httpStatus < 300;
+        $results[$i] = [
+            'ok' => $ok,
+            'status' => $httpStatus,
+            'data' => $decoded,
+            'error' => $ok ? null : (
+                $decoded['error_description']
+                ?? $decoded['msg']
+                ?? $decoded['message']
+                ?? $decoded['hint']
+                ?? 'Request to Supabase failed.'
+            ),
+        ];
+    }
+    curl_multi_close($multiHandle);
+
+    ksort($results);
+    return array_values($results);
+}
+
+/**
+ * Converts one raw supabase_request()-shaped result (ok/status/data/error)
+ * into the same ['ok','rows','error'] shape supabase_select() returns --
+ * byte-for-byte the same conversion supabase_select() does internally.
+ * Used to unpack a SELECT-style entry out of supabase_request_multi()'s
+ * batched results without re-fetching it.
+ *
+ * @param array{ok: bool, status?: int, data: mixed, error: ?string} $rawResult
+ * @return array{ok: bool, rows: array, error: ?string}
+ */
+function supabase_select_shape(array $rawResult): array
+{
+    if (!$rawResult['ok']) {
+        return ['ok' => false, 'rows' => [], 'error' => $rawResult['error']];
+    }
+
+    return ['ok' => true, 'rows' => is_array($rawResult['data']) ? $rawResult['data'] : [], 'error' => null];
+}
+
+/**
  * Sign in with email + password against Supabase Auth.
  *
  * @return array{ok: bool, access_token: ?string, refresh_token: ?string, user_id: ?string, error: ?string}
@@ -163,11 +293,7 @@ function supabase_select(string $accessToken, string $table, string $query = '')
     $path = '/rest/v1/' . $table . ($query !== '' ? '?' . $query : '');
     $result = supabase_request('GET', $path, ['Authorization: Bearer ' . $accessToken]);
 
-    if (!$result['ok']) {
-        return ['ok' => false, 'rows' => [], 'error' => $result['error']];
-    }
-
-    return ['ok' => true, 'rows' => is_array($result['data']) ? $result['data'] : [], 'error' => null];
+    return supabase_select_shape($result);
 }
 
 /**
@@ -280,6 +406,32 @@ function supabase_rpc(string $accessToken, string $function, array $args = []): 
 }
 
 /**
+ * Shared default-merging logic behind supabase_get_dashboard_stats().
+ * Pulled into its own function so a batched/concurrent RPC result (from
+ * supabase_request_multi()) can be turned into the same ['ok','stats','error']
+ * shape without making a second, redundant request. supabase_get_dashboard_stats()
+ * below is unchanged in behavior -- it just calls this instead of inlining it.
+ *
+ * @param array{ok: bool, data: mixed, error: ?string} $rpcResult Shaped like supabase_rpc()'s return (a raw supabase_request_multi() entry also fits, since it has the same ok/data/error keys plus an unused 'status')
+ * @return array{ok: bool, stats: array<string,int>, error: ?string}
+ */
+function supabase_dashboard_stats_from_rpc_result(array $rpcResult): array
+{
+    $defaults = [
+        'total' => 0, 'isy' => 0, 'osy' => 0,
+        'employed' => 0, 'unemployed' => 0,
+        'active_programs' => 0, 'staff_accounts' => 0,
+        'age_15_17' => 0, 'age_18_24' => 0, 'age_25_30' => 0,
+    ];
+
+    if (!$rpcResult['ok'] || !is_array($rpcResult['data'])) {
+        return ['ok' => false, 'stats' => $defaults, 'error' => $rpcResult['error'] ?? 'Could not load dashboard stats.'];
+    }
+
+    return ['ok' => true, 'stats' => array_merge($defaults, $rpcResult['data']), 'error' => null];
+}
+
+/**
  * Everything the dashboard's stat cards and age-bracket panel need, in
  * one round trip via the get_dashboard_stats() SQL function (see
  * sql/dashboard_schema.sql). Falls back to all-zero counts -- rather
@@ -290,18 +442,7 @@ function supabase_rpc(string $accessToken, string $function, array $args = []): 
  */
 function supabase_get_dashboard_stats(string $accessToken): array
 {
-    $defaults = [
-        'total' => 0, 'isy' => 0, 'osy' => 0,
-        'employed' => 0, 'unemployed' => 0,
-        'active_programs' => 0, 'staff_accounts' => 0,
-        'age_15_17' => 0, 'age_18_24' => 0, 'age_25_30' => 0,
-    ];
-
     $result = supabase_rpc($accessToken, 'get_dashboard_stats');
 
-    if (!$result['ok'] || !is_array($result['data'])) {
-        return ['ok' => false, 'stats' => $defaults, 'error' => $result['error'] ?? 'Could not load dashboard stats.'];
-    }
-
-    return ['ok' => true, 'stats' => array_merge($defaults, $result['data']), 'error' => null];
+    return supabase_dashboard_stats_from_rpc_result($result);
 }

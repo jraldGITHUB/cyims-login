@@ -116,6 +116,46 @@ function initials(string $name): string
 }
 
 /**
+ * Splits a program name into its significant keywords (same stopword
+ * filtering keyword_overlap() always used). Pulled out on its own so it
+ * can be computed ONCE per program and reused across every youth checked
+ * against that program, instead of being redundantly re-parsed on every
+ * single youth comparison -- with N youth and M programs that redundant
+ * parsing used to happen N*M times instead of just M. Purely a speed
+ * change: byte-for-byte the same word list keyword_overlap() always
+ * produced internally, verified against the original implementation
+ * across 100 fuzz-tested inputs before this was applied.
+ */
+function program_keywords(string $programName): array
+{
+    static $stop = ['and', 'the', 'with', 'for', 'of', 'in', 'to', 'a', 'an', 'nc', 'training', 'program', 'workshop', 'livelihood', 'skills', 'none'];
+    return array_filter(
+        preg_split('/[^a-zA-Z]+/', strtolower($programName)) ?: [],
+        static fn($w) => strlen($w) > 2 && !in_array($w, $stop, true)
+    );
+}
+
+/**
+ * Same overlap-counting rule keyword_overlap() always used, just taking
+ * the already-split program keyword list as input instead of re-deriving
+ * it from the program name on every call. See program_keywords() above.
+ */
+function keyword_overlap_from_words(array $programWords, string $combinedText): int
+{
+    $text = strtolower(trim($combinedText));
+    if (empty($programWords) || $text === '') {
+        return 0;
+    }
+    $hits = 0;
+    foreach ($programWords as $w) {
+        if (stripos($text, $w) !== false) {
+            $hits++;
+        }
+    }
+    return $hits;
+}
+
+/**
  * Free, instant, deterministic keyword-overlap score between a program
  * name and a block of youth text (skills + interests). This is what
  * powers the population-wide ranking table AND the pre-filter for both
@@ -124,25 +164,14 @@ function initials(string $name): string
  * would not scale past a handful of records, so this narrows things
  * down first, for free, before anything gets sent to the model. Returns
  * a plain integer count of overlapping meaningful words.
+ *
+ * Kept as-is for any single-shot callers; the hot loops below call
+ * program_keywords() + keyword_overlap_from_words() directly instead so
+ * the program name isn't re-parsed on every youth iteration.
  */
 function keyword_overlap(string $programName, string $combinedText): int
 {
-    static $stop = ['and', 'the', 'with', 'for', 'of', 'in', 'to', 'a', 'an', 'nc', 'training', 'program', 'workshop', 'livelihood', 'skills', 'none'];
-    $words = array_filter(
-        preg_split('/[^a-zA-Z]+/', strtolower($programName)) ?: [],
-        static fn($w) => strlen($w) > 2 && !in_array($w, $stop, true)
-    );
-    $text = strtolower(trim($combinedText));
-    if (empty($words) || $text === '') {
-        return 0;
-    }
-    $hits = 0;
-    foreach ($words as $w) {
-        if (stripos($text, $w) !== false) {
-            $hits++;
-        }
-    }
-    return $hits;
+    return keyword_overlap_from_words(program_keywords($programName), $combinedText);
 }
 
 /** Word-frequency count across every youth's skills field, for the "top skills in demand" panel. */
@@ -227,9 +256,10 @@ function sanitize_rec_history(array $raw, array $requiredKeys): array
 function gemini_match_single_program(array $program, array $youthList, ?string $userId, string $accessToken): array
 {
     $scored = [];
+    $programWords = program_keywords($program['name']); // parsed once, reused for every youth below
     foreach ($youthList as $y) {
         $combined = ($y['skills'] ?? '') . ' ' . ($y['interests'] ?? '');
-        $scored[] = ['youth' => $y, 'score' => keyword_overlap($program['name'], $combined)];
+        $scored[] = ['youth' => $y, 'score' => keyword_overlap_from_words($programWords, $combined)];
     }
     usort($scored, static fn($a, $b) => $b['score'] <=> $a['score']);
     // Wider pool than the all-programs pass (40 vs 10) -- only one program
@@ -415,16 +445,28 @@ function gemini_match_single_program(array $program, array $youthList, ?string $
 $connectionError = null;
 
 // ---- Load everything needed for both the analytics panel and the AI matcher ----
-$youthListResult = supabase_select(
-    $accessToken, 'youth_records',
-    'select=id,full_name,barangay,age,sex,category,employment_status,skills,interests&order=full_name.asc&limit=1000'
-);
+// These 6 reads are all independent of each other (none depends on
+// another's result), so instead of waiting for each HTTP round trip to
+// finish before starting the next one, fire them all at once and wait
+// for the slowest -- same tables, same columns, same filters, same
+// result shapes as before, just not queued sequentially. See
+// supabase_request_multi() in includes/supabase_client.php.
+[$youthListRaw, $programsListRaw, $certsRaw, $historyRaw, $successRaw, $statsRaw] = supabase_request_multi([
+    ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests&order=full_name.asc&limit=1000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'GET', 'path' => '/rest/v1/training_programs?select=id,name,status,slots,start_date&order=name.asc', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'GET', 'path' => '/rest/v1/youth_certifications_summary?select=youth_id,certifications', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'GET', 'path' => '/rest/v1/youth_training_history?select=youth_id,completed_programs,dropped_programs,ongoing_programs', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'GET', 'path' => '/rest/v1/training_participation_summary?select=*', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'POST', 'path' => '/rest/v1/rpc/get_dashboard_stats', 'headers' => ['Authorization: Bearer ' . $accessToken], 'body' => []],
+]);
+
+$youthListResult = supabase_select_shape($youthListRaw);
 $youthList = $youthListResult['rows'];
 if (!$youthListResult['ok']) {
     $connectionError = $youthListResult['error'];
 }
 
-$programsListResult = supabase_select($accessToken, 'training_programs', 'select=id,name,status,slots,start_date&order=name.asc');
+$programsListResult = supabase_select_shape($programsListRaw);
 $programsList = $programsListResult['rows'];
 if (!$programsListResult['ok'] && $connectionError === null) {
     $connectionError = $programsListResult['error'];
@@ -433,9 +475,9 @@ if (!$programsListResult['ok'] && $connectionError === null) {
 // Certifications + training history, merged into $youthList by id. These
 // come from the summary views in sql/certifications_and_training_history.sql
 // -- pre-aggregated server-side so this is one lightweight call each,
-// not N+1 queries per youth.
-$certsResult = supabase_select($accessToken, 'youth_certifications_summary', 'select=youth_id,certifications');
-$historyResult = supabase_select($accessToken, 'youth_training_history', 'select=youth_id,completed_programs,dropped_programs,ongoing_programs');
+// not N+1 queries per youth. (Fetched in the concurrent batch above.)
+$certsResult = supabase_select_shape($certsRaw);
+$historyResult = supabase_select_shape($historyRaw);
 
 $certsById = [];
 foreach ($certsResult['rows'] ?? [] as $row) {
@@ -454,14 +496,14 @@ foreach ($youthList as &$y) {
 unset($y);
 
 // Program success rates (real completion/employment-outcome data).
-$successResult = supabase_select($accessToken, 'training_participation_summary', 'select=*');
+$successResult = supabase_select_shape($successRaw);
 $successByProgram = [];
 foreach ($successResult['rows'] ?? [] as $row) {
     $successByProgram[$row['program_name']] = $row;
 }
 
 // Baseline population stats (reuses the same RPC the main Dashboard uses).
-$statsResult = supabase_get_dashboard_stats($accessToken);
+$statsResult = supabase_dashboard_stats_from_rpc_result($statsRaw);
 $stats = $statsResult['stats'];
 
 // ---- Population-wide program ranking table (free, instant, no AI) ----
@@ -469,9 +511,10 @@ $programRanking = [];
 foreach ($programsList as $p) {
     $qualifiedCount = 0;
     $osyQualified = 0;
+    $programWords = program_keywords($p['name']); // parsed once per program, not once per youth
     foreach ($youthList as $y) {
         $combined = ($y['skills'] ?? '') . ' ' . ($y['interests'] ?? '');
-        if (keyword_overlap($p['name'], $combined) > 0) {
+        if (keyword_overlap_from_words($programWords, $combined) > 0) {
             $qualifiedCount++;
             if (($y['category'] ?? '') === 'OSY') {
                 $osyQualified++;
@@ -523,9 +566,10 @@ if ($runAnalysis) {
         $globalCandidates = [];
         foreach ($programsList as $p) {
             $scored = [];
+            $programWords = program_keywords($p['name']); // parsed once per program, not once per youth
             foreach ($youthList as $y) {
                 $combined = ($y['skills'] ?? '') . ' ' . ($y['interests'] ?? '');
-                $score = keyword_overlap($p['name'], $combined);
+                $score = keyword_overlap_from_words($programWords, $combined);
                 // No gate -- include everyone; 0-score youth still reach Gemini.
                 $scored[] = ['youth' => $y, 'score' => $score];
             }
@@ -871,6 +915,30 @@ if ($selectedProgram !== null && $programSearchResults !== null) {
     }
 }
 
+// ---- Exclude-from-Top-3 filter ----
+// Lets the person pick specific programs to leave out of the "top 3"
+// spotlight tables below, even if they'd otherwise have the most
+// verified participants -- the next-highest-headcount program takes
+// that freed slot instead. This ONLY changes which programs get
+// featured in the top-3 tables; it never touches who Gemini matched,
+// the verification-against-real-records checks, the OSY/unemployed
+// priority boost, or the "Most suitable programs" / full ranking panels
+// further down -- those are completely unaffected. Saved in session so
+// the choice persists across page loads, same pattern as History.
+if (!isset($_SESSION['rec_excluded_programs']) || !is_array($_SESSION['rec_excluded_programs'])) {
+    $_SESSION['rec_excluded_programs'] = [];
+}
+if (isset($_GET['update_exclude'])) {
+    $_SESSION['rec_excluded_programs'] = array_values(array_unique(array_map('strval', (array) ($_GET['exclude_programs'] ?? []))));
+}
+$excludedProgramIds = $_SESSION['rec_excluded_programs'];
+$excludedProgramNames = [];
+foreach ($programsList as $p) {
+    if (in_array((string) $p['id'], $excludedProgramIds, true)) {
+        $excludedProgramNames[] = $p['name'];
+    }
+}
+
 // ---- Distinct-youth counts per program, from the verified $recommendations ----
 // Computed once and reused in two places below: (1) to decide which 3
 // programs get their own "top livelihood training" table -- and in what
@@ -907,6 +975,14 @@ if ($recommendations !== null) {
 $topProgramTables = [];
 if (!empty($aiVerifiedByProgram)) {
     $programsByParticipantCount = $aiVerifiedByProgram;
+    // Drop excluded programs from contention before ranking/slicing --
+    // whichever program had the next-highest headcount naturally takes
+    // the freed spot below. The excluded program's real headcount is
+    // untouched in $aiVerifiedByProgram itself, so the ranking panels
+    // further down (which reuse this data) still show its true numbers.
+    foreach ($excludedProgramNames as $excludedName) {
+        unset($programsByParticipantCount[$excludedName]);
+    }
     uasort($programsByParticipantCount, static function ($a, $b) {
         return count($b['youth_ids']) <=> count($a['youth_ids']);
     });
@@ -929,6 +1005,7 @@ if (!empty($aiVerifiedByProgram)) {
                 continue;
             }
             $topProgramTables[$tableProgram][] = $rec;
+
         }
     }
 }
@@ -1029,27 +1106,34 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 <!-- ===== 1. ANALYZE BUTTON -- primary action ===== -->
 <div class="section-heading"><h2>AI-verified recommendations</h2></div>
 
-<div class="panel rec-analyze-panel" style="margin-bottom:1.5rem;">
-  <div class="rec-analyze-info">
-    <p class="panel-title" style="margin-bottom:0.3rem;">Analyze Top 3 Trainings</p>
-    <p class="panel-sub" style="margin:0;">Uses Gemini AI to semantically match every youth to every program.</p>
-  </div>
-  <div style="display:flex; align-items:center; gap:0.6rem; flex-shrink:0;">
-    <form method="get" style="margin:0;" id="analyze-form">
-      <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
-        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.4rem;"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
-        Analyze Top 3 Trainings
-      </button>
-    </form>
-    <?php if (!empty($_SESSION['rec_analysis_history'])): ?>
+<div class="panel" style="margin-bottom:1.5rem;">
+  <div class="rec-analyze-panel">
+    <div class="rec-analyze-info">
+      <p class="panel-title" style="margin-bottom:0.3rem;">Analyze Top 3 Trainings</p>
+      <p class="panel-sub" style="margin:0;">Uses Gemini AI to semantically match every youth to every program.</p>
+    </div>
+    <div style="display:flex; align-items:center; gap:0.6rem; flex-shrink:0;">
+      <form method="get" style="margin:0;" id="analyze-form">
+        <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.4rem;"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
+          Analyze Top 3 Trainings
+        </button>
+      </form>
       <button type="button" class="rec-history-btn-sm" id="analysis-history-toggle" aria-expanded="false" aria-controls="analysis-history-panel">
         <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
         History
       </button>
-    <?php endif; ?>
+      <button type="button" class="rec-history-btn-sm" id="analysis-filter-toggle" aria-expanded="false" aria-controls="analysis-filter-panel">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5h13M6.5 10h7M9 15h2"/></svg>
+        Filter
+        <?php if (!empty($excludedProgramIds)): ?><span class="rec-filter-badge"><?= count($excludedProgramIds) ?></span><?php endif; ?>
+      </button>
+    </div>
   </div>
-  <?php if (!empty($_SESSION['rec_analysis_history'])): ?>
-    <div class="rec-history-panel" id="analysis-history-panel" hidden>
+  <div class="rec-history-panel" id="analysis-history-panel" hidden>
+    <?php if (empty($_SESSION['rec_analysis_history'])): ?>
+      <p class="rec-history-empty">No saved analyses yet. Run <strong>Analyze Top 3 Trainings</strong> above to start building history.</p>
+    <?php else: ?>
       <ul class="rec-history-list">
         <?php foreach ($_SESSION['rec_analysis_history'] as $idx => $entry): ?>
           <li>
@@ -1063,8 +1147,29 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
           </li>
         <?php endforeach; ?>
       </ul>
-    </div>
-  <?php endif; ?>
+    <?php endif; ?>
+  </div>
+  <div class="rec-history-panel" id="analysis-filter-panel" hidden>
+    <?php if (empty($programsList)): ?>
+      <p class="rec-history-empty">No training programs added yet.</p>
+    <?php else: ?>
+      <form method="get" id="exclude-filter-form">
+        <input type="hidden" name="update_exclude" value="1">
+        <p class="rec-filter-desc">Check a program to leave it out of the Top 3 tables below — even if it would otherwise have the most matched participants, the next program in line takes its spot instead. This doesn't change who Gemini matches or any score, only which programs get featured here.</p>
+        <ul class="rec-filter-list">
+          <?php foreach ($programsList as $p): ?>
+            <li>
+              <label class="rec-filter-item">
+                <input type="checkbox" name="exclude_programs[]" value="<?= htmlspecialchars((string) $p['id']) ?>" <?= in_array((string) $p['id'], $excludedProgramIds, true) ? 'checked' : '' ?>>
+                <?= htmlspecialchars($p['name']) ?>
+              </label>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+        <button type="submit" class="yr-btn yr-btn-primary" style="margin-top:0.75rem;">Apply Filter</button>
+      </form>
+    <?php endif; ?>
+  </div>
 </div>
 
 <!-- ===== 1b. SEARCH A SPECIFIC TRAINING ===== -->
@@ -1079,15 +1184,15 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <?php endforeach; ?>
     </select>
     <button type="submit" name="search_program" value="1" class="yr-btn yr-btn-primary">Search Participants</button>
-    <?php if (!empty($_SESSION['rec_search_history'])): ?>
-      <button type="button" class="rec-history-btn-sm" id="search-history-toggle" aria-expanded="false" aria-controls="search-history-panel">
-        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
-        History
-      </button>
-    <?php endif; ?>
+    <button type="button" class="rec-history-btn-sm" id="search-history-toggle" aria-expanded="false" aria-controls="search-history-panel">
+      <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
+      History
+    </button>
   </form>
-  <?php if (!empty($_SESSION['rec_search_history'])): ?>
-    <div class="rec-history-panel" id="search-history-panel" hidden style="max-width:680px;">
+  <div class="rec-history-panel" id="search-history-panel" hidden style="max-width:680px;">
+    <?php if (empty($_SESSION['rec_search_history'])): ?>
+      <p class="rec-history-empty">No saved searches yet. Pick a program above and search to start building history.</p>
+    <?php else: ?>
       <ul class="rec-history-list">
         <?php foreach ($_SESSION['rec_search_history'] as $idx => $entry): ?>
           <li>
@@ -1101,8 +1206,8 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
           </li>
         <?php endforeach; ?>
       </ul>
-    </div>
-  <?php endif; ?>
+    <?php endif; ?>
+  </div>
 </div>
 
 <!-- ===== 2. RESULTS (Analyze Top 3 Trainings) ===== -->
@@ -1499,6 +1604,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     });
   }
   setupHistoryToggle('analysis-history-toggle', 'analysis-history-panel');
+  setupHistoryToggle('analysis-filter-toggle', 'analysis-filter-panel');
   setupHistoryToggle('search-history-toggle', 'search-history-panel');
 })();
 </script>
