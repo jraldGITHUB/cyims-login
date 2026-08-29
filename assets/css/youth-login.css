@@ -1,0 +1,119 @@
+/*
+  Youth login — accent overrides on top of auth.css.
+  Staff login is blue-led (var(--blue-700) submit button, eyebrow, etc.);
+  youth login is gold-led, matching the "is-youth" entry card on
+  landing.php, so the two sign-in paths stay visually distinct while
+  sharing the exact same layout, type, and spacing rules.
+*/
+
+.form-card.accent-gold .eyebrow {
+  color: var(--gold-600);
+}
+
+.form-card.accent-gold .submit-btn {
+  background: var(--gold-500);
+  color: var(--blue-900);
+}
+
+.form-card.accent-gold .submit-btn:hover {
+  background: #ffe066;
+}
+
+.form-card.accent-gold .submit-btn:focus-visible {
+  outline: 3px solid var(--blue-700);
+}
+
+.form-card.accent-gold .field input:focus-visible {
+  border-color: var(--gold-600);
+  box-shadow: 0 0 0 3px rgba(207, 159, 0, 0.16);
+}
+
+.form-card.accent-gold .toggle-password {
+  color: var(--gold-600);
+}
+
+/* Small back-to-landing link above the eyebrow */
+
+.form-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-500);
+  text-decoration: none;
+  margin-bottom: 1.5rem;
+}
+
+.form-back-link:hover {
+  color: var(--blue-700);
+}
+
+.form-back-link svg {
+  flex-shrink: 0;
+}
+
+/* Simple feature list inside the static (non-animated) brand panel used
+   on youth_login.php — the staff login's brand panel has the 3D logo
+   iframe; this one doesn't, so this list fills that space with content
+   instead of empty space. */
+
+.brand-feature-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  position: relative;
+  z-index: 1;
+  animation: fade-in-up 0.8s ease-out 0.2s both;
+}
+
+.brand-feature-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--panel-fg-muted);
+}
+
+.brand-feature-list li svg {
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+  color: var(--gold-500);
+}
+
+.brand-feature-list li strong {
+  color: var(--panel-fg);
+  font-weight: 600;
+}
+
+/* Link to staff sign-in, symmetric with the "Staff sign in" link on
+   landing.php's topbar. */
+
+.form-alt-link {
+  margin-top: 1.5rem;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--ink-500);
+}
+
+.form-alt-link a {
+  color: var(--blue-700);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.form-alt-link a:hover {
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-feature-list {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

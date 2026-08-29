@@ -23,6 +23,28 @@ $runAnalysis = isset($_GET['run']);
 $searchProgramId = $_GET['program_id'] ?? '';
 $runProgramSearch = isset($_GET['search_program']) && $searchProgramId !== '';
 
+// ---- Which results section is currently "active" ----
+// Both "Analyze Top 3 Trainings" and "Search a Specific Training" keep
+// their last result cached in session (see the History fallback further
+// down), so without this, running one and then the other would leave
+// BOTH sections visible at once -- the old one never goes away just
+// because it wasn't touched this request. This tracks whichever the
+// person most recently acted on -- clicking a button, a History entry,
+// or applying the Top-3 exclusion filter -- and only that section is
+// shown below; the other stays cached and reappears if the person
+// switches back. This only changes WHICH section is displayed; it
+// doesn't touch what data is loaded, computed, matched, or verified.
+if ($runAnalysis) {
+    $_SESSION['rec_active_mode'] = 'analysis';
+} elseif ($runProgramSearch) {
+    $_SESSION['rec_active_mode'] = 'search';
+} elseif (isset($_GET['history_analysis']) || isset($_GET['update_exclude'])) {
+    $_SESSION['rec_active_mode'] = 'analysis';
+} elseif (isset($_GET['history_search'])) {
+    $_SESSION['rec_active_mode'] = 'search';
+}
+$activeResultMode = $_SESSION['rec_active_mode'] ?? null;
+
 /**
  * Calls the Gemini API and returns the raw text response.
  *
@@ -174,10 +196,56 @@ function keyword_overlap(string $programName, string $combinedText): int
     return keyword_overlap_from_words(program_keywords($programName), $combinedText);
 }
 
-/** Word-frequency count across every youth's skills field, for the "top skills in demand" panel. */
+/**
+ * Word-frequency count across every youth's skills field, for the "top
+ * skills in demand" panel. Skills fields are free text, often written as
+ * full sentences ("marunong magluto, mahilig magtahi", "good at cooking
+ * and welding") rather than a clean comma list -- so this works by
+ * stripping out connector/modal/descriptive filler words and counting
+ * whatever's left, rather than trying to match against a fixed list of
+ * "real" skills. That filler list covers English, Tagalog, and Bisaya
+ * (Cebuano) -- the most common languages skills get entered in here --
+ * so a genuine skill word inside a Tagalog or Bisaya sentence surfaces
+ * the same way an English one does, instead of being outnumbered by
+ * untranslated connector words the old English-only list never caught.
+ * Purely a display-panel helper -- entirely separate from keyword_overlap()
+ * and the AI matching pipeline, so widening this filter doesn't touch
+ * any matching, verification, or scoring logic.
+ */
 function top_skill_tokens(array $youthList, int $limit = 10): array
 {
-    static $stop = ['and', 'the', 'with', 'for', 'of', 'in', 'to', 'a', 'an', 'none', 'not', 'listed', 'skills', 'skill', 'basic', 'good', 'has'];
+    static $stop = [
+        // English: connectors, pronouns, auxiliary verbs
+        'and', 'the', 'with', 'for', 'of', 'in', 'to', 'a', 'an', 'is', 'are', 'was', 'were',
+        'be', 'been', 'being', 'he', 'she', 'they', 'we', 'you', 'it', 'his', 'her', 'their',
+        'our', 'my', 'your', 'have', 'has', 'had', 'can', 'able', 'also', 'very', 'so', 'as',
+        'at', 'on', 'by', 'from', 'that', 'this', 'these', 'those', 'who', 'which',
+        // English: filler describing the person rather than a skill
+        'none', 'not', 'listed', 'skills', 'skill', 'basic', 'good', 'nice', 'kind',
+        'happy', 'person', 'people', 'friendly', 'hardworking', 'honest', 'responsible',
+        'active', 'positive', 'polite', 'helpful', 'cheerful', 'motivated', 'reliable',
+        'trustworthy', 'diligent', 'smart', 'strong', 'young', 'willing',
+
+        // Tagalog: connectors, pronouns, particles
+        'ang', 'ng', 'nang', 'sa', 'na', 'mga', 'at', 'ay', 'ako', 'siya', 'kami', 'kayo',
+        'sila', 'ito', 'iyan', 'iyon', 'dito', 'diyan', 'doon', 'kung', 'kasi', 'dahil',
+        'pero', 'lang', 'din', 'rin', 'po', 'opo', 'wala', 'meron', 'may', 'mayroon',
+        'para', 'upang', 'wag', 'huwag', 'hindi', 'oo', 'yung', 'yun', 'niya', 'nila',
+        'namin', 'natin', 'ninyo',
+        // Tagalog: modal/descriptive filler, not a skill on its own
+        'marunong', 'mahilig', 'kaya', 'alam', 'gawa', 'ginagawa', 'magaling', 'mabait',
+        'masipag', 'matulungin', 'masaya', 'tao', 'matalino',
+
+        // Bisaya/Cebuano: connectors, pronouns, particles
+        'ug', 'nga', 'kay', 'mao', 'naa', 'ako', 'siya', 'kami', 'kamo',
+        'kini', 'kana', 'diri', 'diha', 'didto', 'unsa', 'kinsa', 'asa',
+        'usab', 'buot', 'ganahan', 'kon', 'apan', 'iya', 'ila', 'namo', 'nato', 'inyo',
+        // Bisaya/Cebuano: modal/descriptive filler, not a skill on its own
+        'kabalo', 'nahibalo', 'maayo', 'buotan', 'kugihan', 'malipayon', 'tawo', 'batan',
+        // Bisaya/Cebuano: verb prefixes that split off as their own token from
+        // hyphenated forms like "mag-drive" or "nag-luto" -- not skills alone
+        'mag', 'nag', 'pud', 'gyud', 'jud',
+    ];
     $freq = [];
     foreach ($youthList as $y) {
         $text = strtolower((string) ($y['skills'] ?? ''));
@@ -443,6 +511,16 @@ function gemini_match_single_program(array $program, array $youthList, ?string $
 }
 
 $connectionError = null;
+// A fresh analyze/search attempt redirects to a clean URL right after
+// running (see the Post-Redirect-Get blocks below) so a page refresh
+// can't resubmit ?run=1 or ?search_program=1 and silently trigger
+// another Gemini call / another History entry. If that attempt hit an
+// error, it's stashed here for exactly one request so it still shows up
+// after the redirect.
+if (isset($_SESSION['rec_flash_error'])) {
+    $connectionError = $_SESSION['rec_flash_error'];
+    unset($_SESSION['rec_flash_error']);
+}
 
 // ---- Load everything needed for both the analytics panel and the AI matcher ----
 // These 6 reads are all independent of each other (none depends on
@@ -857,6 +935,22 @@ if ($recommendations !== null) {
     }
 }
 
+// ---- Post-Redirect-Get: this request just ran a fresh analysis (or
+// tried to). Redirect to a clean URL before any HTML is sent so the
+// browser's address bar no longer has ?run=1 in it -- refreshing the
+// resulting page just reloads the History entry saved above (or, on
+// failure, reloads whatever was last saved) instead of silently firing
+// another Gemini call and adding another duplicate History entry every
+// time the page is reloaded. Any error is preserved across the redirect
+// via the one-time flash consumed near the top of the file.
+if ($runAnalysis) {
+    if ($connectionError !== null) {
+        $_SESSION['rec_flash_error'] = $connectionError;
+    }
+    header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?history_analysis=0');
+    exit;
+}
+
 // ---- Single-program search: pick one training, see its recommended participants ----
 $selectedProgram = null;
 $programSearchResults = null;
@@ -913,6 +1007,20 @@ if ($selectedProgram !== null && $programSearchResults !== null) {
         $searchHistoryIndex = $requestedSearchIndex;
         $searchProgramId = (string) $selectedProgram['id'];
     }
+}
+
+// ---- Post-Redirect-Get: this request just ran a fresh single-program
+// search (or tried to). Same reasoning as the analysis redirect above --
+// redirect to a clean URL before any HTML is sent so refreshing the
+// resulting page reloads the History entry saved above instead of
+// resubmitting search_program=1 and firing another Gemini call / adding
+// another duplicate History entry on every refresh.
+if ($runProgramSearch) {
+    if ($connectionError !== null) {
+        $_SESSION['rec_flash_error'] = $connectionError;
+    }
+    header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?history_search=0');
+    exit;
 }
 
 // ---- Exclude-from-Top-3 filter ----
@@ -1137,12 +1245,12 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <ul class="rec-history-list">
         <?php foreach ($_SESSION['rec_analysis_history'] as $idx => $entry): ?>
           <li>
-            <a href="?history_analysis=<?= (int) $idx ?>" class="rec-history-item<?= $idx === $recommendationsHistoryIndex ? ' is-active' : '' ?>">
+            <a href="?history_analysis=<?= (int) $idx ?>" class="rec-history-item<?= ($activeResultMode === 'analysis' && $idx === $recommendationsHistoryIndex) ? ' is-active' : '' ?>">
               <span class="rec-history-item-main">
                 <span class="rec-history-item-date"><?= htmlspecialchars(date('M j, Y · g:i A', $entry['generated_at'])) ?></span>
                 <span class="rec-history-item-meta"><?= count($entry['recommendations']) ?> match<?= count($entry['recommendations']) === 1 ? '' : 'es' ?></span>
               </span>
-              <?php if ($idx === $recommendationsHistoryIndex): ?><span class="rec-history-item-badge">Showing</span><?php endif; ?>
+              <?php if ($activeResultMode === 'analysis' && $idx === $recommendationsHistoryIndex): ?><span class="rec-history-item-badge">Showing</span><?php endif; ?>
             </a>
           </li>
         <?php endforeach; ?>
@@ -1196,12 +1304,12 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <ul class="rec-history-list">
         <?php foreach ($_SESSION['rec_search_history'] as $idx => $entry): ?>
           <li>
-            <a href="?history_search=<?= (int) $idx ?>" class="rec-history-item<?= $idx === $searchHistoryIndex ? ' is-active' : '' ?>">
+            <a href="?history_search=<?= (int) $idx ?>" class="rec-history-item<?= ($activeResultMode === 'search' && $idx === $searchHistoryIndex) ? ' is-active' : '' ?>">
               <span class="rec-history-item-main">
                 <span class="rec-history-item-date"><?= htmlspecialchars($entry['program']['name']) ?></span>
                 <span class="rec-history-item-meta"><?= htmlspecialchars(date('M j, Y · g:i A', $entry['generated_at'])) ?></span>
               </span>
-              <?php if ($idx === $searchHistoryIndex): ?><span class="rec-history-item-badge">Showing</span><?php endif; ?>
+              <?php if ($activeResultMode === 'search' && $idx === $searchHistoryIndex): ?><span class="rec-history-item-badge">Showing</span><?php endif; ?>
             </a>
           </li>
         <?php endforeach; ?>
@@ -1211,6 +1319,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 </div>
 
 <!-- ===== 2. RESULTS (Analyze Top 3 Trainings) ===== -->
+<?php if ($activeResultMode !== 'search'): ?>
 <?php if ($recommendations === null): ?>
   <div class="panel" style="margin-bottom:1.5rem; border-style:dashed;">
     <p style="margin:0; font-size:0.85rem; color:var(--ink-500); text-align:center; padding:0.5rem 0;">Click <strong>Analyze Top 3 Trainings</strong> above to generate the AI-verified, data-checked recommendation list.</p>
@@ -1390,9 +1499,10 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     </script>
   <?php endif; ?>
 <?php endif; ?>
+<?php endif; ?>
 
 <!-- ===== 2b. RESULTS (Search a Specific Training) ===== -->
-<?php if ($selectedProgram !== null): ?>
+<?php if ($activeResultMode === 'search' && $selectedProgram !== null): ?>
   <div class="section-heading"><h2>Recommended participants — <?= htmlspecialchars($selectedProgram['name']) ?></h2></div>
   <?php if (empty($programSearchResults)): ?>
     <div class="panel" style="margin-bottom:1.5rem;"><div class="empty-state"><p>No genuine matches found for this program yet. Try adding more youth records with skills and interests filled in.</p></div></div>
@@ -1464,9 +1574,14 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     <?php if (empty($topSkills)): ?>
       <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No skills data recorded yet.</p>
     <?php else: ?>
+      <?php $maxSkillCount = max($topSkills); ?>
       <div class="rec-skill-cloud">
         <?php foreach ($topSkills as $word => $count): ?>
-          <span class="tag-chip"><?= htmlspecialchars(ucfirst($word)) ?> <span class="rec-skill-count"><?= (int) $count ?></span></span>
+          <?php $skillScale = $maxSkillCount > 0 ? round(0.85 + (($count / $maxSkillCount) * 0.45), 2) : 0.85; ?>
+          <span class="rec-skill-chip" style="font-size:<?= $skillScale ?>em;">
+            <?= htmlspecialchars(ucfirst($word)) ?>
+            <span class="rec-skill-count"><?= (int) $count ?></span>
+          </span>
         <?php endforeach; ?>
       </div>
     <?php endif; ?>
@@ -1478,23 +1593,26 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     <?php if (empty($programRanking)): ?>
       <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">No training programs added yet.</p>
     <?php else: ?>
-      <ul class="program-list">
+      <?php $totalYouthCount = count($youthList); ?>
+      <ul class="program-list-v2">
         <?php foreach (array_slice($programRanking, 0, 5) as $i => $row): ?>
-          <li class="program-item">
-            <span>
-              <span class="program-name">
-                <span class="yr-id" style="margin-right:0.4rem;">#<?= $i + 1 ?></span>
-                <?= htmlspecialchars($row['name']) ?>
-              </span><br>
-              <span class="program-meta">
+          <?php $suitablePct = $totalYouthCount > 0 ? min(100, round(($row['qualified_count'] / $totalYouthCount) * 100)) : 0; ?>
+          <li class="program-item-v2">
+            <span class="program-rank-badge<?= $i === 0 ? ' is-first' : '' ?>">#<?= $i + 1 ?></span>
+            <div class="program-item-body">
+              <div class="program-item-top">
+                <span class="program-name-v2"><?= htmlspecialchars($row['name']) ?></span>
+                <span class="pill <?= $row['status'] === 'Active' ? 'blue' : ($row['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($row['status']) ?></span>
+              </div>
+              <div class="program-progress-track"><div class="program-progress-fill" style="width:<?= $suitablePct ?>%;"></div></div>
+              <span class="program-meta-v2">
                 <?= (int) $row['qualified_count'] ?> <?= $row['ai_verified'] ? 'AI-verified youth' : 'est. qualified youth' ?>
                 &middot; <?= (int) $row['osy_qualified'] ?> OSY
                 <?php if ($row['completion_rate'] !== null): ?>
                   &middot; <?= $row['completion_rate'] ?>% completion rate
                 <?php endif; ?>
               </span>
-            </span>
-            <span class="pill <?= $row['status'] === 'Active' ? 'blue' : ($row['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($row['status']) ?></span>
+            </div>
           </li>
         <?php endforeach; ?>
       </ul>
@@ -1514,20 +1632,22 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
           <tr><th>#</th><th>Program</th><th>Status</th><th>Qualified youth</th><th>Of which OSY</th><th>Completion rate</th><th>Employed after</th></tr>
         </thead>
         <tbody>
+          <?php $totalYouthCount = count($youthList); ?>
           <?php foreach ($programRanking as $i => $row): ?>
-            <tr>
+            <?php $tablePct = $totalYouthCount > 0 ? min(100, round(($row['qualified_count'] / $totalYouthCount) * 100)) : 0; ?>
+            <tr class="<?= $i === 0 ? 'yr-row-top' : '' ?>">
               <td class="yr-id">#<?= $i + 1 ?></td>
               <td><span class="yr-name"><?= htmlspecialchars($row['name']) ?></span></td>
               <td><span class="pill <?= $row['status'] === 'Active' ? 'blue' : ($row['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($row['status']) ?></span></td>
               <td>
-                <?= (int) $row['qualified_count'] ?> of <?= (int) count($youthList) ?>
-                <?php if ($row['ai_verified']): ?>
-                  <span class="pill green" style="margin-left:0.4rem; font-size:0.65rem;">AI-verified</span>
-                <?php endif; ?>
+                <div class="yr-qualified-cell">
+                  <span class="yr-qualified-text"><?= (int) $row['qualified_count'] ?> of <?= (int) $totalYouthCount ?><?php if ($row['ai_verified']): ?> <span class="pill green" style="margin-left:0.3rem; font-size:0.65rem;">AI-verified</span><?php endif; ?></span>
+                  <div class="yr-mini-bar-track"><div class="yr-mini-bar-fill" style="width:<?= $tablePct ?>%;"></div></div>
+                </div>
               </td>
               <td><?= (int) $row['osy_qualified'] ?></td>
-              <td><?= $row['completion_rate'] !== null ? $row['completion_rate'] . '%' : '—' ?></td>
-              <td><?= $row['total_employed_after'] !== null ? (int) $row['total_employed_after'] : '—' ?></td>
+              <td><?= $row['completion_rate'] !== null ? $row['completion_rate'] . '%' : '<span class="yr-dash">—</span>' ?></td>
+              <td><?= $row['total_employed_after'] !== null ? (int) $row['total_employed_after'] : '<span class="yr-dash">—</span>' ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>
