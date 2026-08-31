@@ -68,7 +68,7 @@ $connectionError = null;
 $allResult = supabase_select(
     $accessToken,
     'youth_records',
-    'select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,created_at&order=created_at.asc'
+    'select=id,full_name,mobile_number,barangay,age,sex,category,employment_status,skills,interests,created_at&order=created_at.asc'
 );
 $allRecords = $allResult['rows'];
 if (!$allResult['ok']) {
@@ -134,7 +134,7 @@ $modalTitle = $editId !== '' ? 'Edit youth record' : 'Add youth record';
 // Values to prefill the form with: failed-submit input takes priority,
 // then an existing record being edited, then blank defaults.
 $formValues = $oldInput ?? $editRecord ?? [
-    'full_name' => '', 'barangay' => '', 'age' => '', 'sex' => '',
+    'full_name' => '', 'mobile_number' => '', 'barangay' => '', 'age' => '', 'sex' => '',
     'category' => '', 'employment_status' => 'Unemployed',
     'skills' => '', 'interests' => '',
 ];
@@ -239,6 +239,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                 <tr>
                   <th>Youth ID</th>
                   <th>Full Name</th>
+                  <th>Mobile Number</th>
                   <th>Age / Sex</th>
                   <th>Barangay</th>
                   <th>Classification</th>
@@ -252,6 +253,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                   <tr>
                     <td class="yr-id"><?= htmlspecialchars($r['display_id']) ?></td>
                     <td><span class="yr-name"><?= htmlspecialchars($r['full_name']) ?></span></td>
+                    <td><?= htmlspecialchars($r['mobile_number'] !== null && $r['mobile_number'] !== '' ? $r['mobile_number'] : '—') ?></td>
                     <td><?= (int) $r['age'] ?> yrs · <?= htmlspecialchars($r['sex'] ?? '—') ?></td>
                     <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
                     <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($r['category']) ?></span></td>
@@ -309,6 +311,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="yr-form-row">
         <label>Full name
           <input type="text" name="full_name" required value="<?= htmlspecialchars((string) ($formValues['full_name'] ?? '')) ?>">
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Mobile number
+          <input type="tel" name="mobile_number" inputmode="numeric" pattern="09[0-9]{9}" maxlength="11" placeholder="09XXXXXXXXX" value="<?= htmlspecialchars((string) ($formValues['mobile_number'] ?? '')) ?>">
         </label>
       </div>
 

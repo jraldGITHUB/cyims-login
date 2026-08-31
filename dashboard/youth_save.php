@@ -42,6 +42,7 @@ $recordId = trim((string) ($_POST['record_id'] ?? ''));
 $isEdit = $recordId !== '';
 
 $fullName = trim((string) ($_POST['full_name'] ?? ''));
+$mobileNumber = trim((string) ($_POST['mobile_number'] ?? ''));
 $barangay = trim((string) ($_POST['barangay'] ?? ''));
 $ageRaw = trim((string) ($_POST['age'] ?? ''));
 $age = (int) $ageRaw;
@@ -58,6 +59,9 @@ $oldInput = $_POST;
 // here instead of a raw Postgres constraint-violation error. ----
 if ($fullName === '') {
     back_with_error('Full name is required.', $oldInput, $recordId);
+}
+if ($mobileNumber !== '' && !preg_match('/^09\d{9}$/', $mobileNumber)) {
+    back_with_error('Mobile number must be 11 digits starting with 09 (e.g. 09171234567).', $oldInput, $recordId);
 }
 if ($ageRaw === '' || $age < 15 || $age > 30) {
     back_with_error('Age must be a number between 15 and 30.', $oldInput, $recordId);
@@ -76,6 +80,7 @@ $accessToken = $_SESSION['user']['access_token'] ?? '';
 
 $payload = [
     'full_name' => $fullName,
+    'mobile_number' => $mobileNumber !== '' ? $mobileNumber : null,
     'barangay' => $barangay !== '' ? $barangay : null,
     'age' => $age,
     'sex' => $sex,
