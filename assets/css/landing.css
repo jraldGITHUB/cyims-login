@@ -56,22 +56,63 @@
   color: var(--ink-900);
 }
 
+.landing-brand-text .system {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-500);
+  margin-top: 0.05rem;
+}
+
+.landing-topbar-links {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
 .landing-topbar-link {
   font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--blue-700);
+  font-weight: 700;
   text-decoration: none;
-  padding: 0.5rem 0.9rem;
+  padding: 0.55rem 1rem;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--white);
-  transition: border-color 0.15s ease, background 0.15s ease;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
 }
 
-.landing-topbar-link:hover {
-  border-color: var(--blue-700);
-  background: var(--blue-100);
+/* Staff — solid blue, white text. Matches the staff entry card / staff
+   sign-in button everywhere else in the product. */
+.landing-topbar-link.is-staff {
+  background: var(--blue-700);
+  color: var(--white);
+  box-shadow: 0 6px 16px -8px rgba(0, 56, 168, 0.55);
+}
+
+.landing-topbar-link.is-staff:hover {
+  background: var(--blue-800);
+  transform: translateY(-1px);
+}
+
+/* Youth — solid gold, dark navy text. The tinted-outline version this
+   replaced (gold text on a near-white background) was too low-contrast
+   to read at this size; solid fill + dark text fixes that and matches
+   the youth entry card's gold button elsewhere in the product. */
+.landing-topbar-link.is-youth {
+  background: var(--gold-500);
+  color: var(--blue-900);
+  box-shadow: 0 6px 16px -8px rgba(207, 159, 0, 0.55);
+}
+
+.landing-topbar-link.is-youth:hover {
+  background: #ffe066;
+  transform: translateY(-1px);
+}
+
+.landing-topbar-link:focus-visible {
+  outline: 2px solid var(--blue-900);
+  outline-offset: 2px;
 }
 
 /* ---------- Hero ---------- */

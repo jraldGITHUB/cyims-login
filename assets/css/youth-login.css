@@ -1,35 +1,303 @@
 /*
-  Youth login — accent overrides on top of auth.css.
-  Staff login is blue-led (var(--blue-700) submit button, eyebrow, etc.);
-  youth login is gold-led, matching the "is-youth" entry card on
-  landing.php, so the two sign-in paths stay visually distinct while
-  sharing the exact same layout, type, and spacing rules.
+  Youth portal login — fully self-contained styles, gold/yellow theme.
+  No blue anywhere: blue is the staff MSWDO login's color, so every
+  token here — headings, focus rings, hover states, skeleton loader,
+  shadow tint — is gold or warm-neutral instead.
+*/
+:root {
+  --gold-500: #fcd116;
+  --gold-600: #cf9f00;
+  --gold-700: #9c7400;
+
+  --paper-50: #faf8f2;
+  --white: #ffffff;
+  --ink-900: #1c1712;
+  --ink-500: #6b6357;
+  --line: #e6ddc8;
+
+  --panel-bg: #0b0d14;
+  --panel-fg: #f5f1e6;
+  --panel-fg-muted: #cdbf8f;
+
+  --danger: #a90f21;
+  --danger-bg: #fbe9eb;
+  --success: #2f6b46;
+  --success-bg: #eaf3ec;
+
+  --font-display: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  --font-body: 'Public Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --shadow-card: 0 20px 50px -25px rgba(120, 84, 0, 0.45);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  color: var(--ink-900);
+  background: var(--paper-50);
+  -webkit-font-smoothing: antialiased;
+}
+
+.auth-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+}
+
+/* ---------- Branding panel ---------- */
+
+.brand-panel {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2.5rem;
+  text-align: center;
+  padding: 3rem 3.25rem;
+  background: var(--panel-bg);
+  color: var(--panel-fg);
+}
+
+.brand-bg-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* ---------- Brand panel skeleton loader ----------
+   Shown over .brand-bg-frame until the animation iframe finishes
+   loading. youth_login.php toggles .is-hidden via JS on the iframe's
+   'load' event (with a fallback timeout so it can never get stuck).
 */
 
-.form-card.accent-gold .eyebrow {
+.brand-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  background: var(--panel-bg);
+  opacity: 1;
+  transition: opacity 0.5s ease;
+  pointer-events: none;
+}
+
+.brand-skeleton.is-hidden {
+  opacity: 0;
+}
+
+.brand-skeleton .sk-mark {
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.06) 8%,
+    rgba(252, 209, 22, 0.22) 18%,
+    rgba(255, 255, 255, 0.06) 33%
+  );
+  background-size: 200% 100%;
+  animation: sk-shimmer 1.6s ease-in-out infinite;
+}
+
+.brand-skeleton .sk-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.06) 8%,
+    rgba(252, 209, 22, 0.18) 18%,
+    rgba(255, 255, 255, 0.06) 33%
+  );
+  background-size: 200% 100%;
+  animation: sk-shimmer 1.6s ease-in-out infinite;
+}
+
+.brand-skeleton .sk-w1 { width: 170px; height: 30px; border-radius: 8px; }
+.brand-skeleton .sk-w2 { width: 240px; }
+.brand-skeleton .sk-w3 { width: 130px; height: 9px; }
+
+@keyframes sk-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translateY(18px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes emblem-float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+
+.brand-header,
+.brand-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.brand-header {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.emblem {
+  animation: fade-in-up 0.7s ease-out both;
+}
+
+.emblem-seal {
+  animation: emblem-float 4.5s ease-in-out infinite;
+}
+
+.brand-header h1 {
+  animation: fade-in-up 0.8s ease-out 0.15s both;
+}
+
+.brand-header p {
+  animation: fade-in-up 0.8s ease-out 0.3s both;
+}
+
+.brand-footer {
+  animation: fade-in-up 0.8s ease-out 0.45s both;
+}
+
+.emblem {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.85rem;
+  margin-bottom: 2.5rem;
+  text-align: left;
+}
+
+.emblem-seal {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+}
+
+.emblem-text {
+  line-height: 1.2;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+}
+
+.emblem-text .office {
+  display: block;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-900);
+  font-weight: 700;
+}
+
+.emblem-text .school {
+  display: block;
+  font-size: 0.92rem;
+  color: var(--ink-900);
+  font-weight: 700;
+  margin-top: 0.2rem;
+  width: 100%;
+  max-width: none;
+}
+
+.brand-header h1 {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  line-height: 1.15;
+  margin: auto auto 0.6rem 0;
+  max-width: 20ch;
+  text-align: left;
+}
+
+.brand-header p {
+  margin: 0 auto 0 0;
+  max-width: 38ch;
+  color: var(--panel-fg-muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.brand-footer {
+  font-size: 0.78rem;
+  color: var(--panel-fg-muted);
+  line-height: 1.6;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  text-align: left;
+}
+
+.brand-footer strong {
+  color: var(--panel-fg);
+}
+
+/* ---------- Form panel ---------- */
+
+.form-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem 2rem;
+  background: var(--paper-50);
+}
+
+.form-card {
+  width: 100%;
+  max-width: 400px;
+  animation: fade-in-up 0.6s ease-out 0.1s both;
+}
+
+.form-card .eyebrow {
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--gold-600);
+  font-weight: 700;
+  margin: 0 0 0.5rem;
 }
 
-.form-card.accent-gold .submit-btn {
-  background: var(--gold-500);
-  color: var(--blue-900);
+.form-card h2 {
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 560;
+  margin: 0 0 0.4rem;
+  color: var(--ink-900);
 }
 
-.form-card.accent-gold .submit-btn:hover {
-  background: #ffe066;
-}
-
-.form-card.accent-gold .submit-btn:focus-visible {
-  outline: 3px solid var(--blue-700);
-}
-
-.form-card.accent-gold .field input:focus-visible {
-  border-color: var(--gold-600);
-  box-shadow: 0 0 0 3px rgba(207, 159, 0, 0.16);
-}
-
-.form-card.accent-gold .toggle-password {
-  color: var(--gold-600);
+.form-card .lede {
+  margin: 0 0 1.75rem;
+  color: var(--ink-500);
+  font-size: 0.92rem;
+  line-height: 1.5;
 }
 
 /* Small back-to-landing link above the eyebrow */
@@ -46,52 +314,171 @@
 }
 
 .form-back-link:hover {
-  color: var(--blue-700);
+  color: var(--gold-700);
 }
 
 .form-back-link svg {
   flex-shrink: 0;
 }
 
-/* Simple feature list inside the static (non-animated) brand panel used
-   on youth_login.php — the staff login's brand panel has the 3D logo
-   iframe; this one doesn't, so this list fills that space with content
-   instead of empty space. */
-
-.brand-feature-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.flash {
   display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  position: relative;
-  z-index: 1;
-  animation: fade-in-up 0.8s ease-out 0.2s both;
-}
-
-.brand-feature-list li {
-  display: flex;
+  gap: 0.6rem;
   align-items: flex-start;
-  gap: 0.65rem;
-  font-size: 0.88rem;
-  line-height: 1.5;
-  color: var(--panel-fg-muted);
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  margin-bottom: 1.25rem;
 }
 
-.brand-feature-list li svg {
-  flex-shrink: 0;
-  margin-top: 0.15rem;
-  color: var(--gold-500);
+.flash-error {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid rgba(169, 15, 33, 0.22);
 }
 
-.brand-feature-list li strong {
-  color: var(--panel-fg);
+.flash-success {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid rgba(47, 107, 70, 0.22);
+}
+
+.field {
+  margin-bottom: 1.15rem;
+}
+
+.field label {
+  display: block;
+  font-size: 0.82rem;
   font-weight: 600;
+  color: var(--ink-900);
+  margin-bottom: 0.4rem;
+}
+
+.field input[type="email"],
+.field input[type="password"],
+.field input[type="text"] {
+  width: 100%;
+  padding: 0.72rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 0.95rem;
+  font-family: var(--font-body);
+  background: var(--white);
+  color: var(--ink-900);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field input:focus-visible {
+  outline: none;
+  border-color: var(--gold-600);
+  box-shadow: 0 0 0 3px rgba(207, 159, 0, 0.16);
+}
+
+.password-row {
+  position: relative;
+}
+
+.password-row input {
+  padding-right: 3.6rem;
+}
+
+.toggle-password {
+  position: absolute;
+  right: 0.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gold-600);
+  cursor: pointer;
+  padding: 0.4rem 0.5rem;
+  border-radius: 6px;
+}
+
+.toggle-password:hover {
+  text-decoration: underline;
+}
+
+.toggle-password:focus-visible {
+  outline: 2px solid var(--gold-600);
+  outline-offset: 2px;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.5rem;
+  font-size: 0.85rem;
+}
+
+.remember {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink-500);
+}
+
+.remember input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--gold-600);
+}
+
+.contact-note {
+  color: var(--ink-500);
+}
+
+.submit-btn {
+  width: 100%;
+  padding: 0.82rem 1rem;
+  background: var(--gold-500);
+  color: var(--ink-900);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 0.96rem;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: var(--shadow-card);
+}
+
+.submit-btn:hover {
+  background: #ffe066;
+}
+
+.submit-btn:focus-visible {
+  outline: 3px solid var(--gold-700);
+  outline-offset: 2px;
+}
+
+.submit-btn:active {
+  transform: translateY(1px);
+}
+
+.is-submitting .submit-btn {
+  opacity: 0.75;
+  cursor: progress;
+}
+
+.form-footer {
+  margin-top: 1.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  line-height: 1.55;
 }
 
 /* Link to staff sign-in, symmetric with the "Staff sign in" link on
-   landing.php's topbar. */
+   landing.php's topbar. Gold, not blue — the blue variant lives on
+   the staff side. */
 
 .form-alt-link {
   margin-top: 1.5rem;
@@ -101,7 +488,7 @@
 }
 
 .form-alt-link a {
-  color: var(--blue-700);
+  color: var(--gold-700);
   font-weight: 700;
   text-decoration: none;
 }
@@ -110,10 +497,102 @@
   text-decoration: underline;
 }
 
+/* ---------- Responsive ---------- */
+
+@media (max-width: 920px) {
+  .auth-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .brand-panel {
+    padding: 2.25rem 1.75rem;
+    min-height: 260px;
+  }
+
+  .form-panel {
+    padding: 2.25rem 1.5rem 3rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .brand-panel {
+    padding: 1.75rem 1.25rem;
+    gap: 1.75rem;
+    min-height: unset;
+  }
+
+  .emblem {
+    margin-bottom: 1.5rem;
+    gap: 0.65rem;
+  }
+
+  .emblem-seal {
+    width: 36px;
+    height: 36px;
+  }
+
+  .emblem-text .office {
+    font-size: 0.62rem;
+  }
+
+  .emblem-text .school {
+    font-size: 0.82rem;
+    max-width: 100%;
+  }
+
+  .brand-header h1 {
+    font-size: clamp(1.6rem, 7vw, 2rem);
+    max-width: 100%;
+  }
+
+  .brand-header p {
+    max-width: 100%;
+    font-size: 0.9rem;
+  }
+
+  .brand-footer {
+    font-size: 0.74rem;
+    max-width: 100%;
+  }
+
+  .form-panel {
+    padding: 2rem 1.25rem 2.5rem;
+  }
+
+  .form-card h2 {
+    font-size: 1.45rem;
+  }
+
+  .form-back-link {
+    margin-bottom: 1.1rem;
+    font-size: 0.78rem;
+  }
+
+  .form-alt-link {
+    font-size: 0.8rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .brand-feature-list {
+  .emblem,
+  .emblem-seal,
+  .brand-header h1,
+  .brand-header p,
+  .brand-footer,
+  .form-card {
     animation: none;
     opacity: 1;
     transform: none;
+  }
+
+  .submit-btn,
+  .submit-btn:active {
+    transition: none;
+    transform: none;
+  }
+
+  .brand-skeleton .sk-mark,
+  .brand-skeleton .sk-line {
+    animation: none;
   }
 }

@@ -1343,43 +1343,33 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     </div>
 
     <?php $tableRank = 0; foreach ($topProgramTables as $tableProgram => $rows): $tableRank++; ?>
-      <div class="panel yr-table-panel" style="margin-bottom:1.25rem;">
+      <div class="panel" style="margin-bottom:1.25rem;">
         <p class="panel-title" style="margin-bottom:0.2rem;">#<?= $tableRank ?> — <?= htmlspecialchars($tableProgram) ?></p>
-        <p class="panel-sub" style="margin-bottom:0.9rem;"><?= count($rows) ?> recommended <?= count($rows) === 1 ? 'youth' : 'youth' ?> for this program &middot; no repeated names in this table</p>
-        <div class="yr-table-scroll">
-          <table class="yr-table">
-            <thead>
-              <tr><th>#</th><th>Name</th><th>Age</th><th>Barangay</th><th>Employment</th><th>Match</th></tr>
-            </thead>
-            <tbody>
-              <?php foreach ($rows as $i => $rec): ?>
-                <tr>
-                  <td class="yr-id">#<?= $i + 1 ?></td>
-                  <td>
-                    <span class="yr-name"><?= htmlspecialchars($rec['label']) ?></span>
-                    <?php if ($rec['is_osy']): ?><span class="pill gold" style="margin-left:0.4rem;">OSY</span><?php endif; ?>
-                    <?php if ($rec['is_unemployed']): ?><span class="pill blue" style="margin-left:0.4rem;">Unemployed</span><?php endif; ?>
-                  </td>
-                  <td><?= (int) $rec['age'] ?></td>
-                  <td><?= htmlspecialchars($rec['barangay']) ?></td>
-                  <td><?= htmlspecialchars($rec['employment_status']) ?></td>
-                  <td><span class="rec-match-percent" style="font-size:1.05rem;"><?= (int) $rec['match_percent'] ?>%</span></td>
-                </tr>
-                <?php if (!empty($rec['explanation'])): ?>
-                <tr>
-                  <td></td>
-                  <td colspan="5" style="padding-top:0;">
-                    <details>
-                      <summary style="font-size:0.78rem; color:var(--blue-700); cursor:pointer;">Why this match</summary>
-                      <p style="font-size:0.85rem; color:var(--ink-600); margin:0.4rem 0 0; padding-top:0.6rem; border-top:1px solid var(--line);"><?= htmlspecialchars($rec['explanation']) ?></p>
-                    </details>
-                  </td>
-                </tr>
-                <?php endif; ?>
-              <?php endforeach; ?>
-            </tbody>
-          </table>
-        </div>
+        <p class="panel-sub" style="margin-bottom:0.9rem;"><?= count($rows) ?> recommended youth for this program &middot; no repeated names in this table</p>
+        <?php foreach ($rows as $i => $rec): ?>
+          <div class="rec-result-card">
+            <div class="rec-result-head">
+              <span class="rec-rank">#<?= $i + 1 ?></span>
+              <div class="rec-result-title">
+                <strong>
+                  <?= htmlspecialchars($rec['label']) ?>
+                  <?php if ($rec['is_osy']): ?><span class="pill gold" style="margin-left:0.4rem;">OSY</span><?php endif; ?>
+                  <?php if ($rec['is_unemployed']): ?><span class="pill blue" style="margin-left:0.4rem;">Unemployed</span><?php endif; ?>
+                </strong>
+                <span><?= htmlspecialchars($rec['meta']) ?></span>
+              </div>
+              <div class="rec-result-score">
+                <span class="rec-match-percent"><?= (int) $rec['match_percent'] ?>%</span>
+              </div>
+            </div>
+            <?php if (!empty($rec['explanation'])): ?>
+              <details class="rec-why-match">
+                <summary>Why this match</summary>
+                <p><?= htmlspecialchars($rec['explanation']) ?></p>
+              </details>
+            <?php endif; ?>
+          </div>
+        <?php endforeach; ?>
       </div>
     <?php endforeach; ?>
     <?php if ($recommendationsFromHistory && $recommendationsGeneratedAt): ?>
@@ -1529,12 +1519,10 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
             </div>
           </div>
           <?php if (!empty($rec['explanation'])): ?>
-            <ul class="rec-reasons">
-              <li>
-                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>
-                <span><?= htmlspecialchars($rec['explanation']) ?></span>
-              </li>
-            </ul>
+            <details class="rec-why-match">
+              <summary>Why this match</summary>
+              <p><?= htmlspecialchars($rec['explanation']) ?></p>
+            </details>
           <?php endif; ?>
         </div>
       <?php endforeach; ?>

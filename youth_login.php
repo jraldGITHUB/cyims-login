@@ -51,15 +51,27 @@ unset($_SESSION['old_email']);
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/auth.css">
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/youth-login.css">
 </head>
 <body>
 <div class="auth-shell">
 
-  <!-- Branding panel (static — no animation iframe here, that's staff-only) -->
-  <section class="brand-panel" aria-hidden="false" style="justify-content: center;">
-    <div class="brand-header" style="flex: initial;">
+  <!-- Branding panel — animated bg-frame + skeleton loader, styled
+       independently in youth-login.css (no dependency on the staff
+       login's auth.css). -->
+  <section class="brand-panel" aria-hidden="false">
+    <iframe class="brand-bg-frame" src="<?= htmlspecialchars(BASE_URL) ?>/assets/anim/mswdo-3d-logo-animation-youth.html" title="" aria-hidden="true" tabindex="-1"></iframe>
+
+    <!-- Skeleton shown until the animation iframe finishes loading.
+         JS removes this once the iframe fires 'load' (with a fallback timeout). -->
+    <div class="brand-skeleton" id="brandSkeleton" aria-hidden="true">
+      <div class="sk-mark"></div>
+      <div class="sk-line sk-w1"></div>
+      <div class="sk-line sk-w2"></div>
+      <div class="sk-line sk-w3"></div>
+    </div>
+
+    <div class="brand-header">
       <div class="emblem">
         <img src="<?= htmlspecialchars(BASE_URL) ?>/assets/images/libona-seal.png" alt="Seal of the Municipality of Libona" width="46" height="46" class="emblem-seal" onerror="this.style.display='none'">
         <span class="emblem-text">
@@ -68,31 +80,18 @@ unset($_SESSION['old_email']);
         </span>
       </div>
 
-      <h1>Your profile, your matched trainings, in one place.</h1>
-      <p>Sign in to see which livelihood and skills training programs MSWDO has matched you to, and track where your application stands.</p>
+      <h1></h1>
+
     </div>
 
-    <ul class="brand-feature-list">
-      <li>
-        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>
-        <span><strong>See your matches.</strong> View the training programs your skills and interests were matched to.</span>
-      </li>
-      <li>
-        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>
-        <span><strong>Track your status.</strong> Know where you stand without needing to visit the office.</span>
-      </li>
-      <li>
-        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>
-        <span><strong>Kept up to date.</strong> Update your own skills and interests any time.</span>
-      </li>
-    </ul>
+    <p class="brand-footer">
 
-    <p class="brand-footer"></p>
+    </p>
   </section>
 
   <!-- Form panel -->
   <section class="form-panel">
-    <div class="form-card accent-gold">
+    <div class="form-card">
       <a class="form-back-link" href="<?= htmlspecialchars(BASE_URL) ?>/landing.php">
         <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L6 10l6.5 5.5"/></svg>
         Back
@@ -150,5 +149,36 @@ unset($_SESSION['old_email']);
 </div>
 
 <script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/auth.js"></script>
+<script>
+  // Fades out the brand-panel skeleton once the animation iframe has
+  // loaded. Falls back to a hard timeout so it can never get stuck
+  // (e.g. slow network, blocked iframe, ad blocker, etc.).
+  (function () {
+    var frame = document.querySelector('.brand-bg-frame');
+    var skeleton = document.getElementById('brandSkeleton');
+    if (!skeleton) return;
+
+    var hidden = false;
+    function hideSkeleton() {
+      if (hidden) return;
+      hidden = true;
+      skeleton.classList.add('is-hidden');
+      skeleton.addEventListener('transitionend', function () {
+        skeleton.remove();
+      }, { once: true });
+    }
+
+    if (frame) {
+      frame.addEventListener('load', function () {
+        // Small buffer so the animation's first frame has time to paint
+        // before the skeleton disappears underneath it.
+        setTimeout(hideSkeleton, 250);
+      });
+    }
+
+    // Safety net: never let the skeleton block the panel indefinitely.
+    setTimeout(hideSkeleton, 4000);
+  })();
+</script>
 </body>
 </html>

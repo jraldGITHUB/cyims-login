@@ -1,0 +1,393 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MSWDO logo animation</title><link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet"><style>html,body{margin:0;height:100%}</style></head><body><!-- MSWDO logo animation · cinematic · 15s loop -->
+<div style="width:100%;height:100%;margin:0 auto">
+<div class="ml-stage" data-anim="cinematic" data-bg="brand" style="--cycle:15s;--accent:#1f6fb2;--scale:1.05;--clip:50%;background:#FCD116;--fg:#1c2b4a;--fg-soft:#3a4a68">
+        <div class="ml-wash" aria-hidden="true"></div>
+
+        <div class="ml-lockup" data-layout="col">
+      <div class="ml-mark" style="transform:scale(1.6);margin-bottom:calc(var(--mark) * var(--scale) * 0.48)">
+
+            <div class="ml-brackets" aria-hidden="true">
+              <span class="ml-bracket tl"></span><span class="ml-bracket tr"></span>
+              <span class="ml-bracket bl"></span><span class="ml-bracket br"></span>
+            </div>
+
+            <svg class="ml-ticks" viewBox="0 0 100 100" aria-hidden="true">
+              <circle cx="50" cy="50" r="47"></circle>
+            </svg>
+
+            <svg class="ml-rings" viewBox="0 0 100 100" aria-hidden="true">
+              <circle class="ml-ring-a" cx="50" cy="50" r="48"></circle>
+              <circle class="ml-ring-b" cx="50" cy="50" r="43"></circle>
+              <circle class="ml-halo" cx="50" cy="50" r="46"></circle>
+            </svg>
+
+            <div class="ml-orbit" aria-hidden="true"><span class="ml-sat" style="--a: 0deg; --i: 0;"></span><span class="ml-sat" style="--a: 36deg; --i: 1;"></span><span class="ml-sat" style="--a: 72deg; --i: 2;"></span><span class="ml-sat" style="--a: 108deg; --i: 3;"></span><span class="ml-sat" style="--a: 144deg; --i: 4;"></span><span class="ml-sat" style="--a: 180deg; --i: 5;"></span><span class="ml-sat" style="--a: 216deg; --i: 6;"></span><span class="ml-sat" style="--a: 252deg; --i: 7;"></span><span class="ml-sat" style="--a: 288deg; --i: 8;"></span><span class="ml-sat" style="--a: 324deg; --i: 9;"></span></div>
+
+            <div class="ml-clip">
+              <div class="ml-art"><img src="../images/libona-seal.png" alt="Seal of the Municipality of Libona"></div>
+              <span class="ml-sweep" aria-hidden="true"></span>
+            </div>
+
+            <div class="ml-burst" aria-hidden="true"><span class="ml-p" style="--a: 0deg; --d: 120px; --i: 0;"></span><span class="ml-p" style="--a: 27.5deg; --d: 158px; --i: 1;"></span><span class="ml-p" style="--a: 55deg; --d: 196px; --i: 2;"></span><span class="ml-p" style="--a: 67.5deg; --d: 234px; --i: 3;"></span><span class="ml-p" style="--a: 95deg; --d: 120px; --i: 4;"></span><span class="ml-p" style="--a: 122.5deg; --d: 158px; --i: 5;"></span><span class="ml-p" style="--a: 135deg; --d: 196px; --i: 6;"></span><span class="ml-p" style="--a: 162.5deg; --d: 234px; --i: 7;"></span><span class="ml-p" style="--a: 190deg; --d: 120px; --i: 8;"></span><span class="ml-p" style="--a: 202.5deg; --d: 158px; --i: 9;"></span><span class="ml-p" style="--a: 230deg; --d: 196px; --i: 10;"></span><span class="ml-p" style="--a: 257.5deg; --d: 234px; --i: 11;"></span><span class="ml-p" style="--a: 270deg; --d: 120px; --i: 12;"></span><span class="ml-p" style="--a: 297.5deg; --d: 158px; --i: 13;"></span><span class="ml-p" style="--a: 325deg; --d: 196px; --i: 14;"></span><span class="ml-p" style="--a: 337.5deg; --d: 234px; --i: 15;"></span></div>
+          </div>
+
+          <div class="ml-word">
+            <div class="ml-w1" aria-label="MSWDO" data-txt="MSWDO"><span class="ml-ch" style="--i: 0;">M</span><span class="ml-ch" style="--i: 1;">S</span><span class="ml-ch" style="--i: 2;">W</span><span class="ml-ch" style="--i: 3;">D</span><span class="ml-ch" style="--i: 4;">O</span></div>
+            <div class="ml-rule" aria-hidden="true"></div>
+            <div class="ml-w2">Youth Portal for Profiling, Program Monitoring, Skills Training and Livelihood Assistance</div>
+            <div class="ml-w3">Libona · Bukidnon</div>
+          </div>
+        </div>
+      </div>
+</div>
+<style>
+.ml-stage{
+  /* ---- the only knobs you need ---- */
+  --cycle: 9s;                       /* full sequence length */
+  --accent: oklch(0.56 0.15 38);
+  --scale: 1;
+  --clip: 50%;
+  --mark: clamp(104px, 20vmin, 210px);
+
+  --fg: oklch(0.23 0.016 40);
+  --fg-soft: oklch(0.46 0.02 40);
+  --seal-ink: oklch(0.26 0.02 40);
+  --seal-bg: oklch(0.995 0.004 60);
+
+  --e-out: cubic-bezier(0.16,1,0.3,1);
+  --e-in: cubic-bezier(0.7,0,0.84,0);
+  --e-io: cubic-bezier(0.65,0,0.35,1);
+  --e-quart: cubic-bezier(0.25,1,0.5,1);
+
+  position:relative; display:grid; justify-items:center; align-items:start;
+  width:100%; height:100%; overflow:hidden;
+  background: oklch(0.975 0.008 60);
+  color:var(--fg);
+  font-family:"Archivo",system-ui,sans-serif;
+  isolation:isolate;
+}
+.ml-stage[data-bg="ink"]{ background: oklch(0.205 0.014 42); --fg: oklch(0.96 0.008 60); --fg-soft: oklch(0.74 0.012 50); --seal-ink: oklch(0.95 0.008 60); --seal-bg: oklch(0.255 0.018 42); }
+.ml-stage[data-bg="brand"]{ background: color-mix(in oklab, var(--accent) 88%, oklch(0.2 0.02 40)); --fg: oklch(0.985 0.006 60); --fg-soft: oklch(0.9 0.02 50); --seal-ink: oklch(0.985 0.006 60); --seal-bg: transparent; }
+.ml-stage[data-bg="alpha"]{
+  background: conic-gradient(from 90deg at 50% 50%, oklch(0.955 0.006 60) 0 25%, oklch(0.995 0.003 60) 0 50%, oklch(0.955 0.006 60) 0 75%, oklch(0.995 0.003 60) 0);
+  background-size:22px 22px;
+}
+
+/* ambient light wash behind everything */
+.ml-wash{
+  position:absolute; inset:0; z-index:0; pointer-events:none; opacity:0;
+  background:radial-gradient(closest-side circle at 50% 50%, color-mix(in oklab, var(--accent) 26%, transparent), transparent 72%);
+}
+
+/* ---------------- anatomy ---------------- */
+.ml-lockup{ position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; gap:calc(var(--mark) * 0.14 * var(--scale)); text-align:center; padding:29% 8% 5%; }
+.ml-lockup[data-layout="row"]{ flex-direction:row; gap:calc(var(--mark) * 0.16 * var(--scale)); text-align:left; }
+
+.ml-mark{
+  position:relative; flex:none;
+  width:calc(var(--mark) * var(--scale)); height:calc(var(--mark) * var(--scale));
+  perspective:1000px; transform-style:preserve-3d;
+}
+.ml-clip{ position:absolute; inset:0; overflow:hidden; border-radius:var(--clip); z-index:2; }
+.ml-art{ position:absolute; inset:0; display:grid; place-items:center; will-change:transform,opacity,filter; }
+.ml-art img{ width:100%; height:100%; object-fit:contain; display:block; }
+.ml-art svg{ width:100%; height:100%; display:block; }
+
+/* rings */
+.ml-rings{ position:absolute; inset:-11%; opacity:0; pointer-events:none; overflow:visible; z-index:1; }
+.ml-rings circle{ fill:none; stroke:var(--accent); }
+.ml-ring-a{ stroke-width:1.6; stroke-linecap:round; transform-origin:50% 50%; }
+.ml-ring-b{ stroke-width:1.4; stroke-dasharray:2.5 7; stroke-linecap:round; opacity:.6; transform-origin:50% 50%; }
+.ml-halo{ stroke-width:1.2; transform-origin:50% 50%; opacity:0; }
+
+/* tick ring (SVG, generated dashes) */
+.ml-ticks{ position:absolute; inset:-19%; opacity:0; pointer-events:none; overflow:visible; z-index:0; transform-origin:50% 50%; }
+.ml-ticks circle{ fill:none; stroke:var(--accent); stroke-width:5; stroke-dasharray:0.7 6.2; opacity:.5; }
+
+/* corner brackets */
+.ml-brackets{ position:absolute; inset:-16%; z-index:1; pointer-events:none; opacity:0; }
+.ml-bracket{ position:absolute; width:16%; height:16%; border:1.5px solid var(--accent); opacity:.75; }
+.ml-bracket.tl{ top:0; left:0; border-right:0; border-bottom:0; }
+.ml-bracket.tr{ top:0; right:0; border-left:0; border-bottom:0; }
+.ml-bracket.bl{ bottom:0; left:0; border-right:0; border-top:0; }
+.ml-bracket.br{ bottom:0; right:0; border-left:0; border-top:0; }
+
+/* orbiting satellites */
+.ml-orbit{ position:absolute; inset:-11%; z-index:1; pointer-events:none; transform-origin:50% 50%; opacity:0; }
+.ml-sat{
+  position:absolute; top:50%; left:50%; width:5.2%; height:5.2%; margin:-2.6% 0 0 -2.6%;
+  border-radius:50%; background:var(--accent);
+  transform:rotate(var(--a)) translateX(50%) scale(0);
+  transform-origin:50% 50%;
+}
+.ml-sat:nth-child(even){ opacity:.5; width:3.4%; height:3.4%; margin:-1.7% 0 0 -1.7%; }
+
+/* particle burst */
+.ml-burst{ position:absolute; inset:0; z-index:3; pointer-events:none; }
+.ml-p{
+  position:absolute; top:50%; left:50%; width:4px; height:4px; margin:-2px 0 0 -2px;
+  border-radius:50%; background:var(--accent); opacity:0;
+  transform:rotate(var(--a)) translateX(0) scale(1);
+}
+
+/* shine */
+.ml-sweep{
+  position:absolute; top:-40%; left:-60%; width:38%; height:180%; z-index:4;
+  background:linear-gradient(100deg, transparent, color-mix(in oklab, var(--accent) 34%, white) 45%, transparent);
+  transform:translateX(-170%) rotate(14deg); opacity:0; mix-blend-mode:screen;
+}
+.ml-stage[data-bg="paper"] .ml-sweep, .ml-stage[data-bg="alpha"] .ml-sweep{ mix-blend-mode:multiply; background:linear-gradient(100deg, transparent, color-mix(in oklab, var(--accent) 24%, transparent) 45%, transparent); }
+
+/* wordmark */
+.ml-word{ display:flex; flex-direction:column; align-items:center; gap:calc(var(--mark)*0.07*var(--scale)); }
+.ml-lockup[data-layout="row"] .ml-word{ align-items:flex-start; }
+.ml-word[hidden]{ display:none; }
+.ml-w1{
+  font-family:"Fraunces",Georgia,serif; font-weight:700;
+  font-size:calc(clamp(30px, var(--mark)*0.36, 78px) * var(--scale));
+  letter-spacing:.06em; line-height:.98; color:var(--fg);
+  display:flex; white-space:pre;
+}
+.ml-ch{ display:inline-block; will-change:transform,opacity; }
+.ml-rule{ width:min(100%, calc(var(--mark)*1.5*var(--scale))); height:2px; background:var(--accent); transform-origin:left center; }
+.ml-lockup[data-layout="row"] .ml-rule{ width:2px; height:calc(var(--mark)*0.42*var(--scale)); transform-origin:center top; }
+.ml-w2{
+  font-size:calc(clamp(11px, var(--mark)*0.095, 20px) * var(--scale));
+  font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--fg);
+  max-width:30ch; line-height:1.45;
+}
+.ml-w3{
+  font-size:calc(clamp(10px, var(--mark)*0.075, 15px) * var(--scale));
+  font-weight:500; letter-spacing:.14em; text-transform:uppercase; color:var(--fg-soft);
+}
+
+/* default seal */
+.ml-seal .s-bg{ fill:var(--seal-bg); }
+.ml-seal .s-ring1,.ml-seal .s-ring2{ fill:none; stroke:var(--seal-ink); }
+.ml-seal .s-ring1{ stroke-width:3; }
+.ml-seal .s-ring2{ stroke-width:1.2; opacity:.55; }
+.ml-seal .s-disc{ fill:color-mix(in oklab, var(--accent) 12%, transparent); }
+.ml-seal .s-arc{ fill:var(--seal-ink); font-family:"Archivo",sans-serif; font-size:11px; font-weight:700; letter-spacing:1.7px; }
+.ml-seal .s-heart{ fill:var(--accent); }
+.ml-seal .s-hand{ fill:none; stroke:var(--seal-ink); stroke-width:8.5; stroke-linecap:round; }
+.ml-seal .s-hand2{ fill:none; stroke:var(--accent); stroke-width:4.5; stroke-linecap:round; opacity:.8; }
+.ml-seal .s-star{ fill:var(--accent); }
+
+
+/* ===================================================================
+   PRESET: CINEMATIC  ·  the long cut, 9 phases
+   00-06  brackets converge
+   05-15  ring draws
+   12-22  tick ring rotates in
+   14-26  mark assembles (scale + rotate + blur clear)
+   22-32  satellites spiral out, particle burst
+   26-42  wordmark letters stagger, rule wipes
+   38-48  taglines rise
+   48-56  shine pass
+   50-84  HOLD: slow breathe + continuous orbit
+   84-100 exit: lift, undraw, dissolve
+   =================================================================== */
+.ml-stage[data-anim="cinematic"] .ml-wash{ animation:cWash var(--cycle) linear infinite both; }
+@keyframes cWash{
+  0%,4%{ opacity:0; transform:scale(.6); animation-timing-function:var(--e-out); }
+  26%{ opacity:.55; transform:scale(1); }
+  50%{ opacity:.35; transform:scale(1.02); }
+  84%{ opacity:.35; transform:scale(1.02); animation-timing-function:var(--e-in); }
+  98%,100%{ opacity:0; transform:scale(1.18); }
+}
+
+.ml-stage[data-anim="cinematic"] .ml-brackets{ animation:cBrackets var(--cycle) linear infinite both; }
+@keyframes cBrackets{
+  0%{ opacity:0; transform:scale(1.55) rotate(-6deg); animation-timing-function:var(--e-out); }
+  7%{ opacity:1; transform:scale(1) rotate(0deg); }
+  20%{ opacity:1; transform:scale(1); }
+  30%{ opacity:0; transform:scale(.92); }
+  84%{ opacity:0; transform:scale(.92); animation-timing-function:var(--e-out); }
+  90%{ opacity:.8; transform:scale(1); }
+  98%,100%{ opacity:0; transform:scale(1.4); }
+}
+
+.ml-stage[data-anim="cinematic"] .ml-rings{ animation:cRingsIn var(--cycle) linear infinite both; }
+@keyframes cRingsIn{ 0%,4%{opacity:0} 12%{opacity:1} 86%{opacity:1} 96%,100%{opacity:0} }
+
+.ml-stage[data-anim="cinematic"] .ml-ring-a{
+  stroke-dasharray:302; transform:rotate(-90deg);
+  animation:cDraw var(--cycle) linear infinite both;
+}
+@keyframes cDraw{
+  0%,5%{ stroke-dashoffset:302; animation-timing-function:var(--e-io); }
+  17%{ stroke-dashoffset:0; }
+  86%{ stroke-dashoffset:0; animation-timing-function:var(--e-in); }
+  96%,100%{ stroke-dashoffset:-302; }
+}
+.ml-stage[data-anim="cinematic"] .ml-ring-b{ animation:cSpin calc(var(--cycle)*0.75) linear infinite; }
+.ml-stage[data-anim="cinematic"] .ml-halo{ animation:cRipple calc(var(--cycle)*0.34) var(--e-out) infinite both; animation-delay:calc(var(--cycle)*0.24); }
+@keyframes cRipple{ 0%{transform:scale(.88);opacity:.5} 70%,100%{transform:scale(1.32);opacity:0} }
+
+.ml-stage[data-anim="cinematic"] .ml-ticks{ animation:cTicks var(--cycle) linear infinite both; }
+@keyframes cTicks{
+  0%,11%{ opacity:0; transform:rotate(-38deg) scale(1.2); animation-timing-function:var(--e-out); }
+  24%{ opacity:1; transform:rotate(0deg) scale(1); }
+  50%{ opacity:1; transform:rotate(9deg) scale(1); }
+  84%{ opacity:1; transform:rotate(22deg) scale(1); animation-timing-function:var(--e-in); }
+  96%,100%{ opacity:0; transform:rotate(40deg) scale(1.16); }
+}
+
+.ml-stage[data-anim="cinematic"] .ml-art{ animation:cMark var(--cycle) linear infinite both; }
+@keyframes cMark{
+  0%,13%{ opacity:0; transform:scale(.55) rotate(-14deg); filter:blur(10px); animation-timing-function:var(--e-out); }
+  27%{ opacity:1; transform:scale(1) rotate(0deg); filter:blur(0); }
+  50%{ transform:scale(1.035) rotate(0deg); animation-timing-function:var(--e-io); }
+  70%{ transform:scale(1) rotate(0deg); }
+  84%{ opacity:1; transform:scale(1) rotate(0deg); filter:blur(0); animation-timing-function:var(--e-in); }
+  97%,100%{ opacity:0; transform:scale(1.22) rotate(6deg); filter:blur(8px); }
+}
+
+.ml-stage[data-anim="cinematic"] .ml-orbit{ animation:cOrbitBox var(--cycle) linear infinite both, cSpin calc(var(--cycle)*1.15) linear infinite; }
+@keyframes cOrbitBox{ 0%,20%{opacity:0} 30%{opacity:1} 84%{opacity:1} 94%,100%{opacity:0} }
+.ml-stage[data-anim="cinematic"] .ml-sat{ animation:cSat var(--cycle) linear infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.012)); }
+@keyframes cSat{
+  0%,21%{ transform:rotate(var(--a)) translateX(0%) scale(0); animation-timing-function:var(--e-out); }
+  33%{ transform:rotate(var(--a)) translateX(50%) scale(1); }
+  84%{ transform:rotate(var(--a)) translateX(50%) scale(1); animation-timing-function:var(--e-in); }
+  94%,100%{ transform:rotate(var(--a)) translateX(72%) scale(0); }
+}
+
+.ml-stage[data-anim="cinematic"] .ml-p{ animation:cBurst var(--cycle) linear infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.004)); }
+@keyframes cBurst{
+  0%,23%{ opacity:0; transform:rotate(var(--a)) translateX(0) scale(.4); animation-timing-function:var(--e-out); }
+  25%{ opacity:1; transform:rotate(var(--a)) translateX(10%) scale(1); }
+  34%{ opacity:0; transform:rotate(var(--a)) translateX(var(--d)) scale(.2); }
+  100%{ opacity:0; transform:rotate(var(--a)) translateX(var(--d)) scale(.2); }
+}
+
+.ml-stage[data-anim="cinematic"] .ml-ch{ animation:cChar var(--cycle) linear infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.016)); }
+@keyframes cChar{
+  0%,26%{ opacity:0; transform:translateY(.7em) rotateX(-70deg); animation-timing-function:var(--e-out); }
+  38%{ opacity:1; transform:translateY(0) rotateX(0deg); }
+  86%{ opacity:1; transform:translateY(0) rotateX(0deg); animation-timing-function:var(--e-in); }
+  95%,100%{ opacity:0; transform:translateY(-.45em) rotateX(45deg); }
+}
+.ml-stage[data-anim="cinematic"] .ml-rule{ animation:cRule var(--cycle) linear infinite both; }
+@keyframes cRule{
+  0%,33%{ transform:scaleX(0); animation-timing-function:var(--e-out); }
+  45%{ transform:scaleX(1); }
+  86%{ transform:scaleX(1); animation-timing-function:var(--e-in); }
+  95%,100%{ transform:scaleX(0); }
+}
+.ml-stage[data-anim="cinematic"][data-layout-row] .ml-rule{ animation-name:cRuleY; }
+.ml-stage[data-anim="cinematic"] .ml-w2{ animation:cLine var(--cycle) linear infinite both; animation-delay:calc(var(--cycle)*0.02); }
+.ml-stage[data-anim="cinematic"] .ml-w3{ animation:cLine var(--cycle) linear infinite both; animation-delay:calc(var(--cycle)*0.045); }
+@keyframes cLine{
+  0%,38%{ opacity:0; transform:translateY(.75em); filter:blur(4px); animation-timing-function:var(--e-out); }
+  50%{ opacity:1; transform:translateY(0); filter:blur(0); }
+  86%{ opacity:1; transform:translateY(0); filter:blur(0); animation-timing-function:var(--e-in); }
+  94%,100%{ opacity:0; transform:translateY(-.35em); filter:blur(3px); }
+}
+.ml-stage[data-anim="cinematic"] .ml-sweep{ animation:cShine var(--cycle) linear infinite both; }
+@keyframes cShine{
+  0%,48%{ opacity:0; transform:translateX(-170%) rotate(14deg); animation-timing-function:var(--e-io); }
+  50%{ opacity:1; }
+  56%{ opacity:1; transform:translateX(440%) rotate(14deg); }
+  57%,100%{ opacity:0; transform:translateX(440%) rotate(14deg); }
+}
+
+/* shared helpers */
+@keyframes cSpin{ to{ transform:rotate(360deg); } }
+@keyframes cSpinBack{ to{ transform:rotate(-360deg); } }
+@keyframes cRuleY{
+  0%,33%{ transform:scaleY(0); animation-timing-function:var(--e-out); }
+  45%{ transform:scaleY(1); }
+  86%{ transform:scaleY(1); animation-timing-function:var(--e-in); }
+  95%,100%{ transform:scaleY(0); }
+}
+
+/* ============ PRESET: FORGE (build from fragments, heavier) ============ */
+.ml-stage[data-anim="forge"] .ml-wash{ animation:cWash var(--cycle) linear infinite both; }
+.ml-stage[data-anim="forge"] .ml-rings{ animation:cRingsIn var(--cycle) linear infinite both; }
+.ml-stage[data-anim="forge"] .ml-ring-a{ stroke-dasharray:302; transform:rotate(-90deg); animation:cDraw var(--cycle) linear infinite both; }
+.ml-stage[data-anim="forge"] .ml-ring-b{ animation:cSpinBack calc(var(--cycle)*0.9) linear infinite; }
+.ml-stage[data-anim="forge"] .ml-ticks{ animation:cTicks var(--cycle) linear infinite both; }
+.ml-stage[data-anim="forge"] .ml-orbit{ animation:cOrbitBox var(--cycle) linear infinite both, cSpinBack calc(var(--cycle)*1.4) linear infinite; }
+.ml-stage[data-anim="forge"] .ml-sat{ animation:cSat var(--cycle) linear infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.014)); }
+.ml-stage[data-anim="forge"] .ml-p{ animation:cBurst var(--cycle) linear infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.004)); }
+.ml-stage[data-anim="forge"] .ml-ch{ animation:fChar var(--cycle) linear infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.018)); }
+.ml-stage[data-anim="forge"] .ml-rule{ animation:cRule var(--cycle) linear infinite both; }
+.ml-stage[data-anim="forge"] .ml-w2{ animation:cLine var(--cycle) linear infinite both; animation-delay:calc(var(--cycle)*0.02); }
+.ml-stage[data-anim="forge"] .ml-w3{ animation:cLine var(--cycle) linear infinite both; animation-delay:calc(var(--cycle)*0.045); }
+.ml-stage[data-anim="forge"] .ml-sweep{ animation:cShine var(--cycle) linear infinite both; }
+.ml-stage[data-anim="forge"] .ml-art{ animation:fMark var(--cycle) linear infinite both; transform-style:preserve-3d; }
+@keyframes fMark{
+  0%,12%{ opacity:0; transform:rotateY(-120deg) rotateX(18deg) scale(.7); filter:blur(6px); animation-timing-function:var(--e-out); }
+  30%{ opacity:1; transform:rotateY(0deg) rotateX(0deg) scale(1); filter:blur(0); }
+  52%{ transform:rotateY(0deg) rotateX(0deg) scale(1); animation-timing-function:var(--e-io); }
+  62%{ transform:rotateY(-8deg) rotateX(4deg) scale(1.03); animation-timing-function:var(--e-io); }
+  74%{ transform:rotateY(0deg) rotateX(0deg) scale(1); }
+  86%{ opacity:1; transform:rotateY(0deg) scale(1); filter:blur(0); animation-timing-function:var(--e-in); }
+  97%,100%{ opacity:0; transform:rotateY(120deg) scale(.82); filter:blur(6px); }
+}
+@keyframes fChar{
+  0%,27%{ opacity:0; transform:translateY(1.1em) scale(1.5); filter:blur(6px); animation-timing-function:var(--e-out); }
+  41%{ opacity:1; transform:translateY(0) scale(1); filter:blur(0); }
+  86%{ opacity:1; transform:translateY(0) scale(1); animation-timing-function:var(--e-in); }
+  95%,100%{ opacity:0; transform:translateY(-.4em) scale(.86); filter:blur(4px); }
+}
+
+/* ============ PRESET: BEACON (long hold, continuous ambience) ============ */
+.ml-stage[data-anim="beacon"] .ml-wash{ animation:bWash calc(var(--cycle)*0.5) var(--e-io) infinite both; }
+@keyframes bWash{ 0%,100%{opacity:.18; transform:scale(.95)} 50%{opacity:.5; transform:scale(1.05)} }
+.ml-stage[data-anim="beacon"] .ml-rings{ opacity:1; }
+.ml-stage[data-anim="beacon"] .ml-ring-a{ opacity:.35; animation:cSpin calc(var(--cycle)*2) linear infinite; }
+.ml-stage[data-anim="beacon"] .ml-ring-b{ animation:cSpinBack calc(var(--cycle)*0.8) linear infinite; }
+.ml-stage[data-anim="beacon"] .ml-halo{ animation:cRipple calc(var(--cycle)*0.45) var(--e-out) infinite both; }
+.ml-stage[data-anim="beacon"] .ml-ticks{ opacity:.85; animation:cSpin calc(var(--cycle)*3.4) linear infinite; }
+.ml-stage[data-anim="beacon"] .ml-orbit{ opacity:1; animation:cSpin calc(var(--cycle)*1.1) linear infinite; }
+.ml-stage[data-anim="beacon"] .ml-sat{ transform:rotate(var(--a)) translateX(50%) scale(1); animation:bSat calc(var(--cycle)*0.42) var(--e-io) infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.03)); }
+@keyframes bSat{ 0%,100%{ transform:rotate(var(--a)) translateX(48%) scale(.7); opacity:.45 } 50%{ transform:rotate(var(--a)) translateX(53%) scale(1.15); opacity:1 } }
+.ml-stage[data-anim="beacon"] .ml-art{ animation:bBreathe calc(var(--cycle)*0.5) var(--e-io) infinite both; }
+@keyframes bBreathe{ 0%,100%{transform:scale(1) rotate(0deg)} 50%{transform:scale(1.05) rotate(1.2deg)} }
+.ml-stage[data-anim="beacon"] .ml-sweep{ animation:bShine var(--cycle) linear infinite both; }
+@keyframes bShine{
+  0%,62%{ opacity:0; transform:translateX(-170%) rotate(14deg); animation-timing-function:var(--e-io); }
+  64%{ opacity:1; }
+  72%{ opacity:1; transform:translateX(440%) rotate(14deg); }
+  73%,100%{ opacity:0; transform:translateX(440%) rotate(14deg); }
+}
+.ml-stage[data-anim="beacon"] .ml-ch{ opacity:1; animation:bGlow calc(var(--cycle)*0.5) var(--e-io) infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.02)); }
+@keyframes bGlow{ 0%,100%{ transform:translateY(0); opacity:.85 } 50%{ transform:translateY(-.06em); opacity:1 } }
+.ml-stage[data-anim="beacon"] .ml-rule{ transform:scaleX(1); animation:bRule calc(var(--cycle)*0.5) var(--e-io) infinite both; }
+@keyframes bRule{ 0%,100%{transform:scaleX(.7); opacity:.6} 50%{transform:scaleX(1); opacity:1} }
+.ml-stage[data-anim="beacon"] .ml-w2,
+.ml-stage[data-anim="beacon"] .ml-w3{ opacity:1; }
+
+/* ============ PRESET: SPIN (continuous coin) ============ */
+.ml-stage[data-anim="spin"] .ml-rings{ opacity:1; }
+.ml-stage[data-anim="spin"] .ml-ring-b{ animation:cSpin calc(var(--cycle)*0.45) linear infinite; }
+.ml-stage[data-anim="spin"] .ml-ring-a{ opacity:.4; animation:cSpinBack calc(var(--cycle)*0.9) linear infinite; }
+.ml-stage[data-anim="spin"] .ml-ticks{ opacity:.7; animation:cSpin calc(var(--cycle)*2) linear infinite; }
+.ml-stage[data-anim="spin"] .ml-orbit{ opacity:1; animation:cSpin calc(var(--cycle)*0.7) linear infinite; }
+.ml-stage[data-anim="spin"] .ml-sat{ transform:rotate(var(--a)) translateX(50%) scale(1); }
+.ml-stage[data-anim="spin"] .ml-art{ animation:sCoin calc(var(--cycle)*0.4) var(--e-io) infinite both; transform-style:preserve-3d; }
+@keyframes sCoin{ 0%{transform:rotateY(0)} 100%{transform:rotateY(360deg)} }
+.ml-stage[data-anim="spin"] .ml-ch,
+.ml-stage[data-anim="spin"] .ml-w2,
+.ml-stage[data-anim="spin"] .ml-w3{ opacity:1; }
+.ml-stage[data-anim="spin"] .ml-rule{ transform:scaleX(1); }
+
+/* ============ PRESET: TYPE (mark holds, copy cycles) ============ */
+.ml-stage[data-anim="type"] .ml-wash{ opacity:.28; }
+.ml-stage[data-anim="type"] .ml-rings{ opacity:1; }
+.ml-stage[data-anim="type"] .ml-ring-b{ animation:cSpin calc(var(--cycle)*1.6) linear infinite; }
+.ml-stage[data-anim="type"] .ml-ticks{ opacity:.6; }
+.ml-stage[data-anim="type"] .ml-orbit{ opacity:0; }
+.ml-stage[data-anim="type"] .ml-art{ animation:bBreathe calc(var(--cycle)*0.55) var(--e-io) infinite both; }
+.ml-stage[data-anim="type"] .ml-ch{ animation:tChar var(--cycle) steps(1,end) infinite both; animation-delay:calc(var(--i,0) * (var(--cycle) * 0.028)); }
+@keyframes tChar{ 0%{opacity:0} 6%{opacity:1} 88%{opacity:1} 89%,100%{opacity:0} }
+.ml-stage[data-anim="type"] .ml-rule{ animation:cRule var(--cycle) linear infinite both; }
+.ml-stage[data-anim="type"] .ml-w2{ animation:cLine var(--cycle) linear infinite both; }
+.ml-stage[data-anim="type"] .ml-w3{ animation:cLine var(--cycle) linear infinite both; animation-delay:calc(var(--cycle)*0.03); }
+.ml-stage[data-anim="type"] .ml-sweep{ animation:cShine var(--cycle) linear infinite both; }
+
+/* pause */
+.ml-stage.is-paused, .ml-stage.is-paused *{ animation-play-state:paused !important; }
+</style></body></html>
