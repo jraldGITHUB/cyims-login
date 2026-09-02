@@ -30,6 +30,30 @@ function back_with_error(string $message, array $oldInput, string $editId): void
     exit;
 }
 
+// Normalizes casing so "juan dela cruz", "JUAN DELA CRUZ", and "juan
+// DELA cruz" are all stored the same way: "Juan Dela Cruz". Mirrors
+// Postgres' own initcap(), which is what the one-off cleanup query for
+// already-mis-capitalized rows uses too.
+function format_full_name(string $name): string
+{
+    $name = trim((string) preg_replace('/\s+/', ' ', $name));
+    return $name === '' ? $name : mb_convert_case($name, MB_CASE_TITLE, 'UTF-8');
+}
+
+// Initial youth login password = last name only (the final space-separated
+// token), e.g. "Juan Dela Cruz" -> "Cruz". Multi-word surnames like "Dela
+// Cruz" or "De Guzman" are NOT included in full -- only the last word.
+// Call this on an already format_full_name()'d value so casing is
+// consistent with what's shown on screen.
+function extract_last_name(string $formattedFullName): string
+{
+    $parts = preg_split('/\s+/', trim($formattedFullName));
+    if ($parts === false || $parts === []) {
+        return $formattedFullName;
+    }
+    return (string) end($parts);
+}
+
 $submittedToken = $_POST['csrf_token'] ?? '';
 $sessionToken = $_SESSION['csrf_token'] ?? '';
 if ($sessionToken === '' || !hash_equals($sessionToken, $submittedToken)) {
@@ -41,7 +65,7 @@ if ($sessionToken === '' || !hash_equals($sessionToken, $submittedToken)) {
 $recordId = trim((string) ($_POST['record_id'] ?? ''));
 $isEdit = $recordId !== '';
 
-$fullName = trim((string) ($_POST['full_name'] ?? ''));
+$fullName = format_full_name((string) ($_POST['full_name'] ?? ''));
 $mobileNumber = trim((string) ($_POST['mobile_number'] ?? ''));
 $barangay = trim((string) ($_POST['barangay'] ?? ''));
 $ageRaw = trim((string) ($_POST['age'] ?? ''));
@@ -90,6 +114,16 @@ $payload = [
     'interests' => $interests !== '' ? $interests : null,
 ];
 
+// On edit, grab the record's current mobile_number/auth_user_id BEFORE
+// overwriting it, so we know (a) whether the mobile number actually
+// changed and needs the login's email synced, and (b) whether this
+// record somehow never got a login account and should get one now.
+$existingRecord = null;
+if ($isEdit) {
+    $existingLookup = supabase_select_one($accessToken, 'youth_records', $recordId, 'mobile_number,auth_user_id');
+    $existingRecord = $existingLookup['ok'] ? $existingLookup['row'] : null;
+}
+
 if ($isEdit) {
     $payload['updated_at'] = date('c');
     $result = supabase_update($accessToken, 'youth_records', $recordId, $payload);
@@ -106,6 +140,47 @@ if (!$result['ok']) {
     back_with_error($result['error'] ?? 'Could not save the record. Please try again.', $oldInput, $recordId);
 }
 
+// ---- Keep the youth's login account in sync with the record. Every
+// path here is best-effort: the youth_records row has already been
+// saved successfully above, so a login-account hiccup is reported as
+// a warning rather than rolled back into a failed save. ----
+$loginWarning = '';
+$savedRecordId = $isEdit ? $recordId : (string) ($result['row']['id'] ?? '');
+
+if ($mobileNumber !== '' && $savedRecordId !== '') {
+    $existingAuthUserId = $existingRecord['auth_user_id'] ?? null;
+
+    if (!$isEdit || empty($existingAuthUserId)) {
+        // New record, or an older record that was never given a login
+        // (e.g. added before mobile numbers were collected) -- create
+        // one now, seeded with the standard initial password.
+        $authResult = supabase_admin_create_youth_user($mobileNumber, extract_last_name($fullName), $fullName);
+        if ($authResult['ok']) {
+            supabase_update($accessToken, 'youth_records', $savedRecordId, ['auth_user_id' => $authResult['user_id']]);
+        } else {
+            $loginWarning = ' The record was saved, but a login account could not be created: ' . $authResult['error'];
+        }
+    } elseif ($mobileNumber !== ($existingRecord['mobile_number'] ?? '')) {
+        // Mobile number changed on an existing account -- the youth
+        // still signs in with whatever password they're currently
+        // using, only the synthetic email (and metadata) needs updating.
+        // user_metadata updates are a shallow merge server-side, so this
+        // only ever touches these three keys -- role/is_first_login
+        // (set at account creation) are left untouched.
+        $syncResult = supabase_admin_update_user($existingAuthUserId, [
+            'email' => youth_synthetic_email($mobileNumber),
+            'user_metadata' => ['full_name' => $fullName, 'name' => $fullName, 'display_name' => $fullName, 'mobile_number' => $mobileNumber],
+        ]);
+        if (!$syncResult['ok']) {
+            $loginWarning = ' The record was saved, but the linked login could not be updated: ' . $syncResult['error'];
+        }
+    } else {
+        // Mobile number unchanged -- still refresh the name fields in
+        // metadata in case that's what changed on this edit.
+        supabase_admin_update_user($existingAuthUserId, ['user_metadata' => ['full_name' => $fullName, 'name' => $fullName, 'display_name' => $fullName, 'mobile_number' => $mobileNumber]]);
+    }
+}
+
 // Best-effort activity log entry -- a failure here shouldn't undo the
 // save that already succeeded, so its result is intentionally ignored.
 supabase_insert($accessToken, 'activity_log', [
@@ -115,6 +190,6 @@ supabase_insert($accessToken, 'activity_log', [
     'color' => $color,
 ]);
 
-$_SESSION['flash_success'] = $isEdit ? 'Youth record updated.' : 'Youth record added.';
+$_SESSION['flash_success'] = ($isEdit ? 'Youth record updated.' : 'Youth record added.') . $loginWarning;
 header('Location: ' . BASE_URL . '/dashboard/youth_records.php');
 exit;

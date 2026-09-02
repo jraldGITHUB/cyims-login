@@ -87,6 +87,95 @@ function supabase_request(string $method, string $path, array $headers = [], ?ar
 }
 
 /**
+ * Low-level request helper for Supabase's ADMIN API
+ * (/auth/v1/admin/...), which requires the SERVICE ROLE key instead of
+ * the anon key + a user's access token. The service role key bypasses
+ * every Row Level Security policy, so it must never reach the browser
+ * -- it is only ever read here, server-side, from the
+ * SUPABASE_SERVICE_ROLE_KEY constant (add it to config/supabase.php,
+ * right next to SUPABASE_URL / SUPABASE_ANON_KEY).
+ *
+ * Deliberately does NOT reuse supabase_request()'s header-building --
+ * that function always sends the anon apikey, and sending both the
+ * anon and service-role keys as duplicate 'apikey' headers on the same
+ * request is undefined behavior against Supabase's gateway. Keeping
+ * this as its own small curl call avoids that entirely.
+ *
+ * @param array<mixed>|null $body
+ * @return array{ok: bool, status: int, data: mixed, error: ?string}
+ */
+function supabase_admin_request(string $method, string $path, ?array $body = null): array
+{
+    if (!function_exists('curl_init')) {
+        return [
+            'ok' => false,
+            'status' => 0,
+            'data' => null,
+            'error' => 'Server misconfiguration: the PHP curl extension is not enabled.',
+        ];
+    }
+
+    if (!defined('SUPABASE_SERVICE_ROLE_KEY') || SUPABASE_SERVICE_ROLE_KEY === '') {
+        return [
+            'ok' => false,
+            'status' => 0,
+            'data' => null,
+            'error' => 'SUPABASE_SERVICE_ROLE_KEY is not configured. Add it to config/supabase.php.',
+        ];
+    }
+
+    $ch = curl_init(SUPABASE_URL . $path);
+    if ($ch === false) {
+        return ['ok' => false, 'status' => 0, 'data' => null, 'error' => 'Could not open a connection to Supabase.'];
+    }
+
+    curl_setopt_array($ch, [
+        CURLOPT_CUSTOMREQUEST => $method,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => [
+            'apikey: ' . SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization: Bearer ' . SUPABASE_SERVICE_ROLE_KEY,
+            'Content-Type: application/json',
+        ],
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_TIMEOUT => 10,
+    ]);
+
+    if ($body !== null) {
+        curl_setopt($ch, CURLOPT_POSTFIELDS, empty($body) ? '{}' : json_encode($body));
+    }
+
+    $response = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlError = curl_error($ch);
+    curl_close($ch);
+
+    if ($response === false) {
+        return [
+            'ok' => false,
+            'status' => 0,
+            'data' => null,
+            'error' => $curlError !== '' ? $curlError : 'Could not reach Supabase. Check SUPABASE_URL and your connection.',
+        ];
+    }
+
+    $decoded = json_decode((string) $response, true);
+    $ok = $status >= 200 && $status < 300;
+
+    return [
+        'ok' => $ok,
+        'status' => $status,
+        'data' => $decoded,
+        'error' => $ok ? null : (
+            $decoded['msg']
+            ?? $decoded['message']
+            ?? $decoded['error_description']
+            ?? 'Admin request to Supabase failed.'
+        ),
+    ];
+}
+
+/**
  * Fires several independent Supabase REST calls CONCURRENTLY instead of
  * one after another, using PHP's curl_multi_* functions. Each entry in
  * $requests is ['method' => ..., 'path' => ..., 'headers' => [...] (optional),
@@ -445,4 +534,113 @@ function supabase_get_dashboard_stats(string $accessToken): array
     $result = supabase_rpc($accessToken, 'get_dashboard_stats');
 
     return supabase_dashboard_stats_from_rpc_result($result);
+}
+
+/**
+ * Turns a youth's mobile number into the synthetic email Supabase Auth
+ * stores for them. Auth requires an email-shaped identifier even though
+ * youth only ever type their mobile number -- this address is never
+ * actually emailed to anyone, it's purely an internal login key. Used
+ * on both sides: here when creating the account, and in
+ * youth_login_process.php when translating what the youth typed into
+ * something supabase_sign_in() can check.
+ */
+function youth_synthetic_email(string $mobileNumber): string
+{
+    return $mobileNumber . '@youth.mswdo.local';
+}
+
+/**
+ * Creates a Supabase Auth account for a newly added youth record, via
+ * the Admin API (bypasses email confirmation, which a synthetic address
+ * could never receive anyway). Called from youth_save.php (on add) and
+ * youth_import.php (per imported row) right after the youth_records
+ * insert succeeds.
+ *
+ * The initial password is whatever the caller decided on (last name,
+ * per the current convention) -- this function doesn't choose it, so
+ * that policy can change in one place without touching this helper.
+ * user_metadata.is_first_login is set to true so
+ * youth_login_process.php knows to offer the one-time "want to change
+ * your password?" prompt after the very first successful sign-in.
+ *
+ * @return array{ok: bool, user_id: ?string, error: ?string}
+ */
+function supabase_admin_create_youth_user(string $mobileNumber, string $initialPassword, string $fullName): array
+{
+    $result = supabase_admin_request('POST', '/auth/v1/admin/users', [
+        'email' => youth_synthetic_email($mobileNumber),
+        'password' => $initialPassword,
+        'email_confirm' => true,
+        'user_metadata' => [
+            'role' => 'youth',
+            // Supabase Studio's "Display name" column reads a few
+            // different possible keys depending on version -- setting
+            // all three means it shows up regardless of which one this
+            // project's Studio actually checks.
+            'full_name' => $fullName,
+            'name' => $fullName,
+            'display_name' => $fullName,
+            'mobile_number' => $mobileNumber,
+            'is_first_login' => true,
+        ],
+    ]);
+
+    if (!$result['ok']) {
+        return ['ok' => false, 'user_id' => null, 'error' => $result['error']];
+    }
+
+    return ['ok' => true, 'user_id' => $result['data']['id'] ?? null, 'error' => null];
+}
+
+/**
+ * Deletes a youth's Supabase Auth account via the Admin API. Called
+ * from youth_delete.php right before the youth_records row itself is
+ * deleted (using the auth_user_id column that links the two), so a
+ * removed record never leaves behind a still-working login.
+ *
+ * @return array{ok: bool, error: ?string}
+ */
+function supabase_admin_delete_user(string $userId): array
+{
+    $result = supabase_admin_request('DELETE', '/auth/v1/admin/users/' . urlencode($userId));
+
+    return ['ok' => $result['ok'], 'error' => $result['error']];
+}
+
+/**
+ * Updates a youth's Supabase Auth account (email and/or metadata and/or
+ * password) via the Admin API. Used when a focal person edits a
+ * youth's mobile number or last name in youth_save.php, so the
+ * synthetic login email and the default password an unused account
+ * would fall back to both stay in sync with the record -- and to flip
+ * is_first_login back to false once the change-password prompt has
+ * been shown (or skipped).
+ *
+ * @param array<string,mixed> $fields Any of: email, password, user_metadata
+ * @return array{ok: bool, error: ?string}
+ */
+function supabase_admin_update_user(string $userId, array $fields): array
+{
+    $result = supabase_admin_request('PUT', '/auth/v1/admin/users/' . urlencode($userId), $fields);
+
+    return ['ok' => $result['ok'], 'error' => $result['error']];
+}
+
+/**
+ * Lets a SIGNED-IN user change their own password, using their own
+ * access token -- the normal Supabase Auth self-service endpoint, not
+ * the Admin API. This is what the youth "change your password" page
+ * uses: no service-role key involved, so a youth can only ever change
+ * their own password, never anyone else's.
+ *
+ * @return array{ok: bool, error: ?string}
+ */
+function supabase_update_own_password(string $accessToken, string $newPassword): array
+{
+    $result = supabase_request('PUT', '/auth/v1/user', ['Authorization: Bearer ' . $accessToken], [
+        'password' => $newPassword,
+    ]);
+
+    return ['ok' => $result['ok'], 'error' => $result['error']];
 }

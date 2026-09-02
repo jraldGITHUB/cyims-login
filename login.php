@@ -7,6 +7,7 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// THIS IS FOR MSWDO HEAD AND FOCAL PERSON LOGIN
 // Already signed in? Send them straight to their dashboard instead of
 // showing the login form again.
 if (!empty($_SESSION['user']['role'])) {

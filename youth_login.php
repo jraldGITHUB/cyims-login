@@ -34,12 +34,13 @@ $flashError = $_SESSION['flash_error'] ?? null;
 $flashSuccess = $_SESSION['flash_success'] ?? null;
 unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 
-// Repopulate the email field after a failed attempt so the youth
-// doesn't have to retype it — never do this for the password. Reuses
-// the same $_SESSION['old_email'] key login_process.php already writes,
-// since both flows share the one login form's worth of session state.
-$oldEmail = $_SESSION['old_email'] ?? '';
-unset($_SESSION['old_email']);
+// Repopulate the mobile number field after a failed attempt so the
+// youth doesn't have to retype it — never do this for the password.
+// youth_login_process.php must write $_SESSION['old_mobile'] (renamed
+// from the email-based 'old_email' this used to read) on a failed
+// attempt for this to keep working.
+$oldMobile = $_SESSION['old_mobile'] ?? '';
+unset($_SESSION['old_mobile']);
 ?>
 <!doctype html>
 <html lang="en">
@@ -99,7 +100,7 @@ unset($_SESSION['old_email']);
 
       <p class="eyebrow">Youth sign in</p>
       <h2>Hey, welcome!</h2>
-      <p class="lede">Sign in with the email and password given to you when you registered with MSWDO.</p>
+      <p class="lede">Sign in with your mobile number and the password MSWDO gave you when you registered. You can change your password any time after signing in.</p>
 
       <?php if ($flashError): ?>
         <div class="flash flash-error" role="alert"><?= htmlspecialchars($flashError) ?></div>
@@ -113,16 +114,17 @@ unset($_SESSION['old_email']);
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
 
         <div class="field">
-          <label for="email">Email address</label>
-          <input type="email" id="email" name="email" value="<?= htmlspecialchars($oldEmail) ?>"
-                 autocomplete="username" required autofocus placeholder="you@example.com">
+          <label for="mobile_number">Mobile number</label>
+          <input type="tel" id="mobile_number" name="mobile_number" value="<?= htmlspecialchars($oldMobile) ?>"
+                 inputmode="numeric" pattern="09[0-9]{9}" maxlength="11"
+                 autocomplete="username" required autofocus placeholder="09XXXXXXXXX">
         </div>
 
         <div class="field">
           <label for="password">Password</label>
           <div class="password-row">
             <input type="password" id="password" name="password"
-                   autocomplete="current-password" required placeholder="••••••••">
+                   autocomplete="current-password" required placeholder="Your last name, or your new password">
             <button type="button" id="toggle-password" class="toggle-password" aria-pressed="false">Show</button>
           </div>
         </div>

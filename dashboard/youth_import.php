@@ -23,6 +23,26 @@ function import_fail(string $message): void
     exit;
 }
 
+// Same normalization as youth_save.php, so a name typed in lowercase
+// (or ALL CAPS) on a spreadsheet ends up stored identically to one
+// typed the same way into the Add Youth form.
+function format_full_name(string $name): string
+{
+    $name = trim((string) preg_replace('/\s+/', ' ', $name));
+    return $name === '' ? $name : mb_convert_case($name, MB_CASE_TITLE, 'UTF-8');
+}
+
+// Same convention as youth_save.php: initial login password is just the
+// last (space-separated) word of the formatted full name.
+function extract_last_name(string $formattedFullName): string
+{
+    $parts = preg_split('/\s+/', trim($formattedFullName));
+    if ($parts === false || $parts === []) {
+        return $formattedFullName;
+    }
+    return (string) end($parts);
+}
+
 $submittedToken = $_POST['csrf_token'] ?? '';
 $sessionToken = $_SESSION['csrf_token'] ?? '';
 if ($sessionToken === '' || !hash_equals($sessionToken, $submittedToken)) {
@@ -108,7 +128,7 @@ while (($row = fgetcsv($handle)) !== false) {
         return isset($resolvedIndex[$field]) ? trim((string) ($row[$resolvedIndex[$field]] ?? '')) : '';
     };
 
-    $fullName = $get('full_name');
+    $fullName = format_full_name($get('full_name'));
     $mobileNumber = $get('mobile_number');
     $barangay = $get('barangay');
     $ageRaw = $get('age');
@@ -160,6 +180,20 @@ while (($row = fgetcsv($handle)) !== false) {
 
     if ($result['ok']) {
         $imported++;
+
+        // Every imported row with a mobile number gets a login account
+        // too, same as the manual Add Youth form. Failure here doesn't
+        // undo the import -- it's noted alongside the "skipped" rows so
+        // it's still visible, even though the record itself was saved.
+        if ($mobileNumber !== '') {
+            $authResult = supabase_admin_create_youth_user($mobileNumber, extract_last_name($fullName), $fullName);
+            $newRecordId = $result['row']['id'] ?? null;
+            if ($authResult['ok'] && $newRecordId) {
+                supabase_update($accessToken, 'youth_records', (string) $newRecordId, ['auth_user_id' => $authResult['user_id']]);
+            } elseif (!$authResult['ok']) {
+                $skipped[] = "Row {$rowNum} ({$fullName}): record saved, but a login account could not be created: " . $authResult['error'];
+            }
+        }
     } else {
         $skipped[] = "Row {$rowNum} ({$fullName}): " . ($result['error'] ?? 'the database rejected this row');
     }
