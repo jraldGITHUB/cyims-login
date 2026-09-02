@@ -63,6 +63,7 @@ foreach ($headerRow as $i => $col) {
 // headers still match instead of forcing an exact name.
 $columnAliases = [
     'full_name' => ['full_name', 'name', 'fullname'],
+    'mobile_number' => ['mobile_number', 'mobile', 'mobile_no', 'phone', 'phone_number', 'contact_number', 'cellphone', 'cp_number'],
     'barangay' => ['barangay'],
     'age' => ['age'],
     'sex' => ['sex', 'gender'],
@@ -108,6 +109,7 @@ while (($row = fgetcsv($handle)) !== false) {
     };
 
     $fullName = $get('full_name');
+    $mobileNumber = $get('mobile_number');
     $barangay = $get('barangay');
     $ageRaw = $get('age');
     $age = (int) $ageRaw;
@@ -126,6 +128,8 @@ while (($row = fgetcsv($handle)) !== false) {
     $reason = null;
     if ($fullName === '') {
         $reason = 'missing full name';
+    } elseif ($mobileNumber !== '' && !preg_match('/^09\d{9}$/', $mobileNumber)) {
+        $reason = 'mobile number must be 11 digits starting with 09 (got "' . $mobileNumber . '")';
     } elseif ($ageRaw === '' || $age < 15 || $age > 30) {
         $reason = 'age must be 15-30 (got "' . $ageRaw . '")';
     } elseif (!in_array($sex, ['Male', 'Female'], true)) {
@@ -143,6 +147,7 @@ while (($row = fgetcsv($handle)) !== false) {
 
     $result = supabase_insert($accessToken, 'youth_records', [
         'full_name' => $fullName,
+        'mobile_number' => $mobileNumber !== '' ? $mobileNumber : null,
         'barangay' => $barangay !== '' ? $barangay : null,
         'age' => $age,
         'sex' => $sex,
@@ -185,4 +190,4 @@ if (!empty($skipped)) {
 }
 
 header('Location: ' . BASE_URL . '/dashboard/youth_records.php');
-exit;   
+exit;
