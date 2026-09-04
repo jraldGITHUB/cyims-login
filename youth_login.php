@@ -13,7 +13,7 @@ if (session_status() === PHP_SESSION_NONE) {
 // of showing the login form again.
 if (!empty($_SESSION['user']['role'])) {
     if ($_SESSION['user']['role'] === 'youth') {
-        header('Location: ' . BASE_URL . '/youth/dashboard.php');
+        header('Location: ' . BASE_URL . '/youth_dashboard/dashboard.php');
         exit;
     }
     // A staff member landed here with their own session still active —

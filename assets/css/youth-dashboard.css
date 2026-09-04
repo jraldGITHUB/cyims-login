@@ -265,6 +265,31 @@
   box-shadow: 0 0 0 3px rgba(0, 56, 168, 0.16);
 }
 
+/* Plain <input> variant of the same field style above -- added for
+   youth_dashboard/change_password.php's password fields. Every other
+   .yd-field on this page (skills/interests) uses a <textarea>, so this
+   rule never existed until a page needed a text input instead. Same
+   declarations as .yd-field textarea, minus min-height/resize (which
+   don't apply to an <input>). */
+.yd-field input[type="password"],
+.yd-field input[type="text"] {
+  width: 100%;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  font-family: var(--font-body);
+  color: var(--ink-900);
+  background: var(--white);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.yd-field input:focus-visible {
+  outline: none;
+  border-color: var(--blue-700);
+  box-shadow: 0 0 0 3px rgba(0, 56, 168, 0.16);
+}
+
 .yd-save-btn {
   padding: 0.7rem 1.3rem;
   background: var(--blue-700);

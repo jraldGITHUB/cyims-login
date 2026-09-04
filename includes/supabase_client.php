@@ -308,7 +308,7 @@ function supabase_select_shape(array $rawResult): array
 /**
  * Sign in with email + password against Supabase Auth.
  *
- * @return array{ok: bool, access_token: ?string, refresh_token: ?string, user_id: ?string, error: ?string}
+ * @return array{ok: bool, access_token: ?string, refresh_token: ?string, user_id: ?string, user_metadata: array, error: ?string}
  */
 function supabase_sign_in(string $email, string $password): array
 {
@@ -323,15 +323,28 @@ function supabase_sign_in(string $email, string $password): array
             'access_token' => null,
             'refresh_token' => null,
             'user_id' => null,
+            'user_metadata' => [],
             'error' => $result['error'] ?? 'Invalid email or password.',
         ];
     }
+
+    $user = $result['data']['user'] ?? [];
 
     return [
         'ok' => true,
         'access_token' => $result['data']['access_token'] ?? null,
         'refresh_token' => $result['data']['refresh_token'] ?? null,
-        'user_id' => $result['data']['user']['id'] ?? null,
+        'user_id' => $user['id'] ?? null,
+        // Staff login (login_process.php) ignores this and looks up
+        // public.profiles instead -- youth have no profiles row (that
+        // table is staff-only, see profiles_role_check), so
+        // youth_login_process.php reads role/full_name/is_first_login
+        // from here instead. Accepts either key name -- Supabase Studio's
+        // own "Raw JSON" user view displays this as raw_user_meta_data,
+        // while the /token endpoint's documented response uses
+        // user_metadata; checking both means this works regardless of
+        // which one this project's Auth version actually returns.
+        'user_metadata' => $user['user_metadata'] ?? $user['raw_user_meta_data'] ?? [],
         'error' => null,
     ];
 }
@@ -566,6 +579,20 @@ function youth_synthetic_email(string $mobileNumber): string
  *
  * @return array{ok: bool, user_id: ?string, error: ?string}
  */
+/**
+ * Converts a local PH mobile number (09XXXXXXXXX) to E.164 format
+ * (+639XXXXXXXXX), which is the format Supabase Auth's phone field
+ * expects. Used only to make the account's Phone column display
+ * correctly in Studio -- sign-in itself never touches this, it's
+ * still entirely email+password against the synthetic address.
+ */
+function mobile_to_e164_ph(string $mobileNumber): string
+{
+    return preg_match('/^09\d{9}$/', $mobileNumber) === 1
+        ? '+63' . substr($mobileNumber, 1)
+        : $mobileNumber;
+}
+
 function supabase_admin_create_youth_user(string $mobileNumber, string $initialPassword, string $fullName): array
 {
     $result = supabase_admin_request('POST', '/auth/v1/admin/users', [
@@ -590,7 +617,23 @@ function supabase_admin_create_youth_user(string $mobileNumber, string $initialP
         return ['ok' => false, 'user_id' => null, 'error' => $result['error']];
     }
 
-    return ['ok' => true, 'user_id' => $result['data']['id'] ?? null, 'error' => null];
+    $userId = $result['data']['id'] ?? null;
+
+    // Best-effort, separate call: populates Studio's "Phone" column so
+    // it doesn't look like the mobile number ended up in the wrong
+    // field. Deliberately AFTER account creation and its own request,
+    // not merged into the create call above -- if Supabase ever
+    // rejects this specific number for phone-format reasons, it can
+    // only leave the Phone column blank (same as today), never break
+    // account creation itself. Ignored on failure, on purpose.
+    if ($userId !== null) {
+        supabase_admin_request('PUT', '/auth/v1/admin/users/' . urlencode($userId), [
+            'phone' => mobile_to_e164_ph($mobileNumber),
+            'phone_confirm' => true,
+        ]);
+    }
+
+    return ['ok' => true, 'user_id' => $userId, 'error' => null];
 }
 
 /**

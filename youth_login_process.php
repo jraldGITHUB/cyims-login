@@ -5,44 +5,27 @@ require_once __DIR__ . '/config/app.php';
 require_once __DIR__ . '/includes/supabase_client.php';
 
 /**
- * Youth sign-in handler.
- *
- * Deliberately mirrors login_process.php line-for-line wherever the
- * logic is identical (CSRF check, session-scoped lockout, Supabase Auth
- * sign-in, profile lookup) so the two flows can't quietly drift apart.
- * The only real differences: this accepts profile role 'youth' instead
- * of 'focal_person'/'head', and sends the youth to /youth/dashboard.php.
- *
- * ASSUMPTION -- confirm before deploying: this expects youth accounts to
- * be regular Supabase Auth users (email + password), with a row in
- * public.profiles carrying role = 'youth'. That means:
- *   1. public.profiles' role check constraint needs 'youth' added
- *      alongside the existing 'focal_person' / 'head' values.
- *   2. Youth accounts get created the same way staff accounts do today
- *      (Supabase Auth user + matching profiles row) -- most likely by a
- *      focal person during registration, not self-signup, so youth_records
- *      and the auth user/profile are probably two separate steps unless
- *      you decide to link them (e.g. a youth_id column on profiles
- *      pointing back to youth_records.id).
- * If youth authentication is meant to work differently (e.g. no
- * passwords, a staff-issued access code instead), this file's Supabase
- * calls stay valid but the "no MSWDO profile yet" / role-check messaging
- * below should be adjusted to match.
+ * Only ever reached via the form POST in youth_login.php. Mirrors
+ * login_process.php's conventions (CSRF, session-scoped lockout,
+ * $_SESSION['user'] shape) with one structural difference: youth have
+ * no public.profiles row (that table is staff-only -- see
+ * profiles_role_check, which only allows 'head'/'focal_person'), so
+ * role/full_name/is_first_login come from Supabase Auth's own
+ * user_metadata instead of a database lookup.
  */
-
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ' . BASE_URL . '/youth_login.php');
     exit;
 }
 
-function fail_youth(string $message, ?string $keepEmail = null): void
+function fail(string $message, ?string $keepMobile = null): void
 {
     if (session_status() === PHP_SESSION_NONE) {
         session_start();
     }
     $_SESSION['flash_error'] = $message;
-    if ($keepEmail !== null) {
-        $_SESSION['old_email'] = $keepEmail;
+    if ($keepMobile !== null) {
+        $_SESSION['old_mobile'] = $keepMobile;
     }
     header('Location: ' . BASE_URL . '/youth_login.php');
     exit;
@@ -54,37 +37,41 @@ session_start();
 $submittedToken = $_POST['csrf_token'] ?? '';
 $sessionToken = $_SESSION['csrf_token'] ?? '';
 if ($sessionToken === '' || !hash_equals($sessionToken, $submittedToken)) {
-    fail_youth('Your session expired before the form was submitted. Please try again.');
+    fail('Your session expired before the form was submitted. Please try again.');
 }
 unset($_SESSION['csrf_token']); // one-time use
 
 // ---- Basic input handling -------------------------------------------
-$email = trim((string) ($_POST['email'] ?? ''));
+$mobileNumber = trim((string) ($_POST['mobile_number'] ?? ''));
 $password = (string) ($_POST['password'] ?? ''); // never trim a password
 $remember = !empty($_POST['remember']);
 
-if ($email === '' || $password === '') {
-    fail_youth('Please enter both your email and password.', $email);
+if ($mobileNumber === '' || $password === '') {
+    fail('Please enter both your mobile number and password.', $mobileNumber);
 }
 
-if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-    fail_youth('That doesn\'t look like a valid email address.', $email);
+if (!preg_match('/^09\d{9}$/', $mobileNumber)) {
+    fail('That doesn\'t look like a valid mobile number. It should be 11 digits starting with 09.', $mobileNumber);
 }
 
 // ---- Basic lockout, scoped to this browser session -------------------
-// Same session-scoped throttle as login_process.php uses -- see the note
-// there about swapping this for a persistent, IP-aware limiter in
-// production. Kept in a separate counter (youth_failed_attempts /
-// youth_locked_until) so a youth and a staff member sharing a browser
-// don't lock each other out.
+// Same throttle as the staff login (see login_process.php), but under
+// its own session keys ('youth_*') so a youth's failed attempts never
+// share a counter with a staff member's, even on the same browser.
+// Same caveat as login_process.php: this is not a substitute for a
+// persistent, IP-aware rate limiter.
 $lockedUntil = (int) ($_SESSION['youth_locked_until'] ?? 0);
 if ($lockedUntil > time()) {
     $waitMinutes = (int) ceil(($lockedUntil - time()) / 60);
-    fail_youth("Too many failed attempts. Please wait about {$waitMinutes} minute(s) and try again.", $email);
+    fail("Too many failed attempts. Please wait about {$waitMinutes} minute(s) and try again.", $mobileNumber);
 }
 
 // ---- Authenticate against Supabase -----------------------------------
-$signIn = supabase_sign_in($email, $password);
+// Youth type a mobile number; Supabase Auth still needs an email-shaped
+// identifier, so it's translated to the same synthetic address the
+// account was created with (see youth_synthetic_email() and
+// supabase_admin_create_youth_user() in supabase_client.php).
+$signIn = supabase_sign_in(youth_synthetic_email($mobileNumber), $password);
 
 if (!$signIn['ok'] || !$signIn['access_token'] || !$signIn['user_id']) {
     $_SESSION['youth_failed_attempts'] = (int) ($_SESSION['youth_failed_attempts'] ?? 0) + 1;
@@ -92,33 +79,24 @@ if (!$signIn['ok'] || !$signIn['access_token'] || !$signIn['user_id']) {
     if ($_SESSION['youth_failed_attempts'] >= MAX_LOGIN_ATTEMPTS) {
         $_SESSION['youth_locked_until'] = time() + LOGIN_LOCKOUT_SECONDS;
         $_SESSION['youth_failed_attempts'] = 0;
-        fail_youth('Too many failed attempts. Please wait a few minutes and try again.', $email);
+        fail('Too many failed attempts. Please wait 5 minutes and try again.', $mobileNumber);
     }
 
-    // Generic message on purpose -- never confirm whether the email exists.
-    fail_youth('Invalid email or password.', $email);
+    // Generic message on purpose -- never confirm whether that mobile
+    // number is registered.
+    fail('Invalid mobile number or password.', $mobileNumber);
 }
 
-// ---- Load role from public.profiles -----------------------------------
-$profileResult = supabase_get_profile($signIn['access_token'], $signIn['user_id']);
+// ---- Confirm this is actually a youth account --------------------------
+// Defense in depth: RLS policies scope youth_records access by
+// auth.jwt()'s user_metadata role claim, not by this check -- but
+// rejecting here too means a mis-issued or tampered account can't even
+// reach the youth dashboard shell.
+$metadata = $signIn['user_metadata'] ?? [];
 
-if (!$profileResult['ok'] || !$profileResult['profile']) {
+if (($metadata['role'] ?? null) !== 'youth') {
     supabase_sign_out($signIn['access_token']);
-    fail_youth('Your account has no profile yet. Ask your barangay MSWDO focal person to register you.', $email);
-}
-
-$profile = $profileResult['profile'];
-
-if (($profile['status'] ?? 'inactive') !== 'active') {
-    supabase_sign_out($signIn['access_token']);
-    fail_youth('Your account has been deactivated. Contact your barangay MSWDO focal person.', $email);
-}
-
-if (($profile['role'] ?? null) !== 'youth') {
-    // A staff account trying to sign in through the youth form -- point
-    // them at the right page instead of a generic error.
-    supabase_sign_out($signIn['access_token']);
-    fail_youth('This looks like a staff account. Please use the staff sign-in page instead.', $email);
+    fail('This sign-in is for registered youth accounts only.', $mobileNumber);
 }
 
 // ---- Establish the local session --------------------------------------
@@ -126,8 +104,8 @@ if (($profile['role'] ?? null) !== 'youth') {
 unset($_SESSION['youth_failed_attempts'], $_SESSION['youth_locked_until']);
 
 if ($remember) {
-    // 30 days, same as the staff login's "keep me signed in" -- only
-    // meaningful on a personal device, which the UI already says.
+    // 30 days. Only meaningful on a personal device -- the UI already
+    // says so next to the checkbox.
     session_set_cookie_params([
         'lifetime' => 60 * 60 * 24 * 30,
         'path' => '/',
@@ -142,17 +120,28 @@ session_regenerate_id(true);
 
 $_SESSION['user'] = [
     'id' => $signIn['user_id'],
-    'name' => $profile['full_name'] ?? $email,
-    'role' => $profile['role'],
-    // Kept for the same reason login_process.php keeps it: so
-    // youth-facing modules can call Supabase REST on this user's
-    // behalf and stay covered by the same Row Level Security policies
-    // enforced here (e.g. a policy scoping youth_records reads to
-    // "this youth can only see their own row").
+    'name' => $metadata['full_name'] ?? $mobileNumber,
+    'role' => 'youth',
+    'mobile_number' => $metadata['mobile_number'] ?? $mobileNumber,
+    // Kept so the youth dashboard/change-password page can call
+    // Supabase REST on this user's behalf and stay covered by RLS,
+    // same reasoning as the staff session.
     'access_token' => $signIn['access_token'],
     'refresh_token' => $signIn['refresh_token'],
 ];
 $_SESSION['last_active'] = time();
 
-header('Location: ' . BASE_URL . '/youth/dashboard.php');
+// ---- One-time "want to change your password?" prompt -------------------
+// is_first_login was set true when the account was created
+// (supabase_admin_create_youth_user()). It's flipped off HERE, the
+// moment the prompt is offered -- not when the youth actually changes
+// anything -- so it fires exactly once and never nags them again on
+// later logins, whether they use it or skip it that first time.
+if (!empty($metadata['is_first_login'])) {
+    supabase_admin_update_user($signIn['user_id'], ['user_metadata' => ['is_first_login' => false]]);
+    header('Location: ' . BASE_URL . '/youth_dashboard/change_password.php?first_login=1');
+    exit;
+}
+
+header('Location: ' . BASE_URL . '/youth_dashboard/dashboard.php');
 exit;
