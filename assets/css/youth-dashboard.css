@@ -1,0 +1,487 @@
+/*
+  Youth dashboard -- loaded AFTER auth.css on every /youth/*.php page,
+  reuses its :root tokens (blue/gold/red PH palette, Fraunces + Public
+  Sans), same pattern youth_recommend.css uses with dashboard.css.
+
+  YELLOW THEME: the block below overrides the shared tokens locally,
+  scoped to .yd-body, with a muted, warm palette (butter background,
+  mustard/amber accents) chosen for readability and eye comfort rather
+  than a bright/saturated yellow. Because it's scoped to .yd-body
+  instead of :root, it only affects this page -- auth.css, dashboard.css
+  etc. keep their original blue theme elsewhere.
+*/
+
+.yd-body {
+  /* ---- Yellow theme token overrides (scoped to this page) ---- */
+  --paper-50: #fffbea;   /* page background: pale warm butter, not stark */
+  --white: #ffffff;      /* panel background, kept crisp for contrast */
+  --ink-900: #3a2f16;    /* primary text: warm dark brown, not pure black */
+  --ink-500: #756a4e;    /* secondary text: muted warm gray-brown */
+  --line: #ece1bb;       /* borders: soft warm hairline */
+
+  --blue-900: #5b4400;   /* headings / strongest accent: deep mustard-brown */
+  --blue-800: #6f5600;   /* hover state: slightly darker mustard */
+  --blue-700: #8a6d00;   /* primary accent (links, buttons, focus): mustard */
+  --blue-100: #fbefc4;   /* light accent bg for badges */
+
+  --gold-500: #e3b23c;   /* focus-ring accent, a touch brighter for visibility */
+  --gold-600: #b38600;   /* gold badge / certification text */
+
+  --success: #2f6b46;    /* unchanged -- green stays green for clarity */
+  --success-bg: #eaf5ec;
+  --red-700: #b3261e;    /* unchanged -- red stays red for logout/warning */
+  --red-50: #fbeaea;
+
+  background: var(--paper-50);
+  margin: 0;
+}
+
+/* ---------- Topbar ---------- */
+
+.yd-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem clamp(1.25rem, 4vw, 2.5rem);
+  background: var(--white);
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.yd-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.yd-brand img {
+  flex-shrink: 0;
+}
+
+.yd-brand-text {
+  line-height: 1.2;
+}
+
+.yd-brand-text .office {
+  display: block;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--blue-700);
+  font-weight: 700;
+}
+
+.yd-brand-text .school {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-900);
+}
+
+.yd-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-shrink: 0;
+}
+
+.yd-greeting {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-900);
+  white-space: nowrap;
+}
+
+.yd-logout-link {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-500);
+  text-decoration: none;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  white-space: nowrap;
+}
+
+.yd-logout-link:hover {
+  border-color: var(--red-700);
+  color: var(--red-700);
+  background: var(--red-50);
+}
+
+/* ---------- Main layout ---------- */
+
+.yd-main {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 4vw, 2.5rem) clamp(1.25rem, 4vw, 2.5rem) 3rem;
+}
+
+.yd-page-head {
+  margin-bottom: 1.5rem;
+}
+
+.yd-page-head .eyebrow-sm {
+  display: block;
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--blue-700);
+  font-weight: 700;
+  margin-bottom: 0.4rem;
+}
+
+.yd-page-head h1 {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: clamp(1.5rem, 3vw, 1.9rem);
+  color: var(--blue-900);
+  margin: 0 0 0.35rem;
+}
+
+.yd-page-head p {
+  margin: 0;
+  color: var(--ink-500);
+  font-size: 0.92rem;
+}
+
+/* ---------- Panels ---------- */
+
+.yd-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.yd-panel {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 1.4rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.yd-panel-title {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: 1.05rem;
+  color: var(--ink-900);
+  margin: 0 0 0.3rem;
+}
+
+.yd-panel-sub {
+  margin: 0 0 1rem;
+  font-size: 0.83rem;
+  color: var(--ink-500);
+}
+
+/* ---------- Profile card ---------- */
+
+.yd-profile-name {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: 1.3rem;
+  color: var(--blue-900);
+  margin: 0 0 0.6rem;
+}
+
+.yd-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1.1rem;
+}
+
+.yd-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.28rem 0.65rem;
+  border-radius: 20px;
+}
+
+.yd-badge.gold {
+  background: #fff8e0;
+  color: var(--gold-600);
+  border: 1px solid rgba(179, 134, 0, 0.3);
+}
+
+.yd-badge.blue {
+  background: var(--blue-100);
+  color: var(--blue-700);
+  border: 1px solid rgba(138, 109, 0, 0.2);
+}
+
+.yd-badge.green {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid rgba(47, 107, 70, 0.25);
+}
+
+.yd-info-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.yd-info-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.86rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.yd-info-list li:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.yd-info-list .label {
+  color: var(--ink-500);
+}
+
+.yd-info-list .value {
+  color: var(--ink-900);
+  font-weight: 600;
+  text-align: right;
+}
+
+/* ---------- Skills/interests edit form ---------- */
+
+.yd-field {
+  margin-bottom: 1.1rem;
+}
+
+.yd-field label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--blue-900);
+  margin-bottom: 0.4rem;
+}
+
+.yd-field textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  font-family: var(--font-body);
+  color: var(--ink-900);
+  background: var(--white);
+  resize: vertical;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.yd-field textarea:focus-visible {
+  outline: none;
+  border-color: var(--blue-700);
+  box-shadow: 0 0 0 3px rgba(138, 109, 0, 0.16);
+}
+
+/* Plain <input> variant of the same field style above -- added for
+   youth_dashboard/change_password.php's password fields. Every other
+   .yd-field on this page (skills/interests) uses a <textarea>, so this
+   rule never existed until a page needed a text input instead. Same
+   declarations as .yd-field textarea, minus min-height/resize (which
+   don't apply to an <input>). */
+.yd-field input[type="password"],
+.yd-field input[type="text"] {
+  width: 100%;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  font-family: var(--font-body);
+  color: var(--ink-900);
+  background: var(--white);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.yd-field input:focus-visible {
+  outline: none;
+  border-color: var(--blue-700);
+  box-shadow: 0 0 0 3px rgba(138, 109, 0, 0.16);
+}
+
+.yd-save-btn {
+  padding: 0.7rem 1.3rem;
+  background: var(--blue-700);
+  color: var(--white);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.yd-save-btn:hover {
+  background: var(--blue-800);
+}
+
+.yd-save-btn:active {
+  transform: translateY(1px);
+}
+
+.yd-save-btn:focus-visible {
+  outline: 3px solid var(--gold-500);
+  outline-offset: 2px;
+}
+
+/* ---------- Matched programs ---------- */
+
+.yd-match-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.yd-match-item {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-50);
+}
+
+.yd-match-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--ink-900);
+}
+
+.yd-match-percent {
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 560;
+  font-size: 1.15rem;
+  color: var(--blue-900);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Training status columns ---------- */
+
+.yd-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.yd-status-col h4 {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin: 0 0 0.6rem;
+}
+
+.yd-status-col.ongoing h4 { color: var(--blue-700); }
+.yd-status-col.completed h4 { color: var(--success); }
+.yd-status-col.dropped h4 { color: var(--ink-500); }
+
+.yd-chip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.yd-chip {
+  font-size: 0.82rem;
+  color: var(--ink-900);
+  background: var(--paper-50);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.65rem;
+}
+
+/* ---------- Certifications ---------- */
+
+.yd-cert-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.yd-cert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--gold-600);
+  background: #fff8e0;
+  border: 1px solid rgba(179, 134, 0, 0.3);
+  padding: 0.35rem 0.75rem;
+  border-radius: 20px;
+}
+
+/* ---------- Empty states ---------- */
+
+.yd-empty {
+  font-size: 0.85rem;
+  color: var(--ink-500);
+  text-align: center;
+  padding: 1.25rem 0.5rem;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 820px) {
+  .yd-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .yd-topbar {
+    padding: 0.75rem 1rem;
+  }
+
+  .yd-brand-text .school {
+    font-size: 0.74rem;
+  }
+
+  .yd-greeting {
+    display: none; /* keep the topbar from crowding on small screens */
+  }
+
+  .yd-status-grid {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+
+  .yd-info-list li {
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .yd-info-list .value {
+    text-align: left;
+  }
+}

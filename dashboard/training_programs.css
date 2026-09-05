@@ -1,0 +1,228 @@
+/* Training Programs page -- card grid + participant progress bar. */
+
+.tp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 1.1rem;
+}
+
+.tp-card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 1.25rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  transition: box-shadow 0.2s ease, transform 0.2s ease, border-left-color 0.2s ease;
+}
+
+.tp-card:hover {
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07);
+  transform: translateY(-2px);
+}
+
+/* Status-colored accent bar down the left edge -- lets the whole grid be
+   scanned by status at a glance, without repeating the pill on every card. */
+.tp-status-active { border-left-color: var(--blue-700); }
+.tp-status-completed { border-left-color: #2f6b46; }
+.tp-status-upcoming { border-left-color: #cf9f00; }
+.tp-status-inactive { border-left-color: var(--ink-400); }
+
+.tp-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.tp-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.tp-card-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+/* Neutral pill variant for Inactive status (blue/green/gold already exist). */
+.pill.gray {
+  background: var(--paper-50);
+  color: var(--ink-500);
+  border-color: var(--line);
+}
+
+/* Implementation indicator -- separate from status, derived from real
+   enrollment data: has anyone actually enrolled, ever, regardless of what
+   the status label currently says. */
+.tp-impl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.22rem 0.6rem;
+  border-radius: 20px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.tp-impl-badge.is-yes {
+  background: #eaf3ec;
+  color: #2f6b46;
+  border-color: #bfe0c8;
+}
+
+.tp-impl-badge.is-no {
+  background: var(--paper-50);
+  color: var(--ink-500);
+  border-color: var(--line);
+}
+
+.tp-name {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 1.05rem;
+  font-weight: 560;
+  color: var(--blue-900);
+  margin: 0;
+}
+
+.tp-desc {
+  font-size: 0.82rem;
+  color: var(--ink-600);
+  line-height: 1.45;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tp-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.tp-meta-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.tp-meta-icon {
+  display: flex;
+  color: var(--ink-400);
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+}
+
+.tp-meta-item > span:last-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tp-meta-label {
+  display: block;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ink-400);
+}
+
+.tp-meta-value {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--ink-900);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tp-progress {
+  margin-top: 0.15rem;
+}
+
+.tp-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+  margin-bottom: 0.35rem;
+}
+
+.tp-progress-pct {
+  color: var(--ink-400);
+  font-weight: 500;
+}
+
+.tp-progress-track {
+  height: 8px;
+  border-radius: 5px;
+  background: var(--paper-50);
+  overflow: hidden;
+}
+
+.tp-progress-fill {
+  height: 100%;
+  border-radius: 5px;
+  background: var(--blue-700);
+  transition: width 0.5s ease;
+}
+
+/* Search field with a leading icon. */
+.tp-search-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.tp-search-icon {
+  position: absolute;
+  left: 0.85rem;
+  color: var(--ink-400);
+  pointer-events: none;
+}
+
+.tp-search-input {
+  width: 100%;
+  padding-left: 2.5rem;
+}
+
+/* Slightly more breathing room in the filter bar. */
+.yr-filters-row1 {
+  gap: 0.75rem;
+}
+
+.yr-filters-row2 {
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 640px) {
+  .tp-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tp-meta-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tp-card-top {
+    flex-wrap: wrap;
+  }
+}

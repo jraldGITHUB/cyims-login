@@ -7,6 +7,7 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// THIS IS FOR MSWDO HEAD AND FOCAL PERSON LOGIN
 // Already signed in? Send them straight to their dashboard instead of
 // showing the login form again.
 if (!empty($_SESSION['user']['role'])) {
@@ -41,13 +42,23 @@ unset($_SESSION['old_email']);
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/auth.css">
+<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/skeleton.css">
 </head>
 <body>
 <div class="auth-shell">
 
   <!-- Branding panel -->
   <section class="brand-panel" aria-hidden="false">
-    <iframe class="brand-bg-frame" src="<?= htmlspecialchars(BASE_URL) ?>/assets/anim/mswdo-3d-logo-animation.html" title="" aria-hidden="true" tabindex="-1" loading="lazy"></iframe>
+    <iframe class="brand-bg-frame" src="<?= htmlspecialchars(BASE_URL) ?>/assets/anim/mswdo-3d-logo-animation.html" title="" aria-hidden="true" tabindex="-1"></iframe>
+
+    <!-- Skeleton shown until the animation iframe finishes loading.
+         JS removes this once the iframe fires 'load' (with a fallback timeout). -->
+    <div class="brand-skeleton" id="brandSkeleton" aria-hidden="true">
+      <div class="sk-mark"></div>
+      <div class="sk-line sk-w1"></div>
+      <div class="sk-line sk-w2"></div>
+      <div class="sk-line sk-w3"></div>
+    </div>
 
     <div class="brand-header">
       <div class="emblem">
@@ -59,7 +70,7 @@ unset($_SESSION['old_email']);
       </div>
 
       <h1></h1>
-      <p>  One record per youth, one place to plan their next skills or livelihood training.</p>
+      
     </div>
 
     <p class="brand-footer">
@@ -68,6 +79,14 @@ unset($_SESSION['old_email']);
   </section>
 
   <!-- Form panel -->
+
+<section class="form-panel">
+  <div class="form-card">
+    <a class="form-back-link" href="<?= htmlspecialchars(BASE_URL) ?>/landing.php">
+      <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L6 10l6.5 5.5"/></svg>
+      Back
+    </a>
+
   <section class="form-panel">
     <div class="form-card">
       <p class="eyebrow">Staff sign in</p>
@@ -120,5 +139,36 @@ unset($_SESSION['old_email']);
 </div>
 
 <script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/auth.js"></script>
+<script>
+  // Fades out the brand-panel skeleton once the animation iframe has
+  // loaded. Falls back to a hard timeout so it can never get stuck
+  // (e.g. slow network, blocked iframe, ad blocker, etc.).
+  (function () {
+    var frame = document.querySelector('.brand-bg-frame');
+    var skeleton = document.getElementById('brandSkeleton');
+    if (!skeleton) return;
+
+    var hidden = false;
+    function hideSkeleton() {
+      if (hidden) return;
+      hidden = true;
+      skeleton.classList.add('is-hidden');
+      skeleton.addEventListener('transitionend', function () {
+        skeleton.remove();
+      }, { once: true });
+    }
+
+    if (frame) {
+      frame.addEventListener('load', function () {
+        // Small buffer so the animation's first frame has time to paint
+        // before the skeleton disappears underneath it.
+        setTimeout(hideSkeleton, 250);
+      });
+    }
+
+    // Safety net: never let the skeleton block the panel indefinitely.
+    setTimeout(hideSkeleton, 4000);
+  })();
+</script>
 </body>
 </html>

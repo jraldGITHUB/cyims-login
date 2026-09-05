@@ -9,6 +9,27 @@ require_once __DIR__ . '/dashboard_layout.php';
 
 require_role(['focal_person', 'head']);
 
+// Fixed list of Libona barangays -- used to populate the Add/Edit
+// Barangay dropdown so entries are always spelled/spaced consistently.
+// (The filter dropdown above the table stays dynamic -- it only lists
+// barangays that already have records, which is a different purpose.)
+const LIBONA_BARANGAYS = [
+    'Capihan',
+    'Crossing',
+    'Gango',
+    'Kiliog',
+    'Kinawe',
+    'Laturan',
+    'Maambong',
+    'Nangka',
+    'Palabucan',
+    'Poblacion',
+    'Pongol',
+    'San Jose',
+    'Santa Fe',
+    'Sil-ipon',
+];
+
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userName = $_SESSION['user']['name'] ?? 'Staff';
 $userRole = $_SESSION['user']['role'] ?? 'focal_person';
@@ -28,6 +49,9 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 $oldInput = $_SESSION['old_youth_input'] ?? null;
 unset($_SESSION['old_youth_input']);
 
+$importSkipped = $_SESSION['import_skipped'] ?? null;
+unset($_SESSION['import_skipped']);
+
 // ---- Filters, all in the URL so they're bookmarkable/shareable ----
 $search = trim((string) ($_GET['search'] ?? ''));
 $filterBarangay = trim((string) ($_GET['barangay'] ?? ''));
@@ -44,7 +68,7 @@ $connectionError = null;
 $allResult = supabase_select(
     $accessToken,
     'youth_records',
-    'select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,created_at&order=created_at.asc'
+    'select=id,full_name,mobile_number,barangay,age,sex,category,employment_status,skills,interests,created_at&order=created_at.asc'
 );
 $allRecords = $allResult['rows'];
 if (!$allResult['ok']) {
@@ -104,12 +128,13 @@ if ($editId !== '') {
     }
 }
 $showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldInput !== null);
+$showImportModal = $isFocal && !empty($_GET['import']);
 $modalTitle = $editId !== '' ? 'Edit youth record' : 'Add youth record';
 
 // Values to prefill the form with: failed-submit input takes priority,
 // then an existing record being edited, then blank defaults.
 $formValues = $oldInput ?? $editRecord ?? [
-    'full_name' => '', 'barangay' => '', 'age' => '', 'sex' => '',
+    'full_name' => '', 'mobile_number' => '', 'barangay' => '', 'age' => '', 'sex' => '',
     'category' => '', 'employment_status' => 'Unemployed',
     'skills' => '', 'interests' => '',
 ];
@@ -117,7 +142,7 @@ $formValues = $oldInput ?? $editRecord ?? [
 function qs(array $overrides = []): string
 {
     $params = array_merge($_GET, $overrides);
-    unset($params['add'], $params['edit']);
+    unset($params['add'], $params['edit'], $params['import']);
     $params = array_filter($params, static fn($v) => $v !== '' && $v !== null);
     return htmlspecialchars('?' . http_build_query($params));
 }
@@ -142,6 +167,17 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </div>
       <?php endif; ?>
 
+      <?php if (!empty($importSkipped)): ?>
+        <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
+          <p style="margin:0 0 0.5rem; font-size:0.85rem; font-weight:700; color:#8a6d00;">Rows skipped during import:</p>
+          <ul style="margin:0; padding-left:1.2rem; font-size:0.8rem; color:#5b6472;">
+            <?php foreach ($importSkipped as $line): ?>
+              <li><?= htmlspecialchars($line) ?></li>
+            <?php endforeach; ?>
+          </ul>
+        </div>
+      <?php endif; ?>
+
       <?php if ($flashError && !$showModal): ?>
         <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
           <p style="margin:0; font-size:0.85rem; color:#a90f21;"><?= htmlspecialchars($flashError) ?></p>
@@ -150,36 +186,43 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
       <div class="panel yr-filters-panel">
         <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
-          <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, or barangay…" class="yr-search">
+          <div class="yr-filters-row1">
+            <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, or barangay…" class="yr-search">
 
-          <select name="barangay">
-            <option value="">All barangays</option>
-            <?php foreach ($barangayOptions as $b): ?>
-              <option value="<?= htmlspecialchars($b) ?>" <?= $filterBarangay === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
-            <?php endforeach; ?>
-          </select>
+            <?php if ($isFocal): ?>
+              <div class="yr-filters-actions">
+                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
+                <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
+              </div>
+            <?php endif; ?>
+          </div>
 
-          <select name="category">
-            <option value="">ISY / OSY</option>
-            <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
-            <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
-          </select>
+          <div class="yr-filters-row2">
+            <select name="barangay">
+              <option value="">All barangays</option>
+              <?php foreach ($barangayOptions as $b): ?>
+                <option value="<?= htmlspecialchars($b) ?>" <?= $filterBarangay === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
+              <?php endforeach; ?>
+            </select>
 
-          <select name="employment_status">
-            <option value="">Any employment status</option>
-            <option value="Employed" <?= $filterEmployment === 'Employed' ? 'selected' : '' ?>>Employed</option>
-            <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
-          </select>
+            <select name="category">
+              <option value="">ISY / OSY</option>
+              <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
+              <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
+            </select>
 
-          <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
-          <?php if ($search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== ''): ?>
-            <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
-          <?php endif; ?>
+            <select name="employment_status">
+              <option value="">Any employment status</option>
+              <option value="Employed" <?= $filterEmployment === 'Employed' ? 'selected' : '' ?>>Employed</option>
+              <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+            </select>
+
+            <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
+            <?php if ($search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== ''): ?>
+              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
+            <?php endif; ?>
+          </div>
         </form>
-
-        <?php if ($isFocal): ?>
-          <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
-        <?php endif; ?>
       </div>
 
       <div class="panel yr-table-panel">
@@ -196,6 +239,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                 <tr>
                   <th>Youth ID</th>
                   <th>Full Name</th>
+                  <th>Mobile Number</th>
                   <th>Age / Sex</th>
                   <th>Barangay</th>
                   <th>Classification</th>
@@ -209,6 +253,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                   <tr>
                     <td class="yr-id"><?= htmlspecialchars($r['display_id']) ?></td>
                     <td><span class="yr-name"><?= htmlspecialchars($r['full_name']) ?></span></td>
+                    <td><?= htmlspecialchars($r['mobile_number'] !== null && $r['mobile_number'] !== '' ? $r['mobile_number'] : '—') ?></td>
                     <td><?= (int) $r['age'] ?> yrs · <?= htmlspecialchars($r['sex'] ?? '—') ?></td>
                     <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
                     <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($r['category']) ?></span></td>
@@ -269,6 +314,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </label>
       </div>
 
+      <div class="yr-form-row">
+        <label>Mobile number
+          <input type="tel" name="mobile_number" inputmode="numeric" pattern="09[0-9]{9}" maxlength="11" placeholder="09XXXXXXXXX" value="<?= htmlspecialchars((string) ($formValues['mobile_number'] ?? '')) ?>">
+        </label>
+      </div>
+
       <div class="yr-form-row yr-form-grid">
         <label>Age
           <input type="number" name="age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
@@ -284,7 +335,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
       <div class="yr-form-row">
         <label>Barangay
-          <input type="text" name="barangay" value="<?= htmlspecialchars((string) ($formValues['barangay'] ?? '')) ?>">
+          <select name="barangay" required>
+            <option value="">Select…</option>
+            <?php foreach (LIBONA_BARANGAYS as $b): ?>
+              <option value="<?= htmlspecialchars($b) ?>" <?= ($formValues['barangay'] ?? '') === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
+            <?php endforeach; ?>
+          </select>
         </label>
       </div>
 
@@ -319,6 +375,48 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="yr-modal-actions">
         <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">Cancel</a>
         <button type="submit" class="yr-btn yr-btn-primary"><?= $editId !== '' ? 'Save changes' : 'Add youth' ?></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Import spreadsheet modal -->
+<div class="yr-modal-backdrop <?= $showImportModal ? 'is-open' : '' ?>" id="yr-import-modal-backdrop">
+  <div class="yr-modal">
+    <div class="yr-modal-head">
+      <h2>Import spreadsheet</h2>
+      <a class="yr-modal-close" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">✕</a>
+    </div>
+
+    <?php if ($flashError && $showImportModal): ?>
+      <div class="yr-modal-error"><?= htmlspecialchars($flashError) ?></div>
+    <?php endif; ?>
+
+    <p style="font-size:0.82rem; color:var(--ink-500); margin:0 0 1rem;">
+      Upload a <strong>.csv</strong> file. Each row is checked against the same rules as the Add
+      Youth form — required fields, age 15–30, valid sex/classification/employment values — before
+      it's saved. Any row that doesn't match is skipped and listed for you afterward, nothing else
+      is silently dropped.
+      If your file is an Excel <code>.xlsx</code>, save it as CSV first
+      (<em>File → Save As → CSV</em>).
+    </p>
+
+    <p style="margin:0 0 1.1rem;">
+      <a href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_import_template.php" style="font-size:0.82rem; font-weight:600; color:var(--blue-700);">⭳ Download CSV template</a>
+    </p>
+
+    <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_import.php" enctype="multipart/form-data" class="yr-form">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+
+      <div class="yr-form-row">
+        <label>CSV file
+          <input type="file" name="csv_file" accept=".csv,text/csv" required>
+        </label>
+      </div>
+
+      <div class="yr-modal-actions">
+        <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">Cancel</a>
+        <button type="submit" class="yr-btn yr-btn-primary">Import</button>
       </div>
     </form>
   </div>

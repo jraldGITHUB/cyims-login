@@ -89,6 +89,67 @@ body {
   pointer-events: none;
 }
 
+/* ---------- Brand panel skeleton loader ----------
+   Shown over .brand-bg-frame until the animation iframe finishes
+   loading. login.php toggles .is-hidden via JS on the iframe's
+   'load' event (with a fallback timeout so it can never get stuck).
+*/
+
+.brand-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  background: var(--blue-900);
+  opacity: 1;
+  transition: opacity 0.5s ease;
+  pointer-events: none;
+}
+
+.brand-skeleton.is-hidden {
+  opacity: 0;
+}
+
+.brand-skeleton .sk-mark {
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.06) 8%,
+    rgba(252, 209, 22, 0.22) 18%,
+    rgba(255, 255, 255, 0.06) 33%
+  );
+  background-size: 200% 100%;
+  animation: sk-shimmer 1.6s ease-in-out infinite;
+}
+
+.brand-skeleton .sk-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.06) 8%,
+    rgba(252, 209, 22, 0.18) 18%,
+    rgba(255, 255, 255, 0.06) 33%
+  );
+  background-size: 200% 100%;
+  animation: sk-shimmer 1.6s ease-in-out infinite;
+}
+
+.brand-skeleton .sk-w1 { width: 170px; height: 30px; border-radius: 8px; }
+.brand-skeleton .sk-w2 { width: 240px; }
+.brand-skeleton .sk-w3 { width: 130px; height: 9px; }
+
+@keyframes sk-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 @keyframes fade-in-up {
   from { opacity: 0; transform: translateY(18px); }
   to   { opacity: 1; transform: translateY(0); }
@@ -223,6 +284,34 @@ body {
   width: 100%;
   max-width: 400px;
   animation: fade-in-up 0.6s ease-out 0.1s both;
+}
+
+/* Small back-to-landing link above the eyebrow */
+
+.form-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-500);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.form-back-link svg {
+  flex-shrink: 0;
+}
+
+.form-back-link:hover {
+  color: var(--blue-700);
+}
+
+.form-back-link:focus-visible {
+  outline: 2px solid var(--blue-700);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .form-card .eyebrow {
@@ -469,6 +558,11 @@ body {
   .form-card h2 {
     font-size: 1.45rem;
   }
+
+  .form-back-link {
+    margin-bottom: 0.85rem;
+    font-size: 0.78rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -487,5 +581,10 @@ body {
   .submit-btn:active {
     transition: none;
     transform: none;
+  }
+
+  .brand-skeleton .sk-mark,
+  .brand-skeleton .sk-line {
+    animation: none;
   }
 }

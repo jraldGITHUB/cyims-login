@@ -47,18 +47,35 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
 </head>
 <body>
 <div class="app-shell">
+
+  <!-- Tap-outside overlay: closes the sidebar on mobile without needing
+       a close button inside it. Invisible by default; becomes a semi-
+       transparent backdrop behind the drawer when sidebar.is-open. -->
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="
+    document.getElementById('sidebar').classList.remove('is-open');
+    document.getElementById('sidebar-overlay').classList.remove('is-active');
+  "></div>
+
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
+      <img
+        src="<?= htmlspecialchars(BASE_URL) ?>/assets/images/libona-seal.png"
+        alt="Seal of the Municipality of Libona"
+        class="sidebar-seal"
+        width="38"
+        height="38"
+        onerror="this.style.display='none'"
+      >
       <span class="sidebar-brand-text">
         <strong>CYIMS</strong>
         <span>MSWDO Libona</span>
       </span>
-      <button class="sidebar-toggle" type="button" aria-label="Toggle menu" onclick="document.getElementById('sidebar').classList.toggle('is-open')">☰</button>
     </div>
     <ul class="sidebar-nav">
       <li><a class="nav-link<?= $activeNav === 'dashboard' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/<?= $isHead ? 'head' : 'focal' ?>.php">Dashboard</a></li>
       <li><a class="nav-link<?= $activeNav === 'youth_records' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Youth Records</a></li>
-      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">Training Programs <span class="nav-soon">Soon</span></a></li>
+      <li><a class="nav-link<?= $activeNav === 'training_programs' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">Training Programs</a></li>
+      <li><a class="nav-link<?= $activeNav === 'recommend' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_recommend.php">Recommendations</a></li>
       <?php if ($isHead): ?>
       <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">Staff Accounts <span class="nav-soon">Soon</span></a></li>
       <?php endif; ?>
@@ -72,12 +89,34 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
       </span>
     </div>
   </aside>
+
   <div class="app-main">
     <header class="topbar">
+      <!-- Hamburger only visible on mobile, lives in topbar (not sidebar)
+           so it's always reachable even when the sidebar is off-screen. -->
+      <button
+        class="topbar-hamburger"
+        type="button"
+        aria-label="Open menu"
+        onclick="
+          document.getElementById('sidebar').classList.toggle('is-open');
+          document.getElementById('sidebar-overlay').classList.toggle('is-active');
+        "
+      >
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <line x1="3" y1="5" x2="17" y2="5"/>
+          <line x1="3" y1="10" x2="17" y2="10"/>
+          <line x1="3" y1="15" x2="17" y2="15"/>
+        </svg>
+      </button>
+
       <div class="topbar-title">
         <h1><?= htmlspecialchars($pageTitle) ?></h1>
-        <?php if ($pageSubtitle !== ''): ?><p><?= htmlspecialchars($pageSubtitle) ?></p><?php endif; ?>
+        <?php if ($pageSubtitle !== ''): ?>
+          <p class="topbar-subtitle"><?= htmlspecialchars($pageSubtitle) ?></p>
+        <?php endif; ?>
       </div>
+
       <div class="topbar-actions">
         <div class="topbar-user">
           <span class="avatar"><?= $initial ?></span>
@@ -109,4 +148,4 @@ function dashboard_footer(): void
   </div>
 </div>
 <?php
-}   
+}

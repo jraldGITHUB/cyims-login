@@ -1,0 +1,533 @@
+/*
+  CYIMS public landing page
+  Loaded AFTER auth.css on landing.php — reuses its :root tokens
+  (blue/gold/red PH palette, Fraunces + Public Sans) so the landing
+  page and the sign-in page read as one product, not two.
+*/
+
+.landing-body {
+  background: var(--paper-50);
+}
+
+/* ---------- Top bar ---------- */
+
+.landing-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.25rem clamp(1.25rem, 4vw, 3rem);
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.landing-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.landing-brand img {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+
+.landing-brand-text {
+  line-height: 1.25;
+  text-align: left;
+}
+
+.landing-brand-text .office {
+  display: block;
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--blue-700);
+  font-weight: 700;
+}
+
+.landing-brand-text .school {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink-900);
+}
+
+.landing-brand-text .system {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-500);
+  margin-top: 0.05rem;
+}
+
+.landing-topbar-links {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.landing-topbar-link {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+
+/* Staff — solid blue, white text. Matches the staff entry card / staff
+   sign-in button everywhere else in the product. */
+.landing-topbar-link.is-staff {
+  background: var(--blue-700);
+  color: var(--white);
+  box-shadow: 0 6px 16px -8px rgba(0, 56, 168, 0.55);
+}
+
+.landing-topbar-link.is-staff:hover {
+  background: var(--blue-800);
+  transform: translateY(-1px);
+}
+
+/* Youth — solid gold, dark navy text. The tinted-outline version this
+   replaced (gold text on a near-white background) was too low-contrast
+   to read at this size; solid fill + dark text fixes that and matches
+   the youth entry card's gold button elsewhere in the product. */
+.landing-topbar-link.is-youth {
+  background: var(--gold-500);
+  color: var(--blue-900);
+  box-shadow: 0 6px 16px -8px rgba(207, 159, 0, 0.55);
+}
+
+.landing-topbar-link.is-youth:hover {
+  background: #ffe066;
+  transform: translateY(-1px);
+}
+
+.landing-topbar-link:focus-visible {
+  outline: 2px solid var(--blue-900);
+  outline-offset: 2px;
+}
+
+/* ---------- Hero ---------- */
+
+.landing-hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(175deg, var(--blue-900) 0%, var(--blue-800) 62%, var(--blue-700) 100%);
+  color: var(--panel-fg);
+  padding: clamp(3rem, 7vw, 5.5rem) clamp(1.25rem, 4vw, 3rem) clamp(3.5rem, 8vw, 6rem);
+}
+
+.landing-hero::before {
+  /* faint radial glow, gold, upper right — quiet accent, not decoration for its own sake */
+  content: '';
+  position: absolute;
+  top: -20%;
+  right: -10%;
+  width: 620px;
+  height: 620px;
+  background: radial-gradient(circle, rgba(252, 209, 22, 0.16) 0%, rgba(252, 209, 22, 0) 68%);
+  pointer-events: none;
+}
+
+.landing-hero-inner {
+  position: relative;
+  z-index: 1;
+  max-width: 1180px;
+  margin: 0 auto;
+  display: grid;
+  gap: 1.1rem;
+}
+
+.landing-eyebrow {
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold-500);
+  font-weight: 700;
+  animation: fade-in-up 0.7s ease-out both;
+}
+
+.landing-hero h1 {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: clamp(2rem, 4.6vw, 3.1rem);
+  line-height: 1.12;
+  max-width: 16ch;
+  margin: 0;
+  animation: fade-in-up 0.8s ease-out 0.1s both;
+}
+
+.landing-hero h1 em {
+  font-style: italic;
+  color: var(--gold-500);
+}
+
+.landing-hero p.lede {
+  max-width: 56ch;
+  font-size: 1.02rem;
+  line-height: 1.6;
+  color: var(--panel-fg-muted);
+  margin: 0.25rem 0 0;
+  animation: fade-in-up 0.8s ease-out 0.2s both;
+}
+
+.landing-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  animation: fade-in-up 0.8s ease-out 0.3s both;
+}
+
+.landing-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.82rem 1.4rem;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 0.92rem;
+  text-decoration: none;
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.landing-btn-primary {
+  background: var(--gold-500);
+  color: var(--blue-900);
+  box-shadow: 0 16px 40px -18px rgba(252, 209, 22, 0.55);
+}
+
+.landing-btn-primary:hover {
+  background: #ffe066;
+  transform: translateY(-1px);
+}
+
+.landing-btn-ghost {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--panel-fg);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.landing-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.5);
+  transform: translateY(-1px);
+}
+
+.landing-btn:focus-visible {
+  outline: 3px solid var(--gold-500);
+  outline-offset: 2px;
+}
+
+.landing-btn:active {
+  transform: translateY(1px);
+}
+
+/* ---------- Skill ribbon (signature element) ----------
+   A marquee of the real livelihood/skills training categories this
+   system matches youth against — concrete content instead of a
+   decorative pattern. Duplicated once in the DOM for a seamless loop;
+   pauses to a static wrapped row under reduced motion. */
+
+.skill-ribbon {
+  position: relative;
+  z-index: 1;
+  margin-top: clamp(2rem, 5vw, 3rem);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 8%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 8%, #000 92%, transparent 100%);
+}
+
+.skill-ribbon-track {
+  display: flex;
+  gap: 0.6rem;
+  width: max-content;
+  animation: skill-scroll 32s linear infinite;
+}
+
+.skill-ribbon:hover .skill-ribbon-track {
+  animation-play-state: paused;
+}
+
+.skill-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1rem;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--panel-fg);
+  font-size: 0.83rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.skill-chip .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold-500);
+  flex-shrink: 0;
+}
+
+@keyframes skill-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+/* ---------- "Why this matters" ---------- */
+
+.landing-section {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: clamp(3rem, 6vw, 4.5rem) clamp(1.25rem, 4vw, 3rem);
+}
+
+.landing-section-head {
+  max-width: 60ch;
+  margin: 0 0 2rem;
+}
+
+.landing-section-head .eyebrow-sm {
+  display: block;
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--blue-700);
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+}
+
+.landing-section-head h2 {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: clamp(1.5rem, 2.6vw, 1.9rem);
+  color: var(--blue-900);
+  margin: 0 0 0.6rem;
+  line-height: 1.2;
+}
+
+.landing-section-head p {
+  margin: 0;
+  color: var(--ink-500);
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.why-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+.why-card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 1.5rem 1.4rem;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.why-card:hover {
+  border-color: var(--blue-500);
+  transform: translateY(-2px);
+  box-shadow: 0 18px 40px -28px rgba(11, 42, 99, 0.35);
+}
+
+.why-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--blue-100);
+  color: var(--blue-700);
+  margin-bottom: 0.9rem;
+}
+
+.why-card h3 {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: 1.02rem;
+  color: var(--ink-900);
+  margin: 0 0 0.45rem;
+}
+
+.why-card p {
+  margin: 0;
+  font-size: 0.87rem;
+  line-height: 1.55;
+  color: var(--ink-500);
+}
+
+/* ---------- Entry point cards ---------- */
+
+.entry-section {
+  background: var(--blue-100);
+}
+
+.entry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.entry-card {
+  position: relative;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 1.75rem 1.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  box-shadow: var(--shadow-card);
+}
+
+.entry-card .entry-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+.entry-card.is-staff .entry-icon {
+  background: var(--blue-900);
+  color: var(--white);
+}
+
+.entry-card.is-youth .entry-icon {
+  background: var(--gold-500);
+  color: var(--blue-900);
+}
+
+.entry-card h3 {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: 1.25rem;
+  color: var(--blue-900);
+  margin: 0;
+}
+
+.entry-card p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: var(--ink-500);
+  flex: 1;
+}
+
+.entry-card .landing-btn {
+  align-self: flex-start;
+}
+
+.entry-card.is-staff .landing-btn {
+  background: var(--blue-700);
+  color: var(--white);
+}
+
+.entry-card.is-staff .landing-btn:hover {
+  background: var(--blue-800);
+}
+
+.entry-card.is-youth .landing-btn {
+  background: var(--gold-500);
+  color: var(--blue-900);
+}
+
+.entry-card.is-youth .landing-btn:hover {
+  background: #ffe066;
+}
+
+/* ---------- Footer ---------- */
+
+.landing-footer {
+  padding: 2rem clamp(1.25rem, 4vw, 3rem) 2.5rem;
+  text-align: center;
+}
+
+.landing-footer p {
+  max-width: 60ch;
+  margin: 0 auto;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+  line-height: 1.6;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 860px) {
+  .why-grid,
+  .entry-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .landing-topbar {
+    padding: 1rem 1.1rem;
+  }
+
+  .landing-brand-text .school {
+    font-size: 0.78rem;
+  }
+
+  .landing-topbar-link {
+    font-size: 0.76rem;
+    padding: 0.45rem 0.7rem;
+  }
+
+  .landing-hero {
+    padding: 2.25rem 1.1rem 3rem;
+  }
+
+  .landing-hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .landing-btn {
+    justify-content: center;
+  }
+
+  .entry-card {
+    padding: 1.4rem 1.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-eyebrow,
+  .landing-hero h1,
+  .landing-hero p.lede,
+  .landing-hero-actions {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .skill-ribbon-track {
+    animation: none;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .landing-btn,
+  .why-card {
+    transition: none;
+  }
+}

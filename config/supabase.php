@@ -18,7 +18,13 @@ declare(strict_types=1);
  * (Apache SetEnv / Nginx fastcgi_param / your host's dashboard) so
  * this file never needs to hold a real secret. The getenv() fallback
  * below keeps local development simple.
+* $env:SUPABASE_URL="https://paagcxiaxukbukigqtdn.supabase.co"
+* $env:SUPABASE_ANON_KEY="sb_publishable_9qcsDg8nuDBrNfXCZ8ZeBg_XndjBokO"
+* $env:SUPABASE_SERVICE_ROLE_KEY="sb_secret_Yk4g_fMc7knxV5whNzVLeA_7umaCcQo"
+* php -S localhost:8000
+ * 
  */
 
 define('SUPABASE_URL', getenv('SUPABASE_URL') ?: 'https://paagcxiaxukbukigqtdn.supabase.co');
-define('SUPABASE_ANON_KEY', getenv('SUPABASE_ANON_KEY') ?: 'sb_publishable_9qcsDg8nuDBrNfXCZ8ZeBg_XndjBokO');   
+define('SUPABASE_ANON_KEY', getenv('SUPABASE_ANON_KEY') ?: 'sb_publishable_9qcsDg8nuDBrNfXCZ8ZeBg_XndjBokO');
+define('SUPABASE_SERVICE_ROLE_KEY', getenv('SUPABASE_SERVICE_ROLE_KEY') ?: 'sb_secret_Yk4g_fMc7knxV5whNzVLeA_7umaCcQo');   
