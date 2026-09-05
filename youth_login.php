@@ -93,24 +93,24 @@ unset($_SESSION['old_mobile']);
   <!-- Form panel -->
   <section class="form-panel">
     <div class="form-card">
-      <a class="form-back-link" href="<?= htmlspecialchars(BASE_URL) ?>/landing.php">
-        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L6 10l6.5 5.5"/></svg>
-        Back
-      </a>
+  <a class="form-back-link" href="<?= htmlspecialchars(BASE_URL) ?>/landing.php">
+    <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L6 10l6.5 5.5"/></svg>
+    Back
+  </a>
 
-      <p class="eyebrow">Youth sign in</p>
-      <h2>Hey, welcome!</h2>
-      <p class="lede">Sign in with your mobile number and the password MSWDO gave you when you registered. You can change your password any time after signing in.</p>
+  <p class="eyebrow">Youth sign in</p>
+  <h2>Hey, welcome!</h2>
+  <p class="lede">Sign in with your mobile number and the password MSWDO gave you when you registered. You can change your password any time after signing in.</p>
 
-      <?php if ($flashError): ?>
-        <div class="flash flash-error" role="alert"><?= htmlspecialchars($flashError) ?></div>
-      <?php endif; ?>
+  <?php if ($flashError): ?>
+    <div class="flash flash-error" role="alert"><?= htmlspecialchars($flashError) ?></div>
+  <?php endif; ?>
 
-      <?php if ($flashSuccess): ?>
-        <div class="flash flash-success" role="status"><?= htmlspecialchars($flashSuccess) ?></div>
-      <?php endif; ?>
+  <?php if ($flashSuccess): ?>
+    <div class="flash flash-success" role="status"><?= htmlspecialchars($flashSuccess) ?></div>
+  <?php endif; ?>
 
-      <form id="login-form" action="<?= htmlspecialchars(BASE_URL) ?>/youth_login_process.php" method="post" novalidate>
+  <form id="login-form" action="<?= htmlspecialchars(BASE_URL) ?>/youth_login_process.php" method="post" novalidate>
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
 
         <div class="field">

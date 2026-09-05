@@ -286,6 +286,34 @@ body {
   animation: fade-in-up 0.6s ease-out 0.1s both;
 }
 
+/* Small back-to-landing link above the eyebrow */
+
+.form-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-500);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.form-back-link svg {
+  flex-shrink: 0;
+}
+
+.form-back-link:hover {
+  color: var(--blue-700);
+}
+
+.form-back-link:focus-visible {
+  outline: 2px solid var(--blue-700);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .form-card .eyebrow {
   font-size: 0.72rem;
   letter-spacing: 0.14em;
@@ -529,6 +557,11 @@ body {
 
   .form-card h2 {
     font-size: 1.45rem;
+  }
+
+  .form-back-link {
+    margin-bottom: 0.85rem;
+    font-size: 0.78rem;
   }
 }
 

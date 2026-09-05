@@ -2,9 +2,36 @@
   Youth dashboard -- loaded AFTER auth.css on every /youth/*.php page,
   reuses its :root tokens (blue/gold/red PH palette, Fraunces + Public
   Sans), same pattern youth_recommend.css uses with dashboard.css.
+
+  YELLOW THEME: the block below overrides the shared tokens locally,
+  scoped to .yd-body, with a muted, warm palette (butter background,
+  mustard/amber accents) chosen for readability and eye comfort rather
+  than a bright/saturated yellow. Because it's scoped to .yd-body
+  instead of :root, it only affects this page -- auth.css, dashboard.css
+  etc. keep their original blue theme elsewhere.
 */
 
 .yd-body {
+  /* ---- Yellow theme token overrides (scoped to this page) ---- */
+  --paper-50: #fffbea;   /* page background: pale warm butter, not stark */
+  --white: #ffffff;      /* panel background, kept crisp for contrast */
+  --ink-900: #3a2f16;    /* primary text: warm dark brown, not pure black */
+  --ink-500: #756a4e;    /* secondary text: muted warm gray-brown */
+  --line: #ece1bb;       /* borders: soft warm hairline */
+
+  --blue-900: #5b4400;   /* headings / strongest accent: deep mustard-brown */
+  --blue-800: #6f5600;   /* hover state: slightly darker mustard */
+  --blue-700: #8a6d00;   /* primary accent (links, buttons, focus): mustard */
+  --blue-100: #fbefc4;   /* light accent bg for badges */
+
+  --gold-500: #e3b23c;   /* focus-ring accent, a touch brighter for visibility */
+  --gold-600: #b38600;   /* gold badge / certification text */
+
+  --success: #2f6b46;    /* unchanged -- green stays green for clarity */
+  --success-bg: #eaf5ec;
+  --red-700: #b3261e;    /* unchanged -- red stays red for logout/warning */
+  --red-50: #fbeaea;
+
   background: var(--paper-50);
   margin: 0;
 }
@@ -183,13 +210,13 @@
 .yd-badge.gold {
   background: #fff8e0;
   color: var(--gold-600);
-  border: 1px solid rgba(207, 159, 0, 0.3);
+  border: 1px solid rgba(179, 134, 0, 0.3);
 }
 
 .yd-badge.blue {
   background: var(--blue-100);
   color: var(--blue-700);
-  border: 1px solid rgba(0, 56, 168, 0.2);
+  border: 1px solid rgba(138, 109, 0, 0.2);
 }
 
 .yd-badge.green {
@@ -262,7 +289,7 @@
 .yd-field textarea:focus-visible {
   outline: none;
   border-color: var(--blue-700);
-  box-shadow: 0 0 0 3px rgba(0, 56, 168, 0.16);
+  box-shadow: 0 0 0 3px rgba(138, 109, 0, 0.16);
 }
 
 /* Plain <input> variant of the same field style above -- added for
@@ -287,7 +314,7 @@
 .yd-field input:focus-visible {
   outline: none;
   border-color: var(--blue-700);
-  box-shadow: 0 0 0 3px rgba(0, 56, 168, 0.16);
+  box-shadow: 0 0 0 3px rgba(138, 109, 0, 0.16);
 }
 
 .yd-save-btn {
@@ -409,7 +436,7 @@
   font-weight: 600;
   color: var(--gold-600);
   background: #fff8e0;
-  border: 1px solid rgba(207, 159, 0, 0.3);
+  border: 1px solid rgba(179, 134, 0, 0.3);
   padding: 0.35rem 0.75rem;
   border-radius: 20px;
 }
