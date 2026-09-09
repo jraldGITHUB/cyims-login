@@ -14,7 +14,14 @@ require_role(['focal_person', 'head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userId = $_SESSION['user']['id'] ?? null;
+$userRole = $_SESSION['user']['role'] ?? 'focal_person';
+$isFocal = $userRole === 'focal_person';
 $runAnalysis = isset($_GET['run']);
+
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$csrfToken = $_SESSION['csrf_token'];
 
 // Single-program search -- separate button/form from "Analyze Top 3
 // Trainings" above. Triggered by picking one program from the dropdown
@@ -549,6 +556,13 @@ $programsList = $programsListResult['rows'];
 if (!$programsListResult['ok'] && $connectionError === null) {
     $connectionError = $programsListResult['error'];
 }
+
+// program name -> id, used only by the "Enroll" buttons on the results
+// below (training_enrollments is keyed by program_id, but
+// recommendation_log/$recommendations only ever carry the program's
+// NAME -- see the comment on training_enrollments in
+// sql/certifications_and_training_history.sql for why).
+$programIdByName = array_column($programsList, 'id', 'name');
 
 // Certifications + training history, merged into $youthList by id. These
 // come from the summary views in sql/certifications_and_training_history.sql
@@ -1346,6 +1360,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <div class="panel" style="margin-bottom:1.25rem;">
         <p class="panel-title" style="margin-bottom:0.2rem;">#<?= $tableRank ?> — <?= htmlspecialchars($tableProgram) ?></p>
         <p class="panel-sub" style="margin-bottom:0.9rem;"><?= count($rows) ?> recommended youth for this program &middot; no repeated names in this table</p>
+        <?php $tableProgramId = $programIdByName[$tableProgram] ?? null; ?>
         <?php foreach ($rows as $i => $rec): ?>
           <div class="rec-result-card">
             <div class="rec-result-head">
@@ -1368,6 +1383,16 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                 <p><?= htmlspecialchars($rec['explanation']) ?></p>
               </details>
             <?php endif; ?>
+            <?php if ($isFocal && $tableProgramId !== null): ?>
+              <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                <input type="hidden" name="program_id" value="<?= htmlspecialchars($tableProgramId) ?>">
+                <input type="hidden" name="youth_id" value="<?= htmlspecialchars($rec['youth_id']) ?>">
+                <input type="hidden" name="status" value="ongoing">
+                <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($_SERVER['REQUEST_URI']) ?>">
+                <button type="submit" class="rec-enroll-btn">+ Enroll in this program</button>
+              </form>
+            <?php endif; ?>
           </div>
         <?php endforeach; ?>
       </div>
@@ -1375,7 +1400,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     <?php if ($recommendationsFromHistory && $recommendationsGeneratedAt): ?>
       <p class="build-note" style="background:#fff8e6; border-color:#f3dfa0;">Showing your last saved analysis from <?= htmlspecialchars(date('M j, Y g:i A', $recommendationsGeneratedAt)) ?>. Click <strong>Analyze Top 3 Trainings</strong> above to refresh with current data.</p>
     <?php endif; ?>
-    <p class="build-note">The 3 tables below are the programs with the most AI-verified participants overall — highest headcount first. Within each table, candidates are ordered by AI match score with OSY and unemployed youth boosted higher. A name is never repeated within a single table; the same youth can appear in more than one table since that reflects a genuine fit for a different program, not a duplicate. Every skill/interest cited is independently verified against real stored data before display.</p>
+    <p class="build-note">The 3 tables below are the programs with the most AI-verified participants overall — highest headcount first. Within each table, candidates are ordered by AI match score with OSY and unemployed youth boosted higher. A name is never repeated within a single table; the same youth can appear in more than one table since that reflects a genuine fit for a different program, not a duplicate. Every skill/interest cited is independently verified against real stored data before display. Click <strong>Enroll in this program</strong> on any candidate to add them directly to that program's participant list.</p>
 
     <script src="/dashboard/vendor/chart.umd.min.js"></script>
     <script>
@@ -1523,6 +1548,16 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               <summary>Why this match</summary>
               <p><?= htmlspecialchars($rec['explanation']) ?></p>
             </details>
+          <?php endif; ?>
+          <?php if ($isFocal): ?>
+            <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php">
+              <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+              <input type="hidden" name="program_id" value="<?= htmlspecialchars((string) $selectedProgram['id']) ?>">
+              <input type="hidden" name="youth_id" value="<?= htmlspecialchars($rec['youth_id']) ?>">
+              <input type="hidden" name="status" value="ongoing">
+              <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($_SERVER['REQUEST_URI']) ?>">
+              <button type="submit" class="rec-enroll-btn">+ Enroll in this program</button>
+            </form>
           <?php endif; ?>
         </div>
       <?php endforeach; ?>

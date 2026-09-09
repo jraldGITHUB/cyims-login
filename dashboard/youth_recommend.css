@@ -349,6 +349,40 @@
   margin: 0.6rem 0 0;
 }
 
+/* ---------- Enroll button (on each recommendation result card) ----------
+   Sits inside .rec-result-card, at the point where staff decide to act
+   on a match by adding that youth to the program's participant list
+   (see training_participant_save.php). Given its own themed class
+   instead of the generic .yr-btn family + inline overrides, so it
+   matches this page's own button language -- same size/shape as
+   .rec-history-btn-sm below, but green rather than blue since this
+   page already uses --green-600 as its "positive/verified" color (see
+   .rec-reasons svg above), which fits an affirmative "add this person"
+   action better than the informational blue used for History/Filter.
+*/
+
+.rec-enroll-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.9rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--green-600);
+  background: var(--white);
+  color: var(--green-600);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.rec-enroll-btn:hover {
+  background: var(--green-600);
+  color: var(--white);
+}
+
 /* ---------- Chart panels (match quality / age distribution) ---------- */
 
 .rec-chart-wrap {

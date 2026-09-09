@@ -38,13 +38,7 @@ if (!$allResult['ok']) {
     $connectionError = $allResult['error'];
 }
 
-// Real participant counts, from the view Phase 2 already built --
-// nothing invented here. This also doubles as the source of truth for
-// whether a program has actually been implemented (i.e. someone has
-// ever actually enrolled), independent of whatever status label it
-// currently carries -- a "Completed" program with zero enrollments is
-// a data-entry red flag, and this makes that visible.
-$summaryResult = supabase_select($accessToken, 'training_participation_summary', 'select=program_name,total_enrolled,completion_rate_pct');
+$summaryResult = supabase_select($accessToken, 'training_participation_summary', 'select=program_name,total_enrolled,active_enrolled,completion_rate_pct');
 $summaryByName = [];
 foreach ($summaryResult['rows'] ?? [] as $row) {
     $summaryByName[$row['program_name']] = $row;
@@ -77,7 +71,6 @@ $formValues = $oldInput ?? $editRecord ?? [
     'end_date' => '', 'location' => '', 'min_age' => '', 'max_age' => '', 'education_requirement' => '', 'focus_skill' => '',
 ];
 
-// Status -> pill color + card accent, one place so the two never drift apart.
 $statusColors = ['Upcoming' => 'gold', 'Active' => 'blue', 'Completed' => 'green', 'Inactive' => 'gray'];
 
 function qs(array $overrides = []): string
@@ -144,10 +137,23 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     <?php foreach ($filtered as $p): ?>
       <?php
         $summary = $summaryByName[$p['name']] ?? null;
-        $enrolled = $summary['total_enrolled'] ?? 0;
+        // Two different questions, two different columns -- conflating
+        // them into one $enrolled variable was a mistake I made fixing
+        // the capacity bar last time:
+        //   - active_enrolled (ongoing + completed) answers "how full
+        //     is this program RIGHT NOW" -- used for the capacity bar,
+        //     since a drop should free up a slot.
+        //   - total_enrolled (lifetime, drops included) answers "has
+        //     anyone EVER engaged with this program" -- used for the
+        //     Implemented badge. A program where everyone dropped was
+        //     still implemented; it just didn't go well. Using
+        //     active_enrolled here would wrongly flip it back to "Not
+        //     yet implemented" the moment the last active participant drops.
+        $enrolled = $summary['active_enrolled'] ?? 0;
+        $everEnrolled = $summary['total_enrolled'] ?? 0;
         $slots = (int) $p['slots'];
         $pct = $slots > 0 ? min(100, round($enrolled / $slots * 100)) : 0;
-        $implemented = $enrolled > 0;
+        $implemented = $everEnrolled > 0;
         $statusKey = strtolower($p['status'] ?? '');
         $statusColor = $statusColors[$p['status']] ?? 'gray';
       ?>
@@ -218,6 +224,11 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
           <div class="tp-progress-head"><span>Participants</span><span><?= (int) $enrolled ?> / <?= $slots ?> <span class="tp-progress-pct">(<?= $pct ?>%)</span></span></div>
           <div class="tp-progress-track"><div class="tp-progress-fill" style="width: <?= $pct ?>%;"></div></div>
         </div>
+
+        <a class="yr-btn yr-btn-outline" style="margin-top:0.9rem; width:100%; justify-content:center;" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participants.php?program_id=<?= urlencode($p['id']) ?>">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><circle cx="7" cy="6.5" r="2.6"/><path d="M2.3 16c0-2.7 2.1-4.7 4.7-4.7s4.7 2 4.7 4.7"/><circle cx="14.5" cy="7" r="1.9"/><path d="M12.6 11.9c1.9.4 3.2 1.9 3.2 4.1"/></svg>
+          Manage participants
+        </a>
       </div>
     <?php endforeach; ?>
   </div>
