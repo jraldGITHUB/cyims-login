@@ -60,6 +60,28 @@ if (!in_array($status, ['ongoing', 'completed', 'dropped'], true)) {
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 
+// Only NEW enrollments are gated by program status -- someone already
+// enrolled can still have their status updated (e.g. marking a final
+// Completed once a program wraps up) even after the program itself is
+// no longer Active/Upcoming. Active and Upcoming both accept new
+// participants -- recruiting people ahead of a program's start date is
+// normal, they just wait as "ongoing" until it actually begins.
+// Completed and Inactive don't. This check runs here rather than only
+// in the UI because two different pages POST to this same file (this
+// page's own "Add a participant" form, and the "Enroll in this
+// program" button on youth_recommend.php) -- checking it once here
+// covers both instead of needing the same rule duplicated (and
+// possibly drifting) in two places.
+if ($enrollmentId === '') {
+    $programCheck = supabase_select_one($accessToken, 'training_programs', $programId, 'status');
+    if (!$programCheck['ok'] || $programCheck['row'] === null) {
+        back_with_error('That training program could not be found.', $redirectBack);
+    }
+    if (!in_array($programCheck['row']['status'] ?? '', ['Active', 'Upcoming'], true)) {
+        back_with_error('New participants can only be enrolled while a program is Active or Upcoming.', $redirectBack);
+    }
+}
+
 if ($enrollmentId !== '') {
     // Updating an existing enrollment's status only.
     $result = supabase_update($accessToken, 'training_enrollments', $enrollmentId, [

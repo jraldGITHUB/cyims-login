@@ -116,6 +116,32 @@ $totalPages = max(1, (int) ceil($totalFound / $perPage));
 $page = min($page, $totalPages);
 $pageRecords = array_slice($filtered, ($page - 1) * $perPage, $perPage);
 
+// Training program enrollment, scoped to only the youth shown on THIS
+// page (not the whole dataset) -- same "only fetch what's actually
+// displayed" pattern training_participants.php uses for certifications.
+// This is the piece connecting Youth Records to the enrollment system
+// built in training_participants.php: seeing at a glance which
+// program(s) someone is in, without leaving this page.
+$pageYouthIds = array_column($pageRecords, 'id');
+$programsByYouth = [];
+if (!empty($pageYouthIds)) {
+    $idList = implode(',', array_map('urlencode', $pageYouthIds));
+    $enrollResult = supabase_select(
+        $accessToken, 'training_enrollments',
+        'select=youth_id,status,program_id&youth_id=in.(' . $idList . ')'
+    );
+    if ($enrollResult['ok'] && !empty($enrollResult['rows'])) {
+        $programNamesResult = supabase_select($accessToken, 'training_programs', 'select=id,name');
+        $programNameById = array_column($programNamesResult['rows'] ?? [], 'name', 'id');
+        foreach ($enrollResult['rows'] as $en) {
+            $programsByYouth[$en['youth_id']][] = [
+                'name' => $programNameById[$en['program_id']] ?? '(deleted program)',
+                'status' => $en['status'],
+            ];
+        }
+    }
+}
+
 // ---- Add/edit modal state ----
 $editId = (string) ($_GET['edit'] ?? '');
 $editRecord = null;
@@ -245,6 +271,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                   <th>Classification</th>
                   <th>Employment</th>
                   <th>Skills</th>
+                  <th>Training Programs</th>
                   <?php if ($isFocal): ?><th></th><?php endif; ?>
                 </tr>
               </thead>
@@ -259,6 +286,18 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                     <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($r['category']) ?></span></td>
                     <td><span class="pill <?= $r['employment_status'] === 'Employed' ? 'blue' : 'gold' ?>"><?= htmlspecialchars($r['employment_status']) ?></span></td>
                     <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
+                    <td>
+                      <?php $enrollments = $programsByYouth[$r['id']] ?? []; ?>
+                      <?php if (empty($enrollments)): ?>
+                        <span class="yr-dash">—</span>
+                      <?php else: ?>
+                        <div class="yr-program-chip-list">
+                          <?php foreach ($enrollments as $en): ?>
+                            <span class="pill <?= $en['status'] === 'ongoing' ? 'blue' : ($en['status'] === 'completed' ? 'green' : 'gold') ?>" title="<?= htmlspecialchars(ucfirst($en['status'])) ?>"><?= htmlspecialchars($en['name']) ?></span>
+                          <?php endforeach; ?>
+                        </div>
+                      <?php endif; ?>
+                    </td>
                     <?php if ($isFocal): ?>
                     <td class="yr-actions">
                       <a class="yr-icon-btn" title="Edit" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?edit=<?= urlencode($r['id']) ?><?= '&' . ltrim(qs(), '?') ?>">

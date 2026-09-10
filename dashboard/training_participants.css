@@ -52,6 +52,18 @@
   color: var(--white);
 }
 
+.tpp-enroll-btn:disabled {
+  border-color: var(--line);
+  color: var(--ink-500);
+  background: var(--paper-50);
+  cursor: not-allowed;
+}
+
+.tpp-enroll-btn:disabled:hover {
+  background: var(--paper-50);
+  color: var(--ink-500);
+}
+
 /* Certification chips shown per participant -- same small-pill
    language as .pill elsewhere in this app, in gold since a
    certification is an achievement/credential, distinct from the

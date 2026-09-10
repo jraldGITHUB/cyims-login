@@ -383,6 +383,18 @@
   color: var(--white);
 }
 
+.rec-enroll-btn:disabled {
+  border-color: var(--line);
+  color: var(--ink-500);
+  background: var(--paper-50);
+  cursor: not-allowed;
+}
+
+.rec-enroll-btn:disabled:hover {
+  background: var(--paper-50);
+  color: var(--ink-500);
+}
+
 /* ---------- Chart panels (match quality / age distribution) ---------- */
 
 .rec-chart-wrap {

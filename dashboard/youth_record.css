@@ -321,6 +321,12 @@
   margin-bottom: 0.3rem;
 }
 
+.yr-program-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
 .yr-form-row input,
 .yr-form-row select,
 .yr-form-row textarea {

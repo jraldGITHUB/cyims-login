@@ -563,6 +563,13 @@ if (!$programsListResult['ok'] && $connectionError === null) {
 // NAME -- see the comment on training_enrollments in
 // sql/certifications_and_training_history.sql for why).
 $programIdByName = array_column($programsList, 'id', 'name');
+// Same active-status gate as training_participants.php -- a new
+// enrollment is only allowed while a program is Active.
+// training_participant_save.php enforces this server-side (the real
+// boundary); this just decides whether to show the button as clickable
+// or disabled, so someone doesn't click Enroll only to get bounced
+// back with an error.
+$programStatusByName = array_column($programsList, 'status', 'name');
 
 // Certifications + training history, merged into $youthList by id. These
 // come from the summary views in sql/certifications_and_training_history.sql
@@ -1361,6 +1368,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         <p class="panel-title" style="margin-bottom:0.2rem;">#<?= $tableRank ?> — <?= htmlspecialchars($tableProgram) ?></p>
         <p class="panel-sub" style="margin-bottom:0.9rem;"><?= count($rows) ?> recommended youth for this program &middot; no repeated names in this table</p>
         <?php $tableProgramId = $programIdByName[$tableProgram] ?? null; ?>
+        <?php $tableProgramCanEnroll = in_array($programStatusByName[$tableProgram] ?? '', ['Active', 'Upcoming'], true); ?>
         <?php foreach ($rows as $i => $rec): ?>
           <div class="rec-result-card">
             <div class="rec-result-head">
@@ -1390,7 +1398,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                 <input type="hidden" name="youth_id" value="<?= htmlspecialchars($rec['youth_id']) ?>">
                 <input type="hidden" name="status" value="ongoing">
                 <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($_SERVER['REQUEST_URI']) ?>">
-                <button type="submit" class="rec-enroll-btn">+ Enroll in this program</button>
+                <button type="submit" class="rec-enroll-btn" <?= $tableProgramCanEnroll ? '' : 'disabled title="This program is not currently Active or Upcoming"' ?>>+ Enroll in this program</button>
               </form>
             <?php endif; ?>
           </div>
@@ -1550,13 +1558,14 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
             </details>
           <?php endif; ?>
           <?php if ($isFocal): ?>
+            <?php $selectedProgramCanEnroll = in_array($selectedProgram['status'] ?? '', ['Active', 'Upcoming'], true); ?>
             <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php">
               <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
               <input type="hidden" name="program_id" value="<?= htmlspecialchars((string) $selectedProgram['id']) ?>">
               <input type="hidden" name="youth_id" value="<?= htmlspecialchars($rec['youth_id']) ?>">
               <input type="hidden" name="status" value="ongoing">
               <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($_SERVER['REQUEST_URI']) ?>">
-              <button type="submit" class="rec-enroll-btn">+ Enroll in this program</button>
+              <button type="submit" class="rec-enroll-btn" <?= $selectedProgramCanEnroll ? '' : 'disabled title="This program is not currently Active or Upcoming"' ?>>+ Enroll in this program</button>
             </form>
           <?php endif; ?>
         </div>

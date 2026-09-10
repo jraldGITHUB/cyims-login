@@ -102,6 +102,15 @@ $availableYouth = array_values(array_filter($allYouth, static function (array $y
 $statusLabels = ['ongoing' => 'Ongoing', 'completed' => 'Completed', 'dropped' => 'Dropped'];
 $statusColors = ['ongoing' => 'blue', 'completed' => 'green', 'dropped' => 'gold'];
 
+// New enrollments are allowed while a program is Active or Upcoming --
+// recruiting people ahead of a program's start date is normal.
+// training_participant_save.php enforces the same rule server-side
+// (the real boundary, since youth_recommend.php's "Enroll" button also
+// posts there) -- this is just what the UI shows so a focal person
+// sees why before they even click, instead of clicking Enroll and only
+// then getting bounced back with an error.
+$programCanEnroll = in_array($program['status'] ?? '', ['Active', 'Upcoming'], true);
+
 $activeNav = 'training_programs';
 dashboard_header('training_programs', 'Manage Participants', $program['name'], ['/dashboard/training_programs.css', '/dashboard/training_participants.css']);
 ?>
@@ -252,6 +261,14 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   <p class="panel-title">Add a participant</p>
   <p class="panel-sub">Only youth not already enrolled in this program are listed.</p>
 
+  <?php if (!$programCanEnroll): ?>
+    <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1rem;">
+      <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
+        This program's status is <strong><?= htmlspecialchars($program['status']) ?></strong>. New participants can only be enrolled while a program is Active or Upcoming -- change its status on the Training Programs page first if it should be accepting participants.
+      </p>
+    </div>
+  <?php endif; ?>
+
   <form method="get" style="margin-bottom:1rem; display:flex; gap:0.5rem;">
     <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
     <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name…" class="yr-search" style="flex:1;">
@@ -277,7 +294,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
                   <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
                   <input type="hidden" name="youth_id" value="<?= htmlspecialchars($y['id']) ?>">
                   <input type="hidden" name="status" value="ongoing">
-                  <button type="submit" class="tpp-enroll-btn">+ Enroll</button>
+                  <button type="submit" class="tpp-enroll-btn" <?= $programCanEnroll ? '' : 'disabled title="Program is not Active or Upcoming"' ?>>+ Enroll</button>
                 </form>
               </td>
             </tr>
