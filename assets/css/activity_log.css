@@ -1,0 +1,243 @@
+/*
+  Activity Log page -- fully self-contained.
+
+  dashboard.css still provides the app shell (sidebar/topbar/.panel
+  base). This file intentionally duplicates the .yr-* filter bar and
+  pagination rules, plus the .activity-* list rules, rather than relying
+  on dashboard.css's copies -- same reasoning youth_records.css's own
+  header comment gives: so this page doesn't depend on, or get silently
+  changed by, edits made for other pages.
+*/
+
+/* ---------- Filter bar ---------- */
+
+.yr-filters-panel {
+  margin-bottom: 1.25rem;
+}
+
+.yr-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.yr-filters-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.yr-filters-row2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.yr-filters-row2 select,
+.yr-filters-row1 input.yr-search {
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--ink-900);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem 0.75rem;
+  background: var(--white);
+}
+
+.yr-search {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.yr-filters-row2 select {
+  min-width: 150px;
+}
+
+/* ---------- Buttons ---------- */
+
+.yr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.yr-btn-primary {
+  background: var(--blue-700);
+  color: var(--white);
+}
+
+.yr-btn-primary:hover {
+  background: var(--blue-800);
+}
+
+.yr-btn-outline {
+  background: var(--white);
+  border-color: var(--line);
+  color: var(--ink-600);
+}
+
+.yr-btn-outline:hover {
+  background: var(--paper-50);
+}
+
+/* ---------- Activity list ---------- */
+
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.activity-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 0.4rem;
+  margin: 0 -0.4rem;
+  border-bottom: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.activity-item:hover {
+  background: var(--paper-50);
+}
+
+.activity-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0.85rem;
+}
+
+.activity-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 0.45rem;
+  flex-shrink: 0;
+}
+
+.activity-dot.blue { background: var(--blue-700); }
+.activity-dot.gold { background: var(--gold-600); }
+.activity-dot.green { background: var(--green-600); }
+.activity-dot.red { background: var(--red-600); }
+.activity-dot.purple { background: var(--purple-600); }
+.activity-dot.pink { background: var(--pink-600); }
+
+.activity-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-text p {
+  margin: 0;
+  font-size: 0.87rem;
+  color: var(--ink-900);
+}
+
+.activity-actor {
+  font-weight: 700;
+  color: var(--ink-900);
+  margin-right: 0.35rem;
+}
+
+.activity-text span {
+  font-size: 0.76rem;
+  color: var(--ink-500);
+  cursor: default;
+}
+
+/* ---------- Empty state ---------- */
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.5rem;
+  padding: 2rem 1rem;
+  color: var(--ink-500);
+}
+
+.empty-state svg {
+  color: var(--ink-400);
+}
+
+.empty-state p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+/* ---------- Pagination (rounded pill, matches Youth Records) ---------- */
+
+.yr-pagination {
+  display: flex;
+  justify-content: center;
+  border-top: 1px solid var(--line);
+}
+
+.yr-pagination-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.3rem;
+  box-shadow: 0 2px 6px rgba(16, 24, 43, 0.05);
+}
+
+.yr-page-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  border: none;
+  color: var(--ink-600);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+  line-height: 1;
+}
+
+.yr-page-link.is-active {
+  background: var(--red-600);
+  color: var(--white);
+}
+
+.yr-page-link:not(.is-active):not(.is-disabled):hover {
+  background: var(--paper-50);
+}
+
+.yr-page-arrow {
+  color: var(--ink-500);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.yr-page-link.is-disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 600px) {
+  .yr-filters-row1 {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

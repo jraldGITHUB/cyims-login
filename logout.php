@@ -17,5 +17,5 @@ session_destroy();
 
 session_start();
 $_SESSION['flash_success'] = 'You have been signed out.';
-header('Location: ' . BASE_URL . '/login.php');
+header('Location: ' . BASE_URL . '/landing.php');
 exit;

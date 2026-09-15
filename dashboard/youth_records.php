@@ -30,6 +30,22 @@ const LIBONA_BARANGAYS = [
     'Sil-ipon',
 ];
 
+// Best-effort last name for alphabetical sorting -- takes the final
+// whitespace-separated token of a full name, e.g. "Magnus A Clarsen"
+// -> "Clarsen", "Hans Nieman" -> "Nieman". Names are free-text (no
+// separate first/last columns), so this is a pragmatic approximation
+// rather than a guaranteed-correct name parser.
+if (!function_exists('yr_last_name')) {
+    function yr_last_name(string $fullName): string
+    {
+        $parts = preg_split('/\s+/', trim($fullName));
+        if ($parts === false || empty($parts)) {
+            return $fullName;
+        }
+        return (string) end($parts);
+    }
+}
+
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userName = $_SESSION['user']['name'] ?? 'Staff';
 $userRole = $_SESSION['user']['role'] ?? 'focal_person';
@@ -58,7 +74,7 @@ $filterBarangay = trim((string) ($_GET['barangay'] ?? ''));
 $filterCategory = trim((string) ($_GET['category'] ?? ''));
 $filterEmployment = trim((string) ($_GET['employment_status'] ?? ''));
 $page = max(1, (int) ($_GET['page'] ?? 1));
-$perPage = 12;
+$perPage = 10;
 
 // ---- Load every record once. Fine at municipal scale (hundreds of
 // rows); if this ever grows into the tens of thousands, swap this for
@@ -108,8 +124,18 @@ $filtered = array_values(array_filter($allRecords, static function (array $r) us
     return true;
 }));
 
-// Newest additions first.
-$filtered = array_reverse($filtered);
+// Alphabetical by last name (A-Z). Ties (same last name) fall back to
+// full name so ordering stays stable and deterministic.
+usort($filtered, static function (array $a, array $b): int {
+    $lastNameCmp = strcasecmp(
+        yr_last_name((string) ($a['full_name'] ?? '')),
+        yr_last_name((string) ($b['full_name'] ?? ''))
+    );
+    if ($lastNameCmp !== 0) {
+        return $lastNameCmp;
+    }
+    return strcasecmp((string) ($a['full_name'] ?? ''), (string) ($b['full_name'] ?? ''));
+});
 
 $totalFound = count($filtered);
 $totalPages = max(1, (int) ceil($totalFound / $perPage));
@@ -321,9 +347,23 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
           <?php if ($totalPages > 1): ?>
             <div class="yr-pagination">
-              <?php for ($p = 1; $p <= $totalPages; $p++): ?>
-                <a class="yr-page-link <?= $p === $page ? 'is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs(['page' => $p]) ?>"><?= $p ?></a>
-              <?php endfor; ?>
+              <div class="yr-pagination-pill">
+                <a
+                  class="yr-page-link yr-page-arrow<?= $page <= 1 ? ' is-disabled' : '' ?>"
+                  href="<?= $page <= 1 ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => $page - 1]) ?>"
+                  aria-label="Previous page"
+                  <?= $page <= 1 ? 'aria-disabled="true" tabindex="-1"' : '' ?>
+                >‹</a>
+                <?php for ($p = 1; $p <= $totalPages; $p++): ?>
+                  <a class="yr-page-link <?= $p === $page ? 'is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs(['page' => $p]) ?>"><?= $p ?></a>
+                <?php endfor; ?>
+                <a
+                  class="yr-page-link yr-page-arrow<?= $page >= $totalPages ? ' is-disabled' : '' ?>"
+                  href="<?= $page >= $totalPages ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => $page + 1]) ?>"
+                  aria-label="Next page"
+                  <?= $page >= $totalPages ? 'aria-disabled="true" tabindex="-1"' : '' ?>
+                >›</a>
+              </div>
             </div>
           <?php endif; ?>
         <?php endif; ?>

@@ -4,9 +4,10 @@
   training_programs.css (see the extraStyles array in that page's
   dashboard_header() call), not a replacement for it -- everything
   reused from elsewhere (.panel, .yr-table, .yr-btn, .pill, .yr-icon-btn)
-  stays as-is. This only covers the two elements on this page that had
-  inline-style overrides instead of a real class: the per-row status
-  dropdown, and the "+ Enroll" button in the add-participant table.
+  stays as-is. This only covers the elements on this page that had
+  inline-style overrides instead of a real class, plus the new
+  Recommended Participants table added to connect this page to the
+  Recommendations page's AI matching.
 */
 
 .tpp-status-select {
@@ -62,6 +63,97 @@
 .tpp-enroll-btn:disabled:hover {
   background: var(--paper-50);
   color: var(--ink-500);
+}
+
+/* Same CSS-driven tooltip fix as .rec-enroll-tip on the Recommendations
+   page -- a disabled <button> doesn't reliably fire a native title
+   tooltip on hover in most browsers, so the "why can't I enroll" message
+   is attached to a wrapping span instead. */
+.tpp-enroll-tip {
+  position: relative;
+  display: inline-block;
+}
+
+.tpp-enroll-tip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: 0.4rem;
+  background: var(--ink-900);
+  color: var(--white);
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 0.4rem 0.65rem;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(11, 42, 99, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tpp-enroll-tip:hover::after,
+.tpp-enroll-tip:focus-within::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+/* Match-percent badge in the Recommended Participants table -- same
+   display-font italic treatment as .rec-match-percent on the
+   Recommendations page, just sized down to fit inline in a table cell. */
+.tpp-match-badge {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--blue-900);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Recommended Participants panel -- icon next to the title, and a bit
+   more breathing room above the table than the default panel/table
+   spacing gives on its own. */
+.tpp-recommended-panel .panel-title {
+  display: flex;
+  align-items: center;
+}
+
+.tpp-panel-icon {
+  margin-right: 0.4rem;
+  flex-shrink: 0;
+  color: var(--blue-700);
+}
+
+.tpp-recommended-panel .yr-table-scroll {
+  margin-top: 0.85rem;
+}
+
+/* Same tightened title-to-table spacing on the main enrolled-participants
+   panel at the top of the page -- I don't have the shared .yr-table-panel
+   base styling this page inherits, so this is a page-scoped override
+   rather than a guess at editing that shared file directly. */
+.yr-table-panel > .panel-title {
+  margin-bottom: 0.85rem;
+}
+
+.yr-table-panel .yr-table-scroll {
+  margin-top: 0;
+}
+
+/* Match column -- fixed, centered, so it doesn't inherit the wide,
+   flexible width .yr-skills uses for long free-text skill lists right
+   next to it. */
+.tpp-match-col {
+  width: 90px;
+  text-align: center;
 }
 
 /* Certification chips shown per participant -- same small-pill

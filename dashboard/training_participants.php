@@ -52,7 +52,33 @@ if (!$enrollResult['ok']) {
     $connectionError = $enrollResult['error'];
 }
 
+// Certification-eligible participants -- deliberately ONLY status
+// 'completed', not 'ongoing' or 'dropped' (or any unrecognized status,
+// which would otherwise render as the catch-all gray pill). A
+// certification represents actually finishing the program; someone
+// still in progress or who dropped out hasn't earned one for THIS
+// program. Used both to gate the "Add a certification" panel itself and
+// to populate its Youth picker below.
+$completedEnrollments = array_values(array_filter(
+    $enrollments,
+    static fn(array $e): bool => $e['status'] === 'completed'
+));
+
 $enrolledYouthIds = array_column($enrollments, 'youth_id');
+
+// "Already joined" = currently ongoing or completed -- NOT dropped.
+// A dropped participant is deliberately still eligible to appear as a
+// candidate again below (Recommended Participants / All Youth), since
+// dropping out isn't a permanent disqualification -- circumstances
+// change and staff may want to re-enroll them later. $enrolledYouthIds
+// above (all statuses, dropped included) is kept as-is for the
+// certifications lookup right below -- a dropped participant may still
+// have genuinely earned a certification before dropping, that shouldn't
+// disappear.
+$joinedYouthIds = array_column(
+    array_filter($enrollments, static fn(array $e): bool => $e['status'] !== 'dropped'),
+    'youth_id'
+);
 
 // Certifications for this program's participants only -- scoped here
 // rather than fetched for every youth in the system, since this page
@@ -85,12 +111,66 @@ foreach ($allYouth as $y) {
     $youthById[$y['id']] = $y;
 }
 
-// Only youth NOT already enrolled show up in "Add participant" -- the
-// UNIQUE(youth_id, program_id) constraint would reject a duplicate
-// anyway, this just keeps them from appearing in the picker at all.
+// ---- Recommended participants for THIS program ----
+// Pulled from recommendation_log -- the persisted audit trail every
+// "Analyze Recommended Programs" run writes to (see youth_recommend.php)
+// -- NOT from PHP session data. This is deliberate: it means this table
+// is populated correctly whether staff arrived here by clicking "Enroll"
+// on the Recommendations page, or navigated here directly without ever
+// touching that page in this session. recommendation_log stores the
+// program by NAME, not id (see sql/certifications_and_training_history.sql),
+// so this is scoped the same way.
+//
+// A youth can appear multiple times here across different analysis runs
+// -- collapse to their single BEST match_percent seen, same "best result
+// wins" idea youth_dashboard.php already uses for its own read of this
+// same table.
+$recLogResult = supabase_select(
+    $accessToken, 'recommendation_log',
+    'select=youth_id,match_percent&program_name=eq.' . urlencode($program['name'])
+);
+if (!$recLogResult['ok'] && $connectionError === null) {
+    $connectionError = $recLogResult['error'];
+}
+$bestMatchByYouth = [];
+foreach ($recLogResult['rows'] ?? [] as $row) {
+    $yid = $row['youth_id'];
+    $pct = (int) $row['match_percent'];
+    if (!isset($bestMatchByYouth[$yid]) || $pct > $bestMatchByYouth[$yid]) {
+        $bestMatchByYouth[$yid] = $pct;
+    }
+}
+
+// Recommended, not currently joined (dropped participants ARE eligible
+// to reappear here -- see $joinedYouthIds above), and the youth record
+// still exists. $recommendedYouthIds is reused below to keep the "All
+// Youth" table from repeating anyone already shown here.
+$recommendedYouthIds = [];
+$recommendedYouth = [];
+foreach ($bestMatchByYouth as $yid => $matchPercent) {
+    if (in_array($yid, $joinedYouthIds, true)) {
+        continue;
+    }
+    if (!isset($youthById[$yid])) {
+        continue;
+    }
+    $recommendedYouthIds[] = $yid;
+    $recommendedYouth[] = $youthById[$yid] + ['match_percent' => $matchPercent];
+}
+usort($recommendedYouth, static fn($a, $b) => $b['match_percent'] <=> $a['match_percent']);
+
+// Only youth who are NOT currently joined (ongoing/completed) AND NOT
+// already listed in the Recommended Participants table above show up
+// here. A previously dropped participant is deliberately still shown --
+// see $joinedYouthIds above -- so staff can re-enroll them if
+// circumstances change. A name already visible above doesn't need to be
+// repeated in this second, unranked list.
 $search = trim((string) ($_GET['search'] ?? ''));
-$availableYouth = array_values(array_filter($allYouth, static function (array $y) use ($enrolledYouthIds, $search): bool {
-    if (in_array($y['id'], $enrolledYouthIds, true)) {
+$availableYouth = array_values(array_filter($allYouth, static function (array $y) use ($joinedYouthIds, $recommendedYouthIds, $search): bool {
+    if (in_array($y['id'], $joinedYouthIds, true)) {
+        return false;
+    }
+    if (in_array($y['id'], $recommendedYouthIds, true)) {
         return false;
     }
     if ($search !== '' && stripos($y['full_name'], $search) === false) {
@@ -163,6 +243,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
                   <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php" style="display:flex; gap:0.4rem; align-items:center;">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                     <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
+                    <input type="hidden" name="youth_id" value="<?= htmlspecialchars($e['youth_id']) ?>">
                     <input type="hidden" name="enrollment_id" value="<?= htmlspecialchars($e['id']) ?>">
                     <select name="status" onchange="this.form.requestSubmit()" class="tpp-status-select">
                       <?php foreach ($statusLabels as $val => $label): ?>
@@ -216,7 +297,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   <?php endif; ?>
 </div>
 
-<?php if ($isFocal && !empty($enrollments)): ?>
+<?php if ($isFocal && $program['status'] === 'Completed' && !empty($completedEnrollments)): ?>
 <div class="panel" style="margin-bottom:1.5rem;">
   <p class="panel-title">Add a certification</p>
   <p class="panel-sub">Log a certification earned by one of this program's participants. Defaults to this program's own name, since that's usually the qualification completing it actually earns -- edit it if the certification is called something else.</p>
@@ -229,7 +310,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
       <label>Youth
         <select name="youth_id" required>
           <option value="">Select…</option>
-          <?php foreach ($enrollments as $e): ?>
+          <?php foreach ($completedEnrollments as $e): ?>
             <?php $y = $youthById[$e['youth_id']] ?? null; ?>
             <?php if ($y): ?>
               <option value="<?= htmlspecialchars($e['youth_id']) ?>"><?= htmlspecialchars($y['full_name']) ?></option>
@@ -257,17 +338,64 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
 <?php endif; ?>
 
 <?php if ($isFocal): ?>
-<div class="panel">
-  <p class="panel-title">Add a participant</p>
-  <p class="panel-sub">Only youth not already enrolled in this program are listed.</p>
 
-  <?php if (!$programCanEnroll): ?>
-    <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1rem;">
-      <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
-        This program's status is <strong><?= htmlspecialchars($program['status']) ?></strong>. New participants can only be enrolled while a program is Active or Upcoming -- change its status on the Training Programs page first if it should be accepting participants.
-      </p>
+<?php if (!$programCanEnroll): ?>
+  <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
+    <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
+      This program's status is <strong><?= htmlspecialchars($program['status']) ?></strong>. New participants can only be enrolled while a program is Active or Upcoming -- change its status on the Training Programs page first if it should be accepting participants.
+    </p>
+  </div>
+<?php endif; ?>
+
+<!-- ===== RECOMMENDED PARTICIPANTS (from recommendation_log, shown first) ===== -->
+<div class="panel tpp-recommended-panel" style="margin-bottom:1.5rem;">
+  <p class="panel-title">
+    <svg class="tpp-panel-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2l1.4 4.2L16 8l-4.6 1.8L10 14l-1.4-4.2L4 8l4.6-1.8z"/></svg>
+    Recommended Participants
+  </p>
+  <p class="panel-sub">AI-matched candidates for this program from your latest analyses, not yet enrolled.</p>
+
+  <?php if (empty($recommendedYouth)): ?>
+    <p style="font-size:0.85rem; color:var(--ink-500);">No AI-recommended candidates for this program yet. Run <strong>Analyze Recommended Programs</strong> on the Recommendations page to find good-fit candidates.</p>
+  <?php else: ?>
+    <div class="yr-table-scroll">
+      <table class="yr-table">
+        <thead><tr><th>Full Name</th><th>Barangay</th><th>Classification</th><th>Skills</th><th class="tpp-match-col">Match</th><th></th></tr></thead>
+        <tbody>
+          <?php foreach ($recommendedYouth as $y): ?>
+            <tr>
+              <td><span class="yr-name"><?= htmlspecialchars($y['full_name']) ?></span></td>
+              <td><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
+              <td><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span></td>
+              <td class="yr-skills"><?= htmlspecialchars($y['skills'] !== null && $y['skills'] !== '' ? $y['skills'] : '—') ?></td>
+              <td class="tpp-match-col"><span class="tpp-match-badge"><?= (int) $y['match_percent'] ?>%</span></td>
+              <td>
+                <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php">
+                  <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                  <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
+                  <input type="hidden" name="youth_id" value="<?= htmlspecialchars($y['id']) ?>">
+                  <input type="hidden" name="status" value="ongoing">
+                  <?php if ($programCanEnroll): ?>
+                    <button type="submit" class="tpp-enroll-btn">+ Enroll</button>
+                  <?php else: ?>
+                    <span class="tpp-enroll-tip" data-tooltip="Program is not Active or Upcoming">
+                      <button type="submit" class="tpp-enroll-btn" disabled>+ Enroll</button>
+                    </span>
+                  <?php endif; ?>
+                </form>
+              </td>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
     </div>
   <?php endif; ?>
+</div>
+
+<!-- ===== ALL YOUTH (everyone else -- excludes anyone already shown above) ===== -->
+<div class="panel">
+  <p class="panel-title">All Youth</p>
+  <p class="panel-sub">Everyone else not already enrolled or recommended above.</p>
 
   <form method="get" style="margin-bottom:1rem; display:flex; gap:0.5rem;">
     <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
@@ -276,7 +404,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   </form>
 
   <?php if (empty($availableYouth)): ?>
-    <p style="font-size:0.85rem; color:var(--ink-500);"><?= empty($allYouth) ? 'No youth records exist yet.' : 'No matching youth found (or everyone matching your search is already enrolled).' ?></p>
+    <p style="font-size:0.85rem; color:var(--ink-500);"><?= empty($allYouth) ? 'No youth records exist yet.' : 'No matching youth found (or everyone matching your search is already enrolled or recommended above).' ?></p>
   <?php else: ?>
     <div class="yr-table-scroll">
       <table class="yr-table">
@@ -294,7 +422,13 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
                   <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
                   <input type="hidden" name="youth_id" value="<?= htmlspecialchars($y['id']) ?>">
                   <input type="hidden" name="status" value="ongoing">
-                  <button type="submit" class="tpp-enroll-btn" <?= $programCanEnroll ? '' : 'disabled title="Program is not Active or Upcoming"' ?>>+ Enroll</button>
+                  <?php if ($programCanEnroll): ?>
+                    <button type="submit" class="tpp-enroll-btn">+ Enroll</button>
+                  <?php else: ?>
+                    <span class="tpp-enroll-tip" data-tooltip="Program is not Active or Upcoming">
+                      <button type="submit" class="tpp-enroll-btn" disabled>+ Enroll</button>
+                    </span>
+                  <?php endif; ?>
                 </form>
               </td>
             </tr>

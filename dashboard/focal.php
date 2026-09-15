@@ -11,6 +11,14 @@ require_role(['focal_person']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 
+// Display name for the hero banner greeting only -- falls back gracefully
+// if the session doesn't carry a full_name/name field, so this never
+// throws even if the auth payload shape changes.
+$focalDisplayName = $_SESSION['user']['full_name']
+    ?? $_SESSION['user']['name']
+    ?? $_SESSION['user']['email']
+    ?? 'MSWDO Staff';
+
 $connectionError = null;
 
 $statsResult = supabase_get_dashboard_stats($accessToken);
@@ -31,14 +39,20 @@ $programsResult = supabase_select(
     'select=name,status,slots,start_date&order=start_date.asc&limit=6'
 );
 $programs = array_map(static function (array $row): array {
-    $meta = (int) ($row['slots'] ?? 0) . ' slots';
+    $slots = (int) ($row['slots'] ?? 0);
+    $scheduleLabel = '—';
     if (!empty($row['start_date'])) {
         $ts = strtotime((string) $row['start_date']);
         if ($ts !== false) {
-            $meta .= ' · ' . ($ts > time() ? 'starts ' : 'started ') . date('M j', $ts);
+            $scheduleLabel = ($ts > time() ? 'Starts ' : 'Started ') . date('M j, Y', $ts);
         }
     }
-    return ['name' => $row['name'] ?? '', 'status' => $row['status'] ?? 'Upcoming', 'meta' => $meta];
+    return [
+        'name' => $row['name'] ?? '',
+        'status' => $row['status'] ?? 'Upcoming',
+        'slots' => $slots,
+        'schedule' => $scheduleLabel,
+    ];
 }, $programsResult['rows']);
 if (!$programsResult['ok'] && $connectionError === null) {
     $connectionError = $programsResult['error'];
@@ -63,6 +77,19 @@ if (!$activityResult['ok'] && $connectionError === null) {
 $activeNav = 'dashboard';
 dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Development Office');
 ?>
+
+      <div class="hero-banner">
+        <div
+          class="hero-photo-wrap"
+          style="background-image: linear-gradient(90deg, rgba(11,42,99,.88) 15%, rgba(15,52,128,.25) 70%), url('<?= htmlspecialchars(BASE_URL) ?>/assets/images/Libona-lgu.png');"
+        ></div>
+        <div class="hero-content">
+          <p class="hero-eyebrow">Good day,</p>
+          <p class="hero-name"><?= htmlspecialchars((string) $focalDisplayName) ?></p>
+          <p class="hero-office">Municipal Social Welfare and Development Office</p>
+          <p class="hero-tagline">Together for a stronger, healthier, and more empowered youth in our community.</p>
+        </div>
+      </div>
 
       <?php if ($connectionError): ?>
         <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
@@ -110,7 +137,7 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
         <div class="stat-card">
           <div class="stat-card-head">
             <span>Active Programs</span>
-            <span class="stat-icon blue">
+            <span class="stat-icon purple">
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="7" width="15" height="9" rx="1.3"/><path d="M7 7V5.5c0-.9.7-1.5 1.5-1.5h3c.8 0 1.5.6 1.5 1.5V7"/><line x1="2.5" y1="11" x2="17.5" y2="11"/></svg>
             </span>
           </div>
@@ -121,7 +148,7 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
         <div class="stat-card">
           <div class="stat-card-head">
             <span>Employed</span>
-            <span class="stat-icon green">
+            <span class="stat-icon pink">
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M6.5 10.3l2.3 2.3 4.7-5"/></svg>
             </span>
           </div>
@@ -141,17 +168,20 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
         </div>
       </div>
 
-      <div class="section-heading"><h2>Youth profile breakdown</h2></div>
       <div class="content-row">
         <div class="panel">
-          <p class="panel-title">In-school vs. out-of-school</p>
+          <p class="panel-title">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M4 17c0-3.5 2.7-6 6-6s6 2.5 6 6"/></svg>
+            Youth profile breakdown
+          </p>
           <p class="panel-sub">Share of the <?= number_format((int) $stats['total']) ?> registered youth</p>
           <?php
           $isy = (int) $stats['isy'];
           $osy = (int) $stats['osy'];
+          $employed = (int) $stats['employed'];
+          $unemployed = (int) $stats['unemployed'];
+          $totalYouth = (int) $stats['total'];
           $total = $isy + $osy;
-          $isyDeg = $total > 0 ? round(($isy / $total) * 360, 2) : 0;
-          $osyDeg = 360 - $isyDeg;
           $isyPct = $total > 0 ? round($isy / $total * 100) : 0;
           $osyPct = 100 - $isyPct;
           ?>
@@ -170,22 +200,44 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
                 <circle cx="<?= $cx ?>" cy="<?= $cy ?>" r="<?= $r ?>" fill="none" stroke="#0038a8" stroke-width="18"
                   stroke-dasharray="<?= round($isyLen, 2) ?> <?= round($osyLen, 2) ?>"
                   stroke-dashoffset="<?= round($circ / 4, 2) ?>" />
-                <text x="<?= $cx ?>" y="<?= $cy - 5 ?>" text-anchor="middle" class="dash-donut-val"><?= $isyPct ?>%</text>
-                <text x="<?= $cx ?>" y="<?= $cy + 13 ?>" text-anchor="middle" class="dash-donut-lbl">ISY</text>
+                <text x="<?= $cx ?>" y="<?= $cy - 5 ?>" text-anchor="middle" class="dash-donut-val"><?= number_format($totalYouth) ?></text>
+                <text x="<?= $cx ?>" y="<?= $cy + 13 ?>" text-anchor="middle" class="dash-donut-lbl">Total Youth</text>
               </svg>
-              <div class="dash-donut-legend">
-                <span class="dash-legend-dot" style="background:#0038a8;"></span>
-                <span>In-School (ISY) &mdash; <?= number_format($isy) ?></span>
-                <br>
-                <span class="dash-legend-dot" style="background:#fcd116;"></span>
-                <span>Out-of-School (OSY) &mdash; <?= number_format($osy) ?></span>
-              </div>
+              <ul class="legend-list">
+                <li class="legend-row">
+                  <span class="legend-dot" style="background:#0038a8;"></span>
+                  <span class="legend-label">In-school (ISY)</span>
+                  <span class="legend-count"><?= number_format($isy) ?></span>
+                  <span class="legend-pct"><?= $isyPct ?>%</span>
+                </li>
+                <li class="legend-row">
+                  <span class="legend-dot" style="background:#fcd116;"></span>
+                  <span class="legend-label">Out-of-school (OSY)</span>
+                  <span class="legend-count"><?= number_format($osy) ?></span>
+                  <span class="legend-pct"><?= $osyPct ?>%</span>
+                </li>
+                <li class="legend-row">
+                  <span class="legend-dot" style="background:#c72f6c;"></span>
+                  <span class="legend-label">Employed</span>
+                  <span class="legend-count"><?= number_format($employed) ?></span>
+                  <span class="legend-pct"><?= $totalYouth > 0 ? round($employed / $totalYouth * 100) : 0 ?>%</span>
+                </li>
+                <li class="legend-row">
+                  <span class="legend-dot" style="background:#ce1126;"></span>
+                  <span class="legend-label">Unemployed</span>
+                  <span class="legend-count"><?= number_format($unemployed) ?></span>
+                  <span class="legend-pct"><?= $totalYouth > 0 ? round($unemployed / $totalYouth * 100) : 0 ?>%</span>
+                </li>
+              </ul>
             </div>
           <?php endif; ?>
         </div>
 
         <div class="panel">
-          <p class="panel-title">Age bracket</p>
+          <p class="panel-title">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="13" rx="1.5"/><path d="M3 8h14"/><path d="M7 2.5v3M13 2.5v3"/></svg>
+            Age bracket
+          </p>
           <p class="panel-sub">Per the quarterly PSWDO reporting format</p>
           <?php foreach ($ageBrackets as $bracket => $count):
               $pct = $stats['total'] > 0 ? round($count / $stats['total'] * 100) : 0; ?>
@@ -232,7 +284,10 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
       <div class="content-row">
         <div class="panel">
           <div class="section-heading" style="margin-top:0;">
-            <h2 style="font-size:0.95rem;">Recent activity</h2>
+            <h2 style="font-size:0.95rem;">
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 6v4l3 2"/></svg>
+              Recent activity
+            </h2>
           </div>
           <?php if (empty($activity)): ?>
             <div class="empty-state">
@@ -254,9 +309,12 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
           <?php endif; ?>
         </div>
 
-        <div class="panel">
-          <div class="section-heading" style="margin-top:0;">
-            <h2 style="font-size:0.95rem;">Training programs</h2>
+        <div class="panel yr-table-panel">
+          <div class="section-heading" style="margin:0; padding:1.3rem 1.4rem 0;">
+            <h2 style="font-size:0.95rem;">
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L2 7l8 4 8-4z"/><path d="M5 9v4c0 1.5 2.5 2.5 5 2.5s5-1 5-2.5V9"/></svg>
+              Training programs
+            </h2>
             <a href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">View all</a>
           </div>
           <?php if (empty($programs)): ?>
@@ -265,17 +323,30 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
               <p>No training programs added yet.</p>
             </div>
           <?php else: ?>
-            <ul class="program-list">
-              <?php foreach ($programs as $program): ?>
-                <li class="program-item">
-                  <span>
-                    <span class="program-name"><?= htmlspecialchars($program['name']) ?></span><br>
-                    <span class="program-meta"><?= htmlspecialchars($program['meta']) ?></span>
-                  </span>
-                  <span class="pill <?= $program['status'] === 'Active' ? 'blue' : ($program['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($program['status']) ?></span>
-                </li>
-              <?php endforeach; ?>
-            </ul>
+            <div class="yr-table-scroll">
+              <table class="yr-table">
+                <thead>
+                  <tr>
+                    <th>Program</th>
+                    <th>Schedule</th>
+                    <th>Slots</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php foreach ($programs as $program): ?>
+                    <tr>
+                      <td class="yr-name"><?= htmlspecialchars($program['name']) ?></td>
+                      <td class="program-meta"><?= htmlspecialchars($program['schedule']) ?></td>
+                      <td><?= number_format($program['slots']) ?></td>
+                      <td>
+                        <span class="pill <?= $program['status'] === 'Active' ? 'blue' : ($program['status'] === 'Completed' ? 'green' : 'gold') ?>"><?= htmlspecialchars($program['status']) ?></span>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
           <?php endif; ?>
         </div>
       </div>

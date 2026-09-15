@@ -72,14 +72,46 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
       </span>
     </div>
     <ul class="sidebar-nav">
-      <li><a class="nav-link<?= $activeNav === 'dashboard' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/<?= $isHead ? 'head' : 'focal' ?>.php">Dashboard</a></li>
-      <li><a class="nav-link<?= $activeNav === 'youth_records' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Youth Records</a></li>
-      <li><a class="nav-link<?= $activeNav === 'training_programs' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">Training Programs</a></li>
-      <li><a class="nav-link<?= $activeNav === 'recommend' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_recommend.php">Recommendations</a></li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'dashboard' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/<?= $isHead ? 'head' : 'focal' ?>.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5L10 4l7 5.5"/><path d="M5 8.5V16h10V8.5"/></svg></span>
+          Dashboard
+        </a>
+      </li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'youth_records' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="2.7"/><path d="M2.3 16c0-2.9 2.1-5 4.7-5s4.7 2.1 4.7 5"/><circle cx="14.3" cy="6.3" r="2"/><path d="M12.6 9.1c.4-.15.9-.25 1.4-.25 1.9 0 3.6 1.6 3.6 3.9"/></svg></span>
+          Youth Records
+        </a>
+      </li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'training_programs' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="7" width="15" height="9" rx="1.3"/><path d="M7 7V5.5c0-.9.7-1.5 1.5-1.5h3c.8 0 1.5.6 1.5 1.5V7"/></svg></span>
+          Training Programs
+        </a>
+      </li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'recommend' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_recommend.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5l1.4 4.1 4.1 1.4-4.1 1.4L10 13.5l-1.4-4.1-4.1-1.4 4.1-1.4z"/><path d="M15.5 12.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg></span>
+          Recommendations
+        </a>
+      </li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'activity_log' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/activity_log.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg></span>
+          Activity Log
+        </a>
+      </li>
       <?php if ($isHead): ?>
-      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">Staff Accounts <span class="nav-soon">Soon</span></a></li>
+      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">
+        <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5l6 2.2v5c0 4-2.6 6.8-6 7.8-3.4-1-6-3.8-6-7.8v-5z"/><circle cx="10" cy="8.6" r="1.7"/><path d="M7.2 13c.6-1.3 1.7-2 2.8-2s2.2.7 2.8 2"/></svg></span>
+        Staff Accounts <span class="nav-soon">Soon</span>
+      </a></li>
       <?php endif; ?>
-      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">Reports <span class="nav-soon">Soon</span></a></li>
+      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">
+        <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V10M10 16V6M16 16v-4"/></svg></span>
+        Reports <span class="nav-soon">Soon</span>
+      </a></li>
     </ul>
     <div class="sidebar-footer">
       <span class="avatar"><?= $initial ?></span>
