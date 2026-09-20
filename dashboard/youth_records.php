@@ -84,7 +84,7 @@ $connectionError = null;
 $allResult = supabase_select(
     $accessToken,
     'youth_records',
-    'select=id,full_name,mobile_number,barangay,age,sex,category,employment_status,skills,interests,created_at&order=created_at.asc'
+    'select=id,full_name,sex,age,barangay,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category,employment_status,mobile_number,created_at&order=created_at.asc'
 );
 $allRecords = $allResult['rows'];
 if (!$allResult['ok']) {
@@ -186,9 +186,11 @@ $modalTitle = $editId !== '' ? 'Edit youth record' : 'Add youth record';
 // Values to prefill the form with: failed-submit input takes priority,
 // then an existing record being edited, then blank defaults.
 $formValues = $oldInput ?? $editRecord ?? [
-    'full_name' => '', 'mobile_number' => '', 'barangay' => '', 'age' => '', 'sex' => '',
-    'category' => '', 'employment_status' => 'Unemployed',
-    'skills' => '', 'interests' => '',
+    'full_name' => '', 'sex' => '', 'age' => '', 'barangay' => '',
+    'religion' => '', 'civil_status' => '', 'date_of_birth' => '',
+    'father_name' => '', 'mother_name' => '', 'siblings' => '',
+    'school_last_attended' => '', 'skills' => '', 'work_experience' => '', 'membership_orgs' => '',
+    'category' => '', 'employment_status' => 'Unemployed', 'mobile_number' => '',
 ];
 
 function qs(array $overrides = []): string
@@ -241,12 +243,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
           <div class="yr-filters-row1">
             <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, or barangay…" class="yr-search">
 
-            <?php if ($isFocal): ?>
-              <div class="yr-filters-actions">
+            <div class="yr-filters-actions">
+              <?php if ($isFocal): ?>
                 <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
                 <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
-              </div>
-            <?php endif; ?>
+              <?php endif; ?>
+            </div>
           </div>
 
           <div class="yr-filters-row2">
@@ -291,12 +293,22 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                 <tr>
                   <th>Youth ID</th>
                   <th>Full Name</th>
-                  <th>Mobile Number</th>
-                  <th>Age / Sex</th>
+                  <th>Gender</th>
+                  <th>Age</th>
                   <th>Barangay</th>
+                  <th>Religion</th>
+                  <th>Civil Status</th>
+                  <th>Date of Birth</th>
+                  <th>Father</th>
+                  <th>Mother</th>
+                  <th>Siblings</th>
+                  <th>School Last Attended</th>
+                  <th>Skills</th>
+                  <th>Work Experience</th>
+                  <th>Membership in Orgs/Clubs</th>
                   <th>Classification</th>
                   <th>Employment</th>
-                  <th>Skills</th>
+                  <th>Mobile Number</th>
                   <th>Training Programs</th>
                   <?php if ($isFocal): ?><th></th><?php endif; ?>
                 </tr>
@@ -306,12 +318,22 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                   <tr>
                     <td class="yr-id"><?= htmlspecialchars($r['display_id']) ?></td>
                     <td><span class="yr-name"><?= htmlspecialchars($r['full_name']) ?></span></td>
-                    <td><?= htmlspecialchars($r['mobile_number'] !== null && $r['mobile_number'] !== '' ? $r['mobile_number'] : '—') ?></td>
-                    <td><?= (int) $r['age'] ?> yrs · <?= htmlspecialchars($r['sex'] ?? '—') ?></td>
+                    <td><?= htmlspecialchars($r['sex'] !== null && $r['sex'] !== '' ? $r['sex'] : '—') ?></td>
+                    <td><?= (int) $r['age'] ?> yrs</td>
                     <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
+                    <td><?= htmlspecialchars($r['religion'] !== null && $r['religion'] !== '' ? $r['religion'] : '—') ?></td>
+                    <td><?= htmlspecialchars($r['civil_status'] !== null && $r['civil_status'] !== '' ? $r['civil_status'] : '—') ?></td>
+                    <td><?= htmlspecialchars(!empty($r['date_of_birth']) ? date('M j, Y', (int) strtotime((string) $r['date_of_birth'])) : '—') ?></td>
+                    <td><?= htmlspecialchars($r['father_name'] !== null && $r['father_name'] !== '' ? $r['father_name'] : '—') ?></td>
+                    <td><?= htmlspecialchars($r['mother_name'] !== null && $r['mother_name'] !== '' ? $r['mother_name'] : '—') ?></td>
+                    <td><?= htmlspecialchars($r['siblings'] !== null && $r['siblings'] !== '' ? $r['siblings'] : '—') ?></td>
+                    <td><?= htmlspecialchars($r['school_last_attended'] !== null && $r['school_last_attended'] !== '' ? $r['school_last_attended'] : '—') ?></td>
+                    <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
+                    <td class="yr-skills"><?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?></td>
+                    <td class="yr-skills"><?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?></td>
                     <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($r['category']) ?></span></td>
                     <td><span class="pill <?= $r['employment_status'] === 'Employed' ? 'blue' : 'gold' ?>"><?= htmlspecialchars($r['employment_status']) ?></span></td>
-                    <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
+                    <td><?= htmlspecialchars($r['mobile_number'] !== null && $r['mobile_number'] !== '' ? $r['mobile_number'] : '—') ?></td>
                     <td>
                       <?php $enrollments = $programsByYouth[$r['id']] ?? []; ?>
                       <?php if (empty($enrollments)): ?>
@@ -393,22 +415,16 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </label>
       </div>
 
-      <div class="yr-form-row">
-        <label>Mobile number
-          <input type="tel" name="mobile_number" inputmode="numeric" pattern="09[0-9]{9}" maxlength="11" placeholder="09XXXXXXXXX" value="<?= htmlspecialchars((string) ($formValues['mobile_number'] ?? '')) ?>">
-        </label>
-      </div>
-
       <div class="yr-form-row yr-form-grid">
-        <label>Age
-          <input type="number" name="age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
-        </label>
-        <label>Sex
+        <label>Gender
           <select name="sex" required>
             <option value="">Select…</option>
             <option value="Male" <?= ($formValues['sex'] ?? '') === 'Male' ? 'selected' : '' ?>>Male</option>
             <option value="Female" <?= ($formValues['sex'] ?? '') === 'Female' ? 'selected' : '' ?>>Female</option>
           </select>
+        </label>
+        <label>Age
+          <input type="number" name="age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
         </label>
       </div>
 
@@ -420,6 +436,66 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
               <option value="<?= htmlspecialchars($b) ?>" <?= ($formValues['barangay'] ?? '') === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
             <?php endforeach; ?>
           </select>
+        </label>
+      </div>
+
+      <div class="yr-form-row yr-form-grid">
+        <label>Religion
+          <input type="text" name="religion" placeholder="e.g. Roman Catholic" value="<?= htmlspecialchars((string) ($formValues['religion'] ?? '')) ?>">
+        </label>
+        <label>Civil status
+          <select name="civil_status">
+            <option value="">Select…</option>
+            <option value="Single" <?= ($formValues['civil_status'] ?? '') === 'Single' ? 'selected' : '' ?>>Single</option>
+            <option value="Married" <?= ($formValues['civil_status'] ?? '') === 'Married' ? 'selected' : '' ?>>Married</option>
+            <option value="Widowed" <?= ($formValues['civil_status'] ?? '') === 'Widowed' ? 'selected' : '' ?>>Widowed</option>
+            <option value="Separated" <?= ($formValues['civil_status'] ?? '') === 'Separated' ? 'selected' : '' ?>>Separated</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Date of birth
+          <input type="date" name="date_of_birth" value="<?= htmlspecialchars((string) ($formValues['date_of_birth'] ?? '')) ?>">
+        </label>
+      </div>
+
+      <div class="yr-form-row yr-form-grid">
+        <label>Father's name
+          <input type="text" name="father_name" value="<?= htmlspecialchars((string) ($formValues['father_name'] ?? '')) ?>">
+        </label>
+        <label>Mother's name
+          <input type="text" name="mother_name" value="<?= htmlspecialchars((string) ($formValues['mother_name'] ?? '')) ?>">
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Siblings
+          <textarea name="siblings" rows="2" placeholder="Names of siblings, if any"><?= htmlspecialchars((string) ($formValues['siblings'] ?? '')) ?></textarea>
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>School last attended
+          <input type="text" name="school_last_attended" value="<?= htmlspecialchars((string) ($formValues['school_last_attended'] ?? '')) ?>">
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Skills
+          <textarea name="skills" rows="2" placeholder="e.g. Carpentry, cooking, computer literacy"><?= htmlspecialchars((string) ($formValues['skills'] ?? '')) ?></textarea>
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Work experience
+          <textarea name="work_experience" rows="2" placeholder="e.g. Sari-sari store helper, 2024–2025"><?= htmlspecialchars((string) ($formValues['work_experience'] ?? '')) ?></textarea>
+        </label>
+      </div>
+
+      <div class="yr-form-row">
+        <label>Membership in orgs/clubs
+          <textarea name="membership_orgs" rows="2" placeholder="e.g. SK Council, Youth for Christ"><?= htmlspecialchars((string) ($formValues['membership_orgs'] ?? '')) ?></textarea>
         </label>
       </div>
 
@@ -440,14 +516,8 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       </div>
 
       <div class="yr-form-row">
-        <label>Skills
-          <textarea name="skills" rows="2" placeholder="e.g. Carpentry, cooking, computer literacy"><?= htmlspecialchars((string) ($formValues['skills'] ?? '')) ?></textarea>
-        </label>
-      </div>
-
-      <div class="yr-form-row">
-        <label>Interests
-          <textarea name="interests" rows="2" placeholder="e.g. Interested in a livelihood or NC II training"><?= htmlspecialchars((string) ($formValues['interests'] ?? '')) ?></textarea>
+        <label>Mobile number
+          <input type="tel" name="mobile_number" inputmode="numeric" pattern="09[0-9]{9}" maxlength="11" placeholder="09XXXXXXXXX" value="<?= htmlspecialchars((string) ($formValues['mobile_number'] ?? '')) ?>">
         </label>
       </div>
 

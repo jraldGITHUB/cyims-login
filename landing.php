@@ -56,15 +56,17 @@ $skillCategories = [
 
 <section class="landing-hero">
   <div class="landing-hero-inner">
-    <span class="landing-eyebrow">About Us</span>
-    <h1>Livelihood and Skills Training Information System</h1>
-    <p class="lede">
-      Pursuant to Republic Act No. 7160 (the Local Government Code) and the Municipality's mandate for
-      youth development, the Municipal Social Welfare and Development Office (MSWDO) of Libona
-      coordinates the matching of registered youth to available livelihood and skills training
-      programs, with priority accorded to out-of-school and unemployed youth. Every recommended
-      match is verified against the youth's official profile prior to endorsement to a caseworker.
-    </p>
+    <div class="landing-hero-text">
+      <span class="landing-eyebrow">About Us</span>
+      <h1>Livelihood and Skills Training Information System</h1>
+      <p class="lede">
+        Pursuant to Republic Act No. 7160 (the Local Government Code) and the Municipality's mandate for
+        youth development, the Municipal Social Welfare and Development Office (MSWDO) of Libona
+        coordinates the matching of registered youth to available livelihood and skills training
+        programs, with priority accorded to out-of-school and unemployed youth. Every recommended
+        match is verified against the youth's official profile prior to endorsement to a caseworker.
+      </p>
+    </div>
 
     <div class="skill-ribbon" aria-label="Livelihood training categories offered">
       <div class="skill-ribbon-track">

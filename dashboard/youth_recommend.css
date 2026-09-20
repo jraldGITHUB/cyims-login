@@ -734,6 +734,45 @@
   height: 190px;
 }
 
+/* ---------- Charts row (top of Recommended Programs table) ---------- */
+
+.rec-charts-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin-bottom: 1.1rem;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.rec-chart-card {
+  background: var(--paper-50);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1rem;
+  min-width: 0;
+}
+
+.rec-chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 190px;
+  text-align: center;
+}
+
+.rec-chart-empty p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-500);
+}
+
+@media (max-width: 760px) {
+  .rec-charts-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---------- History / Exclude fold-out panels ---------- */
 
 .rec-history-btn-sm {

@@ -17,11 +17,6 @@ require_role(['youth']);
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $displayName = $_SESSION['user']['name'] ?? 'there';
 
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-$csrfToken = $_SESSION['csrf_token'];
-
 // ---- Load everything needed for this page in one round trip ----
 // Every path below is deliberately NOT filtered by youth_id in PHP --
 // see sql/youth_self_access.sql. RLS scopes each of these tables to
@@ -70,34 +65,6 @@ foreach ($matchesResult['rows'] ?? [] as $m) {
 }
 usort($bestByProgram, static fn($a, $b) => $b['match_percent'] <=> $a['match_percent']);
 
-// ---- Update skills & interests -- the only self-edit this page offers ----
-// The RLS policy + trigger in sql/youth_self_access.sql are what actually
-// enforce "youth can only touch these two columns" -- this PHP-level
-// restriction (only ever sending skills/interests in the update payload)
-// is a second layer, not the real boundary.
-$updateError = null;
-$updateSuccess = false;
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_profile']) && $youth !== null) {
-    $submittedToken = $_POST['csrf_token'] ?? '';
-    if ($csrfToken === '' || !hash_equals($csrfToken, $submittedToken)) {
-        $updateError = 'Your session expired. Please try again.';
-    } else {
-        $newSkills = trim((string) ($_POST['skills'] ?? ''));
-        $newInterests = trim((string) ($_POST['interests'] ?? ''));
-        $updateResult = supabase_update($accessToken, 'youth_records', $youth['id'], [
-            'skills' => $newSkills,
-            'interests' => $newInterests,
-        ]);
-        if ($updateResult['ok']) {
-            $youth['skills'] = $newSkills;
-            $youth['interests'] = $newInterests;
-            $updateSuccess = true;
-        } else {
-            $updateError = $updateResult['error'] ?? 'Could not save your changes. Please try again.';
-        }
-    }
-}
-
 youth_header('My Dashboard', $displayName);
 ?>
 
@@ -115,7 +82,7 @@ youth_header('My Dashboard', $displayName);
 
   <div class="yd-grid">
 
-    <!-- Left column: profile + editable skills/interests -->
+    <!-- Left column: profile + skills/interests (view-only) -->
     <div>
       <div class="yd-panel">
         <p class="yd-profile-name"><?= htmlspecialchars($youth['full_name']) ?></p>
@@ -138,31 +105,19 @@ youth_header('My Dashboard', $displayName);
 
       <div class="yd-panel">
         <p class="yd-panel-title">Skills &amp; interests</p>
-        <p class="yd-panel-sub">Keep this up to date — it's what your training matches are based on.</p>
+        <p class="yd-panel-sub">Used to match you to training programs. Set by your MSWDO focal person.</p>
 
-        <?php if ($updateSuccess): ?>
-          <div class="flash flash-success" role="status" style="margin-bottom:1rem;">Saved. Your changes will be reflected the next time programs are matched.</div>
-        <?php endif; ?>
-        <?php if ($updateError): ?>
-          <div class="flash flash-error" role="alert" style="margin-bottom:1rem;"><?= htmlspecialchars($updateError) ?></div>
-        <?php endif; ?>
-
-        <form method="post">
-          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-          <input type="hidden" name="update_profile" value="1">
-
-          <div class="yd-field">
-            <label for="skills">Skills</label>
-            <textarea id="skills" name="skills" placeholder="e.g. Cooking, sewing, basic carpentry"><?= htmlspecialchars($youth['skills'] ?? '') ?></textarea>
-          </div>
-
-          <div class="yd-field">
-            <label for="interests">Interests</label>
-            <textarea id="interests" name="interests" placeholder="e.g. Food processing, dressmaking"><?= htmlspecialchars($youth['interests'] ?? '') ?></textarea>
-          </div>
-
-          <button type="submit" class="yd-save-btn">Save changes</button>
-        </form>
+        <ul class="yd-info-list yd-info-list-stacked">
+          <li>
+            <span class="label">Skills</span>
+            <span class="value"><?= trim((string) ($youth['skills'] ?? '')) !== '' ? nl2br(htmlspecialchars($youth['skills'])) : 'Not on file yet' ?></span>
+          </li>
+          <li>
+            <span class="label">Interests</span>
+            <span class="value"><?= trim((string) ($youth['interests'] ?? '')) !== '' ? nl2br(htmlspecialchars($youth['interests'])) : 'Not on file yet' ?></span>
+          </li>
+        </ul>
+        <p class="yd-readonly-note">Contact your MSWDO focal person to have these updated.</p>
       </div>
     </div>
 

@@ -317,6 +317,31 @@
   box-shadow: 0 0 0 3px rgba(138, 109, 0, 0.16);
 }
 
+/* ---------- Skills & interests (view-only) ----------
+   Both fields are now plain display rows reusing .yd-info-list (the
+   same component the Age/Sex/Barangay profile card above uses) rather
+   than a form -- this ".yd-info-list-stacked" modifier just puts the
+   value on its own line below the label instead of right-aligned next
+   to it, since skills/interests text runs longer than a single word. */
+
+.yd-info-list.yd-info-list-stacked li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.yd-info-list.yd-info-list-stacked .value {
+  text-align: left;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.yd-readonly-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+}
+
 .yd-save-btn {
   padding: 0.7rem 1.3rem;
   background: var(--blue-700);

@@ -1009,6 +1009,27 @@ if ($recommendations !== null) {
     }
 }
 
+// ---- Pie chart: distinct AI-verified participants per program ----
+// Purely a display aggregate on top of the already-built $recommendations /
+// $aiVerifiedByProgram -- no new matching, scoring, or verification here.
+// Counts each program's distinct verified youth, intersected with the
+// current Filter Recommendations selection (same convention the demand
+// list refresh above already uses) so the chart matches what's on screen.
+$programParticipantLabels = [];
+$programParticipantValues = [];
+if ($recommendations !== null && !empty($aiVerifiedByProgram)) {
+    $participantCounts = [];
+    foreach ($aiVerifiedByProgram as $pname => $verified) {
+        $count = count(array_intersect($verified['youth_ids'], $filteredYouthIds));
+        if ($count > 0) {
+            $participantCounts[$pname] = $count;
+        }
+    }
+    arsort($participantCounts);
+    $programParticipantLabels = array_keys($participantCounts);
+    $programParticipantValues = array_values($participantCounts);
+}
+
 $activeNav = 'recommend';
 $subtitle = $recommendations !== null ? 'Most recommended youth-program matches, across all data' : 'AI-powered matching to connect youth with the right training and livelihood programs';
 dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_recommend.css']);
@@ -1120,6 +1141,121 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
           </ul>
         <?php endif; ?>
       </div>
+
+      <!-- Charts live at the TOP of the table now, right above the sort/list
+           controls, so they read as a summary of the AI-verified results
+           before you scan the rows below. Hidden until an analysis has
+           actually produced results -- same gating the age chart always used. -->
+      <?php if ($recommendations !== null && !empty($recommendations)): ?>
+        <div class="rec-charts-row">
+          <div class="rec-chart-card">
+            <p class="panel-title" style="margin:0 0 0.15rem;">Recommended candidates by age</p>
+            <p class="panel-sub" style="margin:0 0 0.5rem;">How many AI-verified candidates fall in each age bracket</p>
+            <div class="rec-chart-wrap rec-chart-wrap-sm"><canvas id="age-distribution-chart"></canvas></div>
+          </div>
+          <div class="rec-chart-card">
+            <p class="panel-title" style="margin:0 0 0.15rem;">Participants per program</p>
+            <p class="panel-sub" style="margin:0 0 0.5rem;">Distinct AI-verified candidates recommended for each program</p>
+            <?php if (empty($programParticipantLabels)): ?>
+              <div class="rec-chart-empty"><p>No AI-verified participants match your current filters.</p></div>
+            <?php else: ?>
+              <div class="rec-chart-wrap rec-chart-wrap-sm"><canvas id="program-participants-chart"></canvas></div>
+            <?php endif; ?>
+          </div>
+        </div>
+        <script src="/dashboard/vendor/chart.umd.min.js"></script>
+        <script>
+          (function () {
+            var ageCtx = document.getElementById('age-distribution-chart');
+            var programCtx = document.getElementById('program-participants-chart');
+            if (!ageCtx && !programCtx) { return; }
+            if (typeof window.Chart === 'undefined') {
+              [ageCtx, programCtx].forEach(function (ctx) {
+                if (!ctx) { return; }
+                var n = document.createElement('p');
+                n.textContent = 'Chart library failed to load. Check that /dashboard/vendor/chart.umd.min.js is deployed.';
+                n.style.cssText = 'font-size:0.8rem;color:#a90f21;margin:0;';
+                ctx.replaceWith(n);
+              });
+              return;
+            }
+            Chart.defaults.font.family = "'Public Sans', sans-serif";
+            Chart.defaults.color = '#5b6472';
+
+            if (ageCtx) {
+              var barGradient = ageCtx.getContext('2d').createLinearGradient(0, 0, 0, 200);
+              barGradient.addColorStop(0, '#0038a8');
+              barGradient.addColorStop(1, '#274b9c');
+              new Chart(ageCtx, {
+                type: 'bar',
+                data: {
+                  labels: <?= json_encode($ageBucketLabels) ?>,
+                  datasets: [{
+                    label: 'Candidates',
+                    data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>, <?= (int) $ageBuckets['31+'] ?>],
+                    backgroundColor: barGradient,
+                    hoverBackgroundColor: '#0038a8',
+                    borderRadius: 6,
+                    borderSkipped: false,
+                    maxBarThickness: 40,
+                  }],
+                },
+                options: {
+                  maintainAspectRatio: false,
+                  animation: { duration: 700, easing: 'easeOutQuart' },
+                  plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                      padding: 10, cornerRadius: 8, titleFont: { size: 12, weight: 'bold' }, bodyFont: { size: 12 },
+                      callbacks: { label: function (ctx) { return ctx.parsed.y + ' candidate' + (ctx.parsed.y === 1 ? '' : 's'); } },
+                    },
+                  },
+                  scales: {
+                    y: { beginAtZero: true, grid: { color: '#eef1f5', drawBorder: false }, ticks: { precision: 0, font: { size: 11 } } },
+                    x: { grid: { display: false, drawBorder: false }, ticks: { font: { size: 11 } } },
+                  },
+                },
+              });
+            }
+
+            if (programCtx) {
+              var palette = ['#0038a8', '#ce1126', '#b3760a', '#2f6b46', '#6b4fbb', '#c2185b', '#00796b', '#8d6e63', '#546174', '#e07b39'];
+              var pLabels = <?= json_encode($programParticipantLabels) ?>;
+              var pValues = <?= json_encode($programParticipantValues) ?>;
+              var pColors = pLabels.map(function (_, idx) { return palette[idx % palette.length]; });
+              new Chart(programCtx, {
+                type: 'pie',
+                data: {
+                  labels: pLabels,
+                  datasets: [{
+                    data: pValues,
+                    backgroundColor: pColors,
+                    borderColor: '#ffffff',
+                    borderWidth: 2,
+                  }],
+                },
+                options: {
+                  maintainAspectRatio: false,
+                  animation: { duration: 700, easing: 'easeOutQuart' },
+                  plugins: {
+                    legend: { position: 'right', labels: { boxWidth: 10, font: { size: 10.5 }, padding: 8 } },
+                    tooltip: {
+                      padding: 10, cornerRadius: 8, titleFont: { size: 12, weight: 'bold' }, bodyFont: { size: 12 },
+                      callbacks: {
+                        label: function (ctx) {
+                          var total = ctx.dataset.data.reduce(function (a, b) { return a + b; }, 0);
+                          var pct = total > 0 ? Math.round((ctx.parsed / total) * 100) : 0;
+                          return ctx.label + ': ' + ctx.parsed + ' participant' + (ctx.parsed === 1 ? '' : 's') + ' (' + pct + '%)';
+                        },
+                      },
+                    },
+                  },
+                },
+              });
+            }
+          })();
+        </script>
+      <?php endif; ?>
 
       <div class="rec-sort-row">
         <span class="rec-sort-count"><?= (int) $totalProgramsCount ?> program<?= $totalProgramsCount === 1 ? '' : 's' ?> matching<?php if (!empty($demandFiltersActive)): ?> your filters<?php endif; ?></span>
@@ -1287,65 +1423,6 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         <?php endif; ?>
       <?php endif; ?>
 
-      <!-- Hidden until an analysis has actually produced results -- moved
-           in from the sidebar so it lives right alongside the table it
-           describes instead of being separated from it. -->
-      <?php if ($recommendations !== null && !empty($recommendations)): ?>
-        <div class="rec-age-chart-block">
-          <p class="panel-title" style="margin-top:1.5rem;">Recommended candidates by age</p>
-          <p class="panel-sub">How many AI-verified candidates fall in each age bracket</p>
-          <div class="rec-chart-wrap rec-chart-wrap-sm"><canvas id="age-distribution-chart"></canvas></div>
-        </div>
-        <script src="/dashboard/vendor/chart.umd.min.js"></script>
-        <script>
-          (function () {
-            var ageCtx = document.getElementById('age-distribution-chart');
-            if (!ageCtx) { return; }
-            if (typeof window.Chart === 'undefined') {
-              var n = document.createElement('p');
-              n.textContent = 'Chart library failed to load. Check that /dashboard/vendor/chart.umd.min.js is deployed.';
-              n.style.cssText = 'font-size:0.8rem;color:#a90f21;margin:0;';
-              ageCtx.replaceWith(n);
-              return;
-            }
-            Chart.defaults.font.family = "'Public Sans', sans-serif";
-            Chart.defaults.color = '#5b6472';
-            var barGradient = ageCtx.getContext('2d').createLinearGradient(0, 0, 0, 200);
-            barGradient.addColorStop(0, '#0038a8');
-            barGradient.addColorStop(1, '#274b9c');
-            new Chart(ageCtx, {
-              type: 'bar',
-              data: {
-                labels: <?= json_encode($ageBucketLabels) ?>,
-                datasets: [{
-                  label: 'Candidates',
-                  data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>, <?= (int) $ageBuckets['31+'] ?>],
-                  backgroundColor: barGradient,
-                  hoverBackgroundColor: '#0038a8',
-                  borderRadius: 6,
-                  borderSkipped: false,
-                  maxBarThickness: 40,
-                }],
-              },
-              options: {
-                maintainAspectRatio: false,
-                animation: { duration: 700, easing: 'easeOutQuart' },
-                plugins: {
-                  legend: { display: false },
-                  tooltip: {
-                    padding: 10, cornerRadius: 8, titleFont: { size: 12, weight: 'bold' }, bodyFont: { size: 12 },
-                    callbacks: { label: function (ctx) { return ctx.parsed.y + ' candidate' + (ctx.parsed.y === 1 ? '' : 's'); } },
-                  },
-                },
-                scales: {
-                  y: { beginAtZero: true, grid: { color: '#eef1f5', drawBorder: false }, ticks: { precision: 0, font: { size: 11 } } },
-                  x: { grid: { display: false, drawBorder: false }, ticks: { font: { size: 11 } } },
-                },
-              },
-            });
-          })();
-        </script>
-      <?php endif; ?>
     </div>
 
     <!-- If the analysis ran but found genuinely nothing, say so here.

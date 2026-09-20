@@ -16,7 +16,7 @@ declare(strict_types=1);
  * Opens the document, sidebar, topbar, and <main class="content">.
  * Every dashboard page's own markup goes right after calling this.
  *
- * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records'
+ * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records' | 'training_programs' | 'recommend' | 'activity_log' | 'youth_reports'
  * @param string $pageTitle Big topbar heading, e.g. "Dashboard" or "Youth Records"
  * @param string $pageSubtitle Small text under the heading (optional)
  * @param array<string> $extraStylesheets Extra CSS paths this page needs, relative to BASE_URL,
@@ -108,10 +108,12 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
         Staff Accounts <span class="nav-soon">Soon</span>
       </a></li>
       <?php endif; ?>
-      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">
-        <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V10M10 16V6M16 16v-4"/></svg></span>
-        Reports <span class="nav-soon">Soon</span>
-      </a></li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'youth_reports' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_reports.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V10M10 16V6M16 16v-4"/></svg></span>
+          Reports
+        </a>
+      </li>
     </ul>
     <div class="sidebar-footer">
       <span class="avatar"><?= $initial ?></span>

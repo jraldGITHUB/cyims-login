@@ -66,15 +66,23 @@ $recordId = trim((string) ($_POST['record_id'] ?? ''));
 $isEdit = $recordId !== '';
 
 $fullName = format_full_name((string) ($_POST['full_name'] ?? ''));
-$mobileNumber = trim((string) ($_POST['mobile_number'] ?? ''));
-$barangay = trim((string) ($_POST['barangay'] ?? ''));
+$sex = (string) ($_POST['sex'] ?? '');
 $ageRaw = trim((string) ($_POST['age'] ?? ''));
 $age = (int) $ageRaw;
-$sex = (string) ($_POST['sex'] ?? '');
+$barangay = trim((string) ($_POST['barangay'] ?? ''));
+$religion = trim((string) ($_POST['religion'] ?? ''));
+$civilStatus = (string) ($_POST['civil_status'] ?? '');
+$dateOfBirth = trim((string) ($_POST['date_of_birth'] ?? ''));
+$fatherName = trim((string) ($_POST['father_name'] ?? ''));
+$motherName = trim((string) ($_POST['mother_name'] ?? ''));
+$siblings = trim((string) ($_POST['siblings'] ?? ''));
+$schoolLastAttended = trim((string) ($_POST['school_last_attended'] ?? ''));
+$skills = trim((string) ($_POST['skills'] ?? ''));
+$workExperience = trim((string) ($_POST['work_experience'] ?? ''));
+$membershipOrgs = trim((string) ($_POST['membership_orgs'] ?? ''));
 $category = (string) ($_POST['category'] ?? '');
 $employmentStatus = (string) ($_POST['employment_status'] ?? 'Unemployed');
-$skills = trim((string) ($_POST['skills'] ?? ''));
-$interests = trim((string) ($_POST['interests'] ?? ''));
+$mobileNumber = trim((string) ($_POST['mobile_number'] ?? ''));
 
 $oldInput = $_POST;
 
@@ -99,19 +107,33 @@ if (!in_array($category, ['ISY', 'OSY'], true)) {
 if (!in_array($employmentStatus, ['Employed', 'Unemployed'], true)) {
     back_with_error('Please select a valid employment status.', $oldInput, $recordId);
 }
+if ($civilStatus !== '' && !in_array($civilStatus, ['Single', 'Married', 'Widowed', 'Separated'], true)) {
+    back_with_error('Please select a valid civil status.', $oldInput, $recordId);
+}
+if ($dateOfBirth !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateOfBirth)) {
+    back_with_error('Date of birth must be a valid date.', $oldInput, $recordId);
+}
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 
 $payload = [
     'full_name' => $fullName,
-    'mobile_number' => $mobileNumber !== '' ? $mobileNumber : null,
-    'barangay' => $barangay !== '' ? $barangay : null,
-    'age' => $age,
     'sex' => $sex,
+    'age' => $age,
+    'barangay' => $barangay !== '' ? $barangay : null,
+    'religion' => $religion !== '' ? $religion : null,
+    'civil_status' => $civilStatus !== '' ? $civilStatus : null,
+    'date_of_birth' => $dateOfBirth !== '' ? $dateOfBirth : null,
+    'father_name' => $fatherName !== '' ? $fatherName : null,
+    'mother_name' => $motherName !== '' ? $motherName : null,
+    'siblings' => $siblings !== '' ? $siblings : null,
+    'school_last_attended' => $schoolLastAttended !== '' ? $schoolLastAttended : null,
+    'skills' => $skills !== '' ? $skills : null,
+    'work_experience' => $workExperience !== '' ? $workExperience : null,
+    'membership_orgs' => $membershipOrgs !== '' ? $membershipOrgs : null,
     'category' => $category,
     'employment_status' => $employmentStatus,
-    'skills' => $skills !== '' ? $skills : null,
-    'interests' => $interests !== '' ? $interests : null,
+    'mobile_number' => $mobileNumber !== '' ? $mobileNumber : null,
 ];
 
 // On edit, grab the record's current mobile_number/auth_user_id BEFORE

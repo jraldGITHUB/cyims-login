@@ -195,6 +195,15 @@ function supabase_admin_request(string $method, string $path, ?array $body = nul
  * isn't available on this host for some reason -- same requests, same
  * results, just without the concurrency win.
  *
+ * FIX: the availability check used to only test curl_multi_init(), which
+ * stays enabled on hosts (e.g. InfinityFree and other free/shared hosts)
+ * that specifically disable curl_multi_exec() instead. That let this
+ * function walk straight into calling a disabled function and fatal-error
+ * the whole page (PHP 8 throws on calling a disabled/undefined function).
+ * Now checks every curl_multi_* function actually used below, so the
+ * fallback triggers correctly no matter which specific one a host has
+ * blocked.
+ *
  * @param array<int,array{method:string,path:string,headers?:array<string>,body?:?array}> $requests
  * @return array<int,array{ok: bool, status: int, data: mixed, error: ?string}>
  */
@@ -204,7 +213,24 @@ function supabase_request_multi(array $requests): array
         return [];
     }
 
-    if (!function_exists('curl_multi_init')) {
+    $curlMultiFunctions = [
+        'curl_multi_init',
+        'curl_multi_add_handle',
+        'curl_multi_exec',
+        'curl_multi_select',
+        'curl_multi_getcontent',
+        'curl_multi_remove_handle',
+        'curl_multi_close',
+    ];
+    $curlMultiAvailable = true;
+    foreach ($curlMultiFunctions as $fn) {
+        if (!function_exists($fn)) {
+            $curlMultiAvailable = false;
+            break;
+        }
+    }
+
+    if (!$curlMultiAvailable) {
         $results = [];
         foreach ($requests as $req) {
             $results[] = supabase_request($req['method'], $req['path'], $req['headers'] ?? [], $req['body'] ?? null);
