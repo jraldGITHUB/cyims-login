@@ -101,8 +101,8 @@ if ($ageRaw === '' || $age < 15 || $age > 30) {
 if (!in_array($sex, ['Male', 'Female'], true)) {
     back_with_error('Please select a sex.', $oldInput, $recordId);
 }
-if (!in_array($category, ['ISY', 'OSY'], true)) {
-    back_with_error('Please select ISY or OSY.', $oldInput, $recordId);
+if (!in_array($category, ['ISY', 'OSY', 'Graduated'], true)) {
+    back_with_error('Please select ISY, OSY, or Graduated.', $oldInput, $recordId);
 }
 if (!in_array($employmentStatus, ['Employed', 'Unemployed'], true)) {
     back_with_error('Please select a valid employment status.', $oldInput, $recordId);

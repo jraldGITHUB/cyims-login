@@ -104,6 +104,136 @@ function rpt_last_name(string $fullName): string
     return (string) end($parts);
 }
 
+/**
+ * ---- Minimal, dependency-free .docx (Word) writer ----
+ * A .docx is just a zip of a handful of small XML parts, and PHP's
+ * built-in Zip extension (ext-zip) is enough to build one -- no
+ * PHPWord/Composer package needed. These helpers only build the parts
+ * Word actually requires to open the file (document.xml + the two rels
+ * that point to it -- no styles.xml/theme/docProps). Formatting is
+ * applied directly on each run/cell instead of through named styles,
+ * which keeps this self-contained.
+ */
+
+/** Escapes plain text for safe use inside a Word run's <w:t>. */
+function docx_text(string $text): string
+{
+    return htmlspecialchars($text, ENT_QUOTES | ENT_XML1, 'UTF-8');
+}
+
+/** One paragraph of plain text, with optional bold / size (pt) / alignment. */
+function docx_p(string $text, array $opts = []): string
+{
+    $rPr = '';
+    if (!empty($opts['bold'])) {
+        $rPr .= '<w:b/>';
+    }
+    if (isset($opts['size'])) {
+        $rPr .= '<w:sz w:val="' . ((int) $opts['size'] * 2) . '"/>';
+    }
+    $rPr = $rPr !== '' ? '<w:rPr>' . $rPr . '</w:rPr>' : '';
+    $pPr = isset($opts['align']) ? '<w:pPr><w:jc w:val="' . htmlspecialchars((string) $opts['align'], ENT_QUOTES | ENT_XML1, 'UTF-8') . '"/></w:pPr>' : '';
+    return '<w:p>' . $pPr . '<w:r>' . $rPr . '<w:t xml:space="preserve">' . docx_text($text) . '</w:t></w:r></w:p>';
+}
+
+/** One table cell (always bordered; header cells get bold text + a light fill). */
+function docx_tc(string $text, bool $header = false): string
+{
+    $shd = $header ? '<w:shd w:val="clear" w:color="auto" w:fill="E7EBF1"/>' : '';
+    $tcPr = '<w:tcPr><w:tcBorders>'
+        . '<w:top w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:left w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:bottom w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:right w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '</w:tcBorders>' . $shd . '</w:tcPr>';
+    return '<w:tc>' . $tcPr . docx_p($text, $header ? ['bold' => true, 'size' => 8] : ['size' => 8]) . '</w:tc>';
+}
+
+/** One table row from a flat list of cell values. */
+function docx_tr(array $cells, bool $header = false): string
+{
+    $xml = '';
+    foreach ($cells as $c) {
+        $xml .= docx_tc((string) $c, $header);
+    }
+    return '<w:tr>' . $xml . '</w:tr>';
+}
+
+/** A bordered table: header row, data rows, and an optional bold total row. */
+function docx_table(array $headerCells, array $rows, ?array $totalCells = null): string
+{
+    $tblPr = '<w:tblPr>'
+        . '<w:tblW w:w="0" w:type="auto"/>'
+        . '<w:tblBorders>'
+        . '<w:top w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:left w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:bottom w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:right w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:insideH w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '<w:insideV w:val="single" w:sz="4" w:color="AAB2BD"/>'
+        . '</w:tblBorders>'
+        . '<w:tblCellMar>'
+        . '<w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>'
+        . '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/>'
+        . '</w:tblCellMar>'
+        . '</w:tblPr>';
+    $xml = '<w:tbl>' . $tblPr . docx_tr($headerCells, true);
+    foreach ($rows as $row) {
+        $xml .= docx_tr($row, false);
+    }
+    if ($totalCells !== null) {
+        $xml .= docx_tr($totalCells, true);
+    }
+    $xml .= '</w:tbl>';
+    return $xml;
+}
+
+/** Page size/margins -- landscape for the wide tables (Monitoring Tool,
+ * Full Youth Listing), portrait for everything else. */
+function docx_sect_pr(bool $landscape): string
+{
+    return $landscape
+        ? '<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
+        : '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>';
+}
+
+/** Zips up the handful of XML parts a .docx needs and streams the result
+ * as a download. Exits the request, same as the CSV path used to. */
+function docx_response(string $filename, string $bodyXml, bool $landscape): void
+{
+    $documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        . '<w:body>' . $bodyXml . docx_sect_pr($landscape) . '</w:body>'
+        . '</w:document>';
+
+    $contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        . '<Default Extension="xml" ContentType="application/xml"/>'
+        . '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        . '</Types>';
+
+    $rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        . '</Relationships>';
+
+    $tmpPath = tempnam(sys_get_temp_dir(), 'rpt_docx_');
+    $zip = new ZipArchive();
+    $zip->open($tmpPath, ZipArchive::OVERWRITE);
+    $zip->addFromString('[Content_Types].xml', $contentTypes);
+    $zip->addFromString('_rels/.rels', $rootRels);
+    $zip->addFromString('word/document.xml', $documentXml);
+    $zip->close();
+
+    header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . (string) filesize($tmpPath));
+    readfile($tmpPath);
+    unlink($tmpPath);
+    exit;
+}
+
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userName = $_SESSION['user']['full_name'] ?? $_SESSION['user']['name'] ?? 'Staff';
 
@@ -230,51 +360,9 @@ if ($needsBarangayFilter) {
     });
 }
 
-// ---- CSV download: bypass dashboard chrome entirely, matching whatever
-// the person is currently looking at (same $reportType / $selectedBarangay). ----
-if (isset($_GET['download']) && $_GET['download'] === 'csv') {
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="youth_report_' . $reportType . '_' . date('Y-m-d') . '.csv"');
-    $out = fopen('php://output', 'w');
-    // UTF-8 BOM so Excel renders this correctly instead of guessing an
-    // encoding and mangling anything non-ASCII.
-    fwrite($out, "\xEF\xBB\xBF");
-
-    if ($reportType === 'osy_profile') {
-        $cfg = $seriesConfig['osy_profile'];
-        fputcsv($out, ['Barangay', $cfg['labelA'], $cfg['labelB'], 'Total']);
-        foreach ($barangayStats as $barangay => $s) {
-            fputcsv($out, [$barangay, $s[$cfg['a']], $s[$cfg['b']], $s['osy_male'] + $s['osy_female']]);
-        }
-        fputcsv($out, ['TOTAL', $grand[$cfg['a']], $grand[$cfg['b']], $grand['osy_male'] + $grand['osy_female']]);
-    } elseif ($reportType === 'monitoring') {
-        fputcsv($out, ['Barangay', 'Male', 'Female', 'ISY', 'OSY', 'Total', 'OSY Employed (Male)', 'OSY Employed (Female)', 'OSY Unemployed (Male)', 'OSY Unemployed (Female)']);
-        foreach ($barangayStats as $barangay => $s) {
-            fputcsv($out, [$barangay, $s['male'], $s['female'], $s['isy'], $s['osy'], $s['total'], $s['osy_employed_male'], $s['osy_employed_female'], $s['osy_unemployed_male'], $s['osy_unemployed_female']]);
-        }
-        fputcsv($out, ['GRAND TOTAL', $grand['male'], $grand['female'], $grand['isy'], $grand['osy'], $grand['total'], $grand['osy_employed_male'], $grand['osy_employed_female'], $grand['osy_unemployed_male'], $grand['osy_unemployed_female']]);
-    } elseif ($reportType === 'osy_names') {
-        fputcsv($out, ['No.', 'Name', 'Age', 'Barangay', 'OSY']);
-        foreach ($detailRecords as $i => $r) {
-            fputcsv($out, [$i + 1, $r['full_name'], (int) $r['age'], $r['barangay'], 'Yes']);
-        }
-    } elseif ($reportType === 'listing') {
-        fputcsv($out, ['No.', 'Name', 'Gender', 'Age', 'Barangay', 'Religion', 'Civil Status', 'Date of Birth', 'Father', 'Mother', 'Siblings', 'School Last Attended', 'Skills', 'Work Experience', 'Membership in Orgs/Clubs', 'ISY', 'OSY']);
-        foreach ($detailRecords as $i => $r) {
-            fputcsv($out, [
-                $i + 1, $r['full_name'], $r['sex'], (int) $r['age'], $r['barangay'],
-                $r['religion'] ?? '', $r['civil_status'] ?? '', $r['date_of_birth'] ?? '',
-                $r['father_name'] ?? '', $r['mother_name'] ?? '', $r['siblings'] ?? '',
-                $r['school_last_attended'] ?? '', $r['skills'] ?? '', $r['work_experience'] ?? '', $r['membership_orgs'] ?? '',
-                $r['category'] === 'ISY' ? 'Yes' : '', $r['category'] === 'OSY' ? 'Yes' : '',
-            ]);
-        }
-    }
-
-    fclose($out);
-    exit;
-}
-
+// Moved up from below the old CSV block -- the Word download right below
+// needs the report title and dates, and neither depends on anything
+// computed after this point, so hoisting them here is safe.
 $reportDate = date('F j, Y');
 $generatedAt = date('F j, Y g:i A');
 
@@ -284,6 +372,103 @@ $printTitles = [
     'osy_names' => 'Out-of-School Youth' . ($selectedBarangay !== '' ? ' — Barangay ' . $selectedBarangay : ' — All Barangays'),
     'listing' => 'Youth Listing' . ($selectedBarangay !== '' ? ' — Barangay ' . $selectedBarangay : ' — All Barangays'),
 ];
+
+// ---- Word (.docx) download: bypass dashboard chrome entirely, matching
+// whatever the person is currently looking at (same $reportType /
+// $selectedBarangay). Built with the docx_* helpers above -- same
+// underlying numbers as the on-screen table and KPI cards, just handed
+// over as an editable, printable Word document instead of a CSV.
+if (isset($_GET['download']) && $_GET['download'] === 'docx') {
+    $landscape = in_array($reportType, ['monitoring', 'listing'], true);
+
+    $body = '';
+    $body .= docx_p('Republic of the Philippines · Province of Bukidnon · Municipality of Libona', ['size' => 9, 'align' => 'center']);
+    $body .= docx_p('Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)', ['size' => 9, 'align' => 'center']);
+    $body .= docx_p($printTitles[$reportType], ['bold' => true, 'size' => 16, 'align' => 'center']);
+    $body .= docx_p('As of ' . $reportDate, ['size' => 9, 'align' => 'center']);
+    $body .= docx_p('', []);
+
+    if ($reportType === 'osy_profile') {
+        $cfg = $seriesConfig['osy_profile'];
+        $header = ['Barangay', $cfg['labelA'], $cfg['labelB'], 'Total'];
+        $rows = [];
+        foreach ($barangayStats as $barangay => $s) {
+            $rows[] = [$barangay, (string) $s[$cfg['a']], (string) $s[$cfg['b']], (string) ($s['osy_male'] + $s['osy_female'])];
+        }
+        $total = ['TOTAL', (string) $grand[$cfg['a']], (string) $grand[$cfg['b']], (string) ($grand['osy_male'] + $grand['osy_female'])];
+        $body .= docx_table($header, $rows, $total);
+        $body .= docx_p('', []);
+        $body .= docx_p('The information presented herein is based on the profiled data encoded in this system for the fourteen (14) barangays of Libona, covering the period up to ' . $reportDate . '. Notwithstanding, this document reflects an ongoing data collection process.', ['size' => 8]);
+    } elseif ($reportType === 'monitoring') {
+        $header = ['Barangay', 'Male', 'Female', 'ISY', 'OSY', 'Total', 'OSY Employed (M)', 'OSY Employed (F)', 'OSY Unemployed (M)', 'OSY Unemployed (F)'];
+        $rows = [];
+        foreach ($barangayStats as $barangay => $s) {
+            $rows[] = [
+                $barangay, (string) $s['male'], (string) $s['female'], (string) $s['isy'], (string) $s['osy'], (string) $s['total'],
+                (string) $s['osy_employed_male'], (string) $s['osy_employed_female'], (string) $s['osy_unemployed_male'], (string) $s['osy_unemployed_female'],
+            ];
+        }
+        $total = [
+            'GRAND TOTAL', (string) $grand['male'], (string) $grand['female'], (string) $grand['isy'], (string) $grand['osy'], (string) $grand['total'],
+            (string) $grand['osy_employed_male'], (string) $grand['osy_employed_female'], (string) $grand['osy_unemployed_male'], (string) $grand['osy_unemployed_female'],
+        ];
+        $body .= docx_table($header, $rows, $total);
+    } elseif ($reportType === 'osy_names') {
+        if (empty($detailRecords)) {
+            $body .= docx_p('No out-of-school youth records' . ($selectedBarangay !== '' ? ' for ' . $selectedBarangay : '') . ' yet.', []);
+        } else {
+            $header = $selectedBarangay === '' ? ['No.', 'Name', 'Age', 'Barangay', 'OSY'] : ['No.', 'Name', 'Age', 'OSY'];
+            $rows = [];
+            foreach ($detailRecords as $i => $r) {
+                $row = [(string) ($i + 1), (string) $r['full_name'], (string) (int) $r['age']];
+                if ($selectedBarangay === '') {
+                    $row[] = (string) ($r['barangay'] ?? '');
+                }
+                $row[] = 'Yes';
+                $rows[] = $row;
+            }
+            $body .= docx_table($header, $rows);
+            $body .= docx_p('', []);
+            $body .= docx_p(count($detailRecords) . ' out-of-school youth' . ($selectedBarangay !== '' ? ' in ' . $selectedBarangay : '') . '.', ['size' => 8]);
+        }
+    } elseif ($reportType === 'listing') {
+        if (empty($detailRecords)) {
+            $body .= docx_p('No youth records' . ($selectedBarangay !== '' ? ' for ' . $selectedBarangay : '') . ' yet.', []);
+        } else {
+            $header = ['No.', 'Name', 'Gender', 'Age'];
+            if ($selectedBarangay === '') {
+                $header[] = 'Barangay';
+            }
+            $header = array_merge($header, ['Religion', 'Civil Status', 'Date of Birth', 'Father', 'Mother', 'Siblings', 'School Last Attended', 'Skills', 'Work Experience', 'Membership', 'ISY', 'OSY']);
+            $rows = [];
+            foreach ($detailRecords as $i => $r) {
+                $row = [(string) ($i + 1), (string) $r['full_name'], (string) ($r['sex'] ?? ''), (string) (int) $r['age']];
+                if ($selectedBarangay === '') {
+                    $row[] = (string) ($r['barangay'] ?? '');
+                }
+                $row = array_merge($row, [
+                    (string) ($r['religion'] ?? ''), (string) ($r['civil_status'] ?? ''), (string) ($r['date_of_birth'] ?? ''),
+                    (string) ($r['father_name'] ?? ''), (string) ($r['mother_name'] ?? ''), (string) ($r['siblings'] ?? ''),
+                    (string) ($r['school_last_attended'] ?? ''), (string) ($r['skills'] ?? ''), (string) ($r['work_experience'] ?? ''), (string) ($r['membership_orgs'] ?? ''),
+                    ($r['category'] ?? '') === 'ISY' ? 'Yes' : '', ($r['category'] ?? '') === 'OSY' ? 'Yes' : '',
+                ]);
+                $rows[] = $row;
+            }
+            $body .= docx_table($header, $rows);
+            $body .= docx_p('', []);
+            $body .= docx_p(count($detailRecords) . ' record' . (count($detailRecords) === 1 ? '' : 's') . ($selectedBarangay !== '' ? ' in ' . $selectedBarangay : ' across all barangays') . '. "Barangay" is the finest location this system tracks; more specific Purok/Zone/Sitio addresses aren\'t captured here.', ['size' => 8]);
+        }
+    }
+
+    if ($unplaced > 0 && in_array($reportType, ['osy_profile', 'monitoring'], true)) {
+        $body .= docx_p('* ' . $unplaced . ' record' . ($unplaced === 1 ? '' : 's') . ' with a missing or unrecognized barangay ' . ($unplaced === 1 ? 'is' : 'are') . ' included in the totals above, but not in the per-barangay table.', ['size' => 8]);
+    }
+
+    $body .= docx_p('', []);
+    $body .= docx_p('Generated ' . $generatedAt, ['size' => 8, 'align' => 'right']);
+
+    docx_response('youth_report_' . $reportType . '_' . date('Y-m-d') . '.docx', $body, $landscape);
+}
 
 function rpt_query_string(array $overrides = []): string
 {
@@ -336,7 +521,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     </div>
     <div class="rpt-actions">
       <button type="button" class="yr-btn yr-btn-outline" onclick="window.print()">🖶 Print</button>
-      <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(rpt_query_string(['download' => 'csv'])) ?>">⭳ Download CSV</a>
+      <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(rpt_query_string(['download' => 'docx'])) ?>">⭳ Download Word</a>
     </div>
   </div>
 
@@ -483,8 +668,6 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
         </tbody>
       </table>
     </div>
-
-    <p class="rpt-note">The paper Monitoring Tool also tracks Name of President, No. of Barangays with an Organized PYAP, Programs/Activities/Projects, and Budget &mdash; those are organizational records this system doesn't track per youth, so they're left out here.</p>
 
   <?php elseif ($reportType === 'osy_names'): ?>
 

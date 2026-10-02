@@ -260,9 +260,10 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
             </select>
 
             <select name="category">
-              <option value="">ISY / OSY</option>
+              <option value="">ISY / OSY / Graduated</option>
               <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
               <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
+              <option value="Graduated" <?= $filterCategory === 'Graduated' ? 'selected' : '' ?>>Graduated</option>
             </select>
 
             <select name="employment_status">
@@ -331,7 +332,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                     <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
                     <td class="yr-skills"><?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?></td>
                     <td class="yr-skills"><?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?></td>
-                    <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($r['category']) ?></span></td>
+                    <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : ($r['category'] === 'Graduated' ? 'blue' : 'gold') ?>"><?= htmlspecialchars($r['category']) ?></span></td>
                     <td><span class="pill <?= $r['employment_status'] === 'Employed' ? 'blue' : 'gold' ?>"><?= htmlspecialchars($r['employment_status']) ?></span></td>
                     <td><?= htmlspecialchars($r['mobile_number'] !== null && $r['mobile_number'] !== '' ? $r['mobile_number'] : '—') ?></td>
                     <td>
@@ -505,6 +506,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
             <option value="">Select…</option>
             <option value="ISY" <?= ($formValues['category'] ?? '') === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
             <option value="OSY" <?= ($formValues['category'] ?? '') === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
+            <option value="Graduated" <?= ($formValues['category'] ?? '') === 'Graduated' ? 'selected' : '' ?>>Graduated</option>
           </select>
         </label>
         <label>Employment status
