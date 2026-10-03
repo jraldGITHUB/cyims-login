@@ -74,8 +74,9 @@ switch ($action) {
         if (!$uuidOk($userId)) {
             accounts_back($tab, 'error', 'Invalid account.');
         }
-        if (strlen($password) < 8) {
-            accounts_back($tab, 'error', 'Password must be at least 8 characters.');
+        $minLen = $tab === 'youth' ? 6 : 8;
+        if (strlen($password) < $minLen) {
+            accounts_back($tab, 'error', 'Password must be at least ' . $minLen . ' characters.');
         }
         $fields = ['password' => $password];
         if ($tab === 'youth') {
@@ -102,6 +103,22 @@ switch ($action) {
         }
         accounts_log_activity($accessToken, 'Deleted staff account of ' . ($fullName !== '' ? $fullName : 'a staff member'), 'red');
         accounts_back('staff', 'ok', 'Account deleted.');
+
+    case 'youth_create':
+        $recordId = trim((string) ($_POST['record_id'] ?? ''));
+        $mobile = preg_replace('/\s+/', '', (string) ($_POST['mobile_number'] ?? ''));
+        if (!$uuidOk($recordId)) {
+            accounts_back('youth', 'error', 'Choose a youth record.');
+        }
+        if (strlen($password) < 6) {
+            accounts_back('youth', 'error', 'Password must be at least 6 characters.');
+        }
+        $r = accounts_create_youth($recordId, $mobile, $password);
+        if (!$r['ok']) {
+            accounts_back('youth', 'error', 'Could not create youth login: ' . $r['error']);
+        }
+        accounts_log_activity($accessToken, 'Created youth login for ' . $r['name'], 'green');
+        accounts_back('youth', 'ok', $r['name'] . ' can now sign in with ' . $mobile . '.');
 
     case 'youth_toggle':
         if (!$uuidOk($userId)) {

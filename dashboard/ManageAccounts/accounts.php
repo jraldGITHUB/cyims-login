@@ -30,6 +30,16 @@ if (!$profilesResult['ok'] && $loadError === null) {
     $loadError = $profilesResult['error'];
 }
 
+// Youth records still waiting for a login (only needed on the Youth tab).
+$unlinkedYouth = [];
+if ($tab === 'youth') {
+    $unlinkedResult = accounts_list_unlinked_youth();
+    $unlinkedYouth = $unlinkedResult['rows'];
+    if (!$unlinkedResult['ok'] && $loadError === null) {
+        $loadError = $unlinkedResult['error'];
+    }
+}
+
 // Staff = profiles rows, enriched with the login email / last sign-in.
 $staff = [];
 $staffIds = [];
@@ -111,6 +121,8 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
           <input class="acc-search" id="acc-search" type="search" placeholder="Search by name or <?= $tab === 'staff' ? 'email' : 'mobile' ?>" aria-label="Search accounts">
           <?php if ($tab === 'staff'): ?>
             <button class="acc-btn acc-btn-primary" type="button" onclick="document.getElementById('dlg-create').showModal()">Add staff account</button>
+          <?php else: ?>
+            <button class="acc-btn acc-btn-primary" type="button" onclick="document.getElementById('dlg-youth-create').showModal()">Add youth account</button>
           <?php endif; ?>
         </div>
 
@@ -151,7 +163,7 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
 
         <?php else: ?>
           <?php if (empty($youth)): ?>
-            <div class="empty-state"><p>No youth logins yet. They are created when you add a youth record.</p></div>
+            <div class="empty-state"><p>No youth logins yet. Use "Add youth account" to create one.</p></div>
           <?php else: ?>
             <div class="yr-table-scroll">
               <table class="yr-table" id="acc-table">
@@ -209,6 +221,43 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
             <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
             <button class="acc-btn acc-btn-primary" type="submit">Create account</button>
           </div>
+        </form>
+      </dialog>
+
+      <!-- Add youth login -->
+      <dialog class="acc-dialog" id="dlg-youth-create">
+        <form method="post" action="<?= $h(BASE_URL) ?>/dashboard/ManageAccounts/accounts_action.php">
+          <input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
+          <input type="hidden" name="action" value="youth_create">
+          <h2>Add youth account</h2>
+          <?php if (empty($unlinkedYouth)): ?>
+            <p>Every youth record already has a login. To add a new youth, create the record in Youth Records and the login is made automatically.</p>
+            <div class="acc-dialog-actions">
+              <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Close</button>
+              <a class="acc-btn acc-btn-primary" href="<?= $h(BASE_URL) ?>/dashboard/youth_records.php">Go to Youth Records</a>
+            </div>
+          <?php else: ?>
+            <label>Youth record
+              <select name="record_id" required>
+                <option value="">Choose a youth…</option>
+                <?php foreach ($unlinkedYouth as $u): ?>
+                  <option value="<?= $h((string) $u['id']) ?>"><?= $h((string) ($u['full_name'] ?? '')) ?></option>
+                <?php endforeach; ?>
+              </select>
+              <small><?= count($unlinkedYouth) ?> record(s) without a login.</small>
+            </label>
+            <label>Mobile number (used to sign in)
+              <input name="mobile_number" required inputmode="numeric" pattern="09[0-9]{9}" placeholder="09123456789">
+            </label>
+            <label>Starting password
+              <input name="password" type="text" minlength="6" required autocomplete="off">
+              <small>At least 6 characters. Your convention is the youth's last name. They'll be asked to change it on first sign-in.</small>
+            </label>
+            <div class="acc-dialog-actions">
+              <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
+              <button class="acc-btn acc-btn-primary" type="submit">Create login</button>
+            </div>
+          <?php endif; ?>
         </form>
       </dialog>
 

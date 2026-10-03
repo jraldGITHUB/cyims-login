@@ -164,3 +164,64 @@ function accounts_csrf_valid(?string $token): bool
         && !empty($_SESSION['accounts_csrf'])
         && hash_equals($_SESSION['accounts_csrf'], $token);
 }
+
+/**
+ * Youth records that do not have a login yet (auth_user_id is null).
+ *
+ * @return array{ok: bool, rows: array, error: ?string}
+ */
+function accounts_list_unlinked_youth(): array
+{
+    $r = supabase_admin_request(
+        'GET',
+        '/rest/v1/youth_records?select=id,full_name&auth_user_id=is.null&order=full_name.asc&limit=1000'
+    );
+    return supabase_select_shape($r);
+}
+
+/**
+ * Creates a youth login for an EXISTING youth record and links the two
+ * (youth_records.auth_user_id). An account with no linked record would
+ * only show "Your account isn't linked to a youth record yet" on the
+ * youth dashboard, so a record is required. Rolls the login back if the
+ * link fails.
+ *
+ * @return array{ok: bool, error: ?string, name: ?string}
+ */
+function accounts_create_youth(string $recordId, string $mobileNumber, string $password): array
+{
+    if (preg_match('/^09\d{9}$/', $mobileNumber) !== 1) {
+        return ['ok' => false, 'error' => 'Mobile number must look like 09123456789.', 'name' => null];
+    }
+
+    $rec = supabase_admin_request(
+        'GET',
+        '/rest/v1/youth_records?id=eq.' . urlencode($recordId) . '&select=id,full_name,auth_user_id&limit=1'
+    );
+    $row = $rec['ok'] && is_array($rec['data']) ? ($rec['data'][0] ?? null) : null;
+    if ($row === null) {
+        return ['ok' => false, 'error' => 'That youth record was not found.', 'name' => null];
+    }
+    if (!empty($row['auth_user_id'])) {
+        return ['ok' => false, 'error' => 'That youth already has a login.', 'name' => (string) $row['full_name']];
+    }
+
+    $name = (string) ($row['full_name'] ?? '');
+    $created = supabase_admin_create_youth_user($mobileNumber, $password, $name);
+    if (!$created['ok'] || empty($created['user_id'])) {
+        return ['ok' => false, 'error' => $created['error'] ?? 'Could not create the login.', 'name' => $name];
+    }
+
+    $link = supabase_admin_request(
+        'PATCH',
+        '/rest/v1/youth_records?id=eq.' . urlencode($recordId),
+        ['auth_user_id' => $created['user_id']],
+        ['Prefer: return=minimal']
+    );
+    if (!$link['ok']) {
+        supabase_admin_delete_user($created['user_id']);
+        return ['ok' => false, 'error' => 'Could not link the login to the record: ' . $link['error'], 'name' => $name];
+    }
+
+    return ['ok' => true, 'error' => null, 'name' => $name];
+}
