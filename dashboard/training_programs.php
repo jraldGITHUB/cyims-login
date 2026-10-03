@@ -38,20 +38,44 @@ if (!$allResult['ok']) {
     $connectionError = $allResult['error'];
 }
 
-// ---- Auto-complete overdue programs ----
-// If a program's end_date has passed and nobody manually set it to
-// Inactive, flip it to Completed automatically -- staff shouldn't have
-// to remember to come back and change the status by hand once a
-// program's run its course. Runs once per page load, before anything
-// renders, so the grid always reflects today's true state; updates are
-// written back to Supabase immediately and also applied to $allPrograms
-// in memory so this same render shows the corrected status without
-// needing a reload. Deliberately skips Inactive (an explicit "this
-// program is done/paused, leave it alone" signal from staff) and
-// anything already Completed (nothing to change).
+// ---- Auto-manage program status by date ----
+// Two background corrections, run once per page load before anything
+// renders, so the grid always reflects today's true lifecycle state
+// without staff needing to remember to flip the dropdown by hand:
+//
+//   1. Auto-activate: once a program's start_date has arrived and it's
+//      still sitting as Upcoming (and its end_date, if any, hasn't
+//      passed yet), flip it to Active. This was the missing half of
+//      this logic -- without it, an Upcoming program jumped straight to
+//      Completed the moment its end_date passed, never having shown as
+//      Active while it was actually running, which is also why staff
+//      had no clear "it's running, go enroll people" signal.
+//   2. Auto-complete: once a program's end_date has passed, flip it to
+//      Completed -- unchanged from before.
+//
+// Both write back to Supabase immediately and also update $allPrograms
+// in memory so this same render shows the corrected status without a
+// reload. Auto-complete still deliberately skips Inactive (an explicit
+// "this program is done/paused, leave it alone" signal from staff) and
+// anything already Completed. Failures on either step are silently
+// skipped on purpose -- this is a background correction of a cosmetic
+// status field, not something that should block the whole page or
+// surface an error banner over what's still perfectly viewable data.
 if ($allResult['ok']) {
     $today = date('Y-m-d');
     foreach ($allPrograms as &$p) {
+        if (
+            $p['status'] === 'Upcoming'
+            && !empty($p['start_date'])
+            && $p['start_date'] <= $today
+            && (empty($p['end_date']) || $p['end_date'] >= $today)
+        ) {
+            $autoActivateResult = supabase_update($accessToken, 'training_programs', $p['id'], ['status' => 'Active']);
+            if ($autoActivateResult['ok']) {
+                $p['status'] = 'Active';
+            }
+        }
+
         if (
             !empty($p['end_date'])
             && $p['end_date'] < $today
@@ -62,10 +86,6 @@ if ($allResult['ok']) {
             if ($autoCompleteResult['ok']) {
                 $p['status'] = 'Completed';
             }
-            // Failure here is silently skipped on purpose -- this is a
-            // background correction of a cosmetic status field, not
-            // something that should block the whole page or surface an
-            // error banner over what's still perfectly viewable data.
         }
     }
     unset($p);
@@ -222,6 +242,11 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         $slots = (int) $p['slots'];
         $pct = $slots > 0 ? min(100, round($enrolled / $slots * 100)) : 0;
         $implemented = $everEnrolled > 0;
+        // Once a program is Completed, there's no more "yet" left to wait
+        // for -- its enrollment window is over, so a never-enrolled
+        // Completed program should read as a flat "Not implemented"
+        // rather than implying enrollment could still happen.
+        $enrollmentWindowOver = ($p['status'] ?? '') === 'Completed';
         $statusKey = strtolower($p['status'] ?? '');
         $statusColor = $statusColors[$p['status']] ?? 'gray';
         $visual = program_visual($p['name']);
@@ -233,13 +258,13 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
             <?php if (!empty($p['focus_skill'])): ?>
               <span class="tp-focus-pill <?= htmlspecialchars($visual[1]) ?>"><?= htmlspecialchars($p['focus_skill']) ?></span>
             <?php endif; ?>
-            <span class="tp-impl-badge <?= $implemented ? 'is-yes' : 'is-no' ?>" title="<?= $implemented ? 'Youth have actually enrolled in this program' : 'No youth have enrolled in this program yet' ?>">
+            <span class="tp-impl-badge <?= $implemented ? 'is-yes' : 'is-no' ?>" title="<?= $implemented ? 'Youth have actually enrolled in this program' : ($enrollmentWindowOver ? 'This program ended with no youth ever enrolled' : 'No youth have enrolled in this program yet') ?>">
               <?php if ($implemented): ?>
                 <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M6.5 10.3l2.3 2.3 4.7-5"/></svg>
                 Implemented
               <?php else: ?>
                 <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5" stroke-dasharray="2.2 2.2"/></svg>
-                Not yet implemented
+                <?= $enrollmentWindowOver ? 'Not implemented' : 'Not yet implemented' ?>
               <?php endif; ?>
             </span>
           </div>
