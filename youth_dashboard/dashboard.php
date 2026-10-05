@@ -17,6 +17,16 @@ require_role(['youth']);
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $displayName = $_SESSION['user']['name'] ?? 'there';
 
+// CSRF token for the Join / Decline buttons, plus one-time flash messages
+// set by invitation_respond.php.
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$csrfToken = $_SESSION['csrf_token'];
+$flashError = $_SESSION['flash_error'] ?? null;
+$flashSuccess = $_SESSION['flash_success'] ?? null;
+unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+
 // ---- Load everything needed for this page in one round trip ----
 // Every path below is deliberately NOT filtered by youth_id in PHP --
 // see sql/youth_self_access.sql. RLS scopes each of these tables to
@@ -24,11 +34,16 @@ $displayName = $_SESSION['user']['name'] ?? 'there';
 // same query a staff member's token would run against all rows returns
 // only this youth's own data here. If that migration hasn't been run
 // yet, these will come back empty (fails safe, not open).
-[$youthRaw, $certsRaw, $historyRaw, $matchesRaw] = supabase_request_multi([
+//
+// Invitations come from get_my_invitations() (sql/training_invitations.sql),
+// a SECURITY DEFINER function that returns only THIS youth's pending
+// invitations already joined with program name/dates/slots -- so this page
+// doesn't depend on the youth being allowed to read training_programs.
+[$youthRaw, $historyRaw, $matchesRaw, $invRaw] = supabase_request_multi([
     ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests', 'headers' => ['Authorization: Bearer ' . $accessToken]],
-    ['method' => 'GET', 'path' => '/rest/v1/youth_certifications_summary?select=certifications', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/youth_training_history?select=completed_programs,dropped_programs,ongoing_programs', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/recommendation_log?select=program_name,match_percent,mode,created_at&order=match_percent.desc&limit=50', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_invitations', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
 ]);
 
 $youthResult = supabase_select_shape($youthRaw);
@@ -38,9 +53,6 @@ $loadError = !$youthResult['ok'] ? $youthResult['error'] : null;
 if ($youth === null && $loadError === null) {
     $loadError = 'Your account isn\'t linked to a youth record yet. Please contact your barangay MSWDO focal person.';
 }
-
-$certsResult = supabase_select_shape($certsRaw);
-$certifications = $certsResult['rows'][0]['certifications'] ?? [];
 
 $historyResult = supabase_select_shape($historyRaw);
 $historyRow = $historyResult['rows'][0] ?? [];
@@ -65,6 +77,11 @@ foreach ($matchesResult['rows'] ?? [] as $m) {
 }
 usort($bestByProgram, static fn($a, $b) => $b['match_percent'] <=> $a['match_percent']);
 
+// Pending invitations from MSWDO. A failed read just hides the panel;
+// it never blocks the rest of the dashboard.
+$invitationsResult = supabase_select_shape($invRaw);
+$invitations = ($invitationsResult['ok'] ?? false) ? ($invitationsResult['rows'] ?? []) : [];
+
 youth_header('My Dashboard', $displayName);
 ?>
 
@@ -74,6 +91,12 @@ youth_header('My Dashboard', $displayName);
   <p>Your profile, matched training programs, and status in one place.</p>
 </div>
 
+<?php if ($flashSuccess): ?>
+  <div class="flash flash-success" role="status"><?= htmlspecialchars($flashSuccess) ?></div>
+<?php endif; ?>
+<?php if ($flashError): ?>
+  <div class="flash flash-error" role="alert"><?= htmlspecialchars($flashError) ?></div>
+<?php endif; ?>
 <?php if ($loadError): ?>
   <div class="flash flash-error" role="alert"><?= htmlspecialchars($loadError) ?></div>
 <?php endif; ?>
@@ -121,8 +144,51 @@ youth_header('My Dashboard', $displayName);
       </div>
     </div>
 
-    <!-- Right column: matches, status, certifications -->
+    <!-- Right column: invitations, matches, status -->
     <div>
+
+      <?php if (!empty($invitations)): ?>
+      <!-- Shown only when MSWDO has invited this youth to a program. The
+           youth decides -- nothing enrolls them until they press Join. -->
+      <div class="yd-panel yd-invite-panel">
+        <p class="yd-panel-title">
+          Training invitations
+          <span class="yd-invite-count"><?= count($invitations) ?></span>
+        </p>
+        <p class="yd-panel-sub">MSWDO invited you to join the programs below. Would you like to join?</p>
+        <ul class="yd-invite-list">
+          <?php foreach ($invitations as $inv): ?>
+            <?php
+              $metaBits = [];
+              if (!empty($inv['start_date'])) {
+                  $metaBits[] = 'Starts ' . htmlspecialchars((string) $inv['start_date']);
+              }
+              if (!empty($inv['end_date'])) {
+                  $metaBits[] = 'Ends ' . htmlspecialchars((string) $inv['end_date']);
+              }
+              if ((int) ($inv['slots'] ?? 0) > 0) {
+                  $metaBits[] = (int) $inv['slots'] . ' slots';
+              }
+            ?>
+            <li class="yd-invite-item">
+              <div class="yd-invite-info">
+                <strong><?= htmlspecialchars((string) ($inv['program_name'] ?? 'Training program')) ?></strong>
+                <?php if (!empty($metaBits)): ?><span><?= implode(' · ', $metaBits) ?></span><?php endif; ?>
+              </div>
+              <form method="post" action="invitation_respond.php" class="yd-invite-actions">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                <input type="hidden" name="invitation_id" value="<?= htmlspecialchars((string) $inv['id']) ?>">
+                <input type="hidden" name="return_to" value="<?= htmlspecialchars((string) ($_SERVER['REQUEST_URI'] ?? '')) ?>">
+                <button type="submit" name="decision" value="accept" class="yd-invite-accept">Join</button>
+                <button type="submit" name="decision" value="decline" class="yd-invite-decline"
+                        onclick="return confirm('Decline this invitation?');">Decline</button>
+              </form>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      </div>
+      <?php endif; ?>
+
       <div class="yd-panel">
         <p class="yd-panel-title">Programs you've been matched to</p>
         <p class="yd-panel-sub">Based on your skills and interests, verified against your profile.</p>
@@ -169,22 +235,6 @@ youth_header('My Dashboard', $displayName);
             <?php endif; ?>
           </div>
         </div>
-      </div>
-
-      <div class="yd-panel">
-        <p class="yd-panel-title">Certifications</p>
-        <?php if (empty($certifications)): ?>
-          <p class="yd-empty">No certifications on file yet.</p>
-        <?php else: ?>
-          <div class="yd-cert-list">
-            <?php foreach ($certifications as $cert): ?>
-              <span class="yd-cert-chip">
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>
-                <?= htmlspecialchars($cert) ?>
-              </span>
-            <?php endforeach; ?>
-          </div>
-        <?php endif; ?>
       </div>
     </div>
 

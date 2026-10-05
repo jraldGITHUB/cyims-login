@@ -9,7 +9,9 @@ require_once __DIR__ . '/dashboard_layout.php';
 
 // Read-only for both roles as far as youth_records/training_programs go
 // -- this only writes to recommendation_log (an audit trail), never to
-// the actual records.
+// the actual records. The focal person's "Invite" button posts to
+// training_invitation_send.php, which creates an INVITATION the youth
+// answers from their own dashboard -- nothing here enrolls anyone.
 require_role(['focal_person', 'head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
@@ -46,6 +48,16 @@ $activeResultMode = $_SESSION['rec_active_mode'] ?? null;
 /**
  * Calls the Gemini API and returns the raw text response.
  *
+ * Gemini sometimes answers 503 ("model is experiencing high demand") or
+ * 500/502/504 for a few seconds at a time -- that's Google's side, not a
+ * bug here, and it usually clears on its own. So instead of failing on the
+ * first one, this makes up to 4 attempts: the main model twice, then (if
+ * GEMINI_FALLBACK_MODEL is defined in config/gemini.php) a backup model
+ * twice, pausing briefly between tries. Only after all of those fail does
+ * the user see an error -- and then a plain-English one.
+ *
+ * Network failures (timeout, DNS blip) are retried the same way.
+ *
  * @return array{ok: bool, text: string, error: ?string}
  */
 function gemini_generate(string $prompt): array
@@ -54,38 +66,55 @@ function gemini_generate(string $prompt): array
         return ['ok' => false, 'text' => '', 'error' => 'Gemini API key is not set. Edit config/gemini.php with your real key from https://aistudio.google.com/apikey.'];
     }
 
-    // The default php.ini max_execution_time (often 30s) can kill this
-    // request out from under curl before the timeout/retry below even gets
-    // a chance to finish -- push it out for just this call.
-    set_time_limit(90);
-
-    $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . GEMINI_MODEL . ':generateContent?key=' . urlencode(GEMINI_API_KEY);
+    // 4 attempts x up to 35s each, plus pauses -- the default php.ini
+    // max_execution_time (often 30s) would kill the request mid-retry.
+    set_time_limit(180);
 
     $body = json_encode([
         'contents' => [['parts' => [['text' => $prompt]]]],
         'generationConfig' => [
             'responseMimeType' => 'application/json',
             'temperature' => 0.1,
-            // Bounds generation length -- 30 short JSON objects fit comfortably
-            // under this, and capping it keeps a slow/rambling response from
-            // being what pushes a call past the timeout.
-            'maxOutputTokens' => 6144,
+            // Bounds generation length. Gemini 3.x Flash models "think" by
+            // default and thinking tokens count toward this cap, so 6144 could
+            // cut the JSON answer off mid-array. 30 short objects are small;
+            // this just leaves room for the model's thinking as well.
+            'maxOutputTokens' => 16384,
         ],
     ]);
 
-    // One retry on network-level failure (timeout, DNS blip, etc.) -- the
-    // free tier occasionally stalls on the first request; retrying once with
-    // a fresh connection resolves most of those without the user needing to
-    // click the button again themselves.
-    $response = false;
-    $status = 0;
-    $curlError = '';
-    for ($attempt = 1; $attempt <= 2; $attempt++) {
+    // Attempt plan: main model x2 then backup model x2 (if GEMINI_FALLBACK_MODEL
+    // is set), otherwise the main model x3. Overloads usually last minutes,
+    // not seconds, so the pauses between tries are deliberately longer.
+    $models = [GEMINI_MODEL, GEMINI_MODEL];
+    if (defined('GEMINI_FALLBACK_MODEL') && GEMINI_FALLBACK_MODEL !== '' && GEMINI_FALLBACK_MODEL !== GEMINI_MODEL) {
+        $models[] = GEMINI_FALLBACK_MODEL;
+        $models[] = GEMINI_FALLBACK_MODEL;
+    } else {
+        $models[] = GEMINI_MODEL;
+    }
+    $pauses = [0, 3, 6, 4]; // seconds to wait before attempt #1, #2, #3, #4
+    $lastModel = GEMINI_MODEL;
+
+    $retryableStatuses = [429, 500, 502, 503, 504];
+    $lastStatus = 0;
+    $lastMessage = '';
+    $lastCurlError = '';
+
+    foreach ($models as $attemptIndex => $model) {
+        if (($pauses[$attemptIndex] ?? 0) > 0) {
+            sleep($pauses[$attemptIndex]);
+        }
+        $lastModel = $model;
+
+        // Key goes in a header, not the URL, so it can't leak into web-server
+        // or proxy access logs.
+        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent';
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . GEMINI_API_KEY],
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => 35,
@@ -95,31 +124,44 @@ function gemini_generate(string $prompt): array
         $curlError = curl_error($ch);
         curl_close($ch);
 
-        if ($response !== false) {
-            break;
+        // Network-level failure (timeout etc.) -> try the next attempt.
+        if ($response === false) {
+            $lastCurlError = $curlError;
+            continue;
         }
+
+        $data = json_decode($response, true);
+        $lastStatus = $status;
+        $lastMessage = (string) ($data['error']['message'] ?? '');
+
+        // Busy / rate-limited -> try the next attempt (backup model next, if set).
+        if (in_array($status, $retryableStatuses, true)) {
+            continue;
+        }
+
+        // Any other error (bad key, bad request...) won't fix itself by retrying.
+        if ($status < 200 || $status >= 300) {
+            return ['ok' => false, 'text' => '', 'error' => $lastMessage !== '' ? $lastMessage : ('Gemini API returned HTTP ' . $status . '.')];
+        }
+
+        $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? '';
+        if ($text === '') {
+            return ['ok' => false, 'text' => '', 'error' => 'Gemini returned an empty response.'];
+        }
+
+        return ['ok' => true, 'text' => $text, 'error' => null];
     }
 
-    if ($response === false) {
-        return ['ok' => false, 'text' => '', 'error' => $curlError !== '' ? $curlError : 'Could not reach the Gemini API.'];
+    // Every attempt failed -- explain it in plain English.
+    if ($lastStatus === 429) {
+        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s rate limit was hit. Wait a minute and click Analyze again.'];
     }
-
-    $data = json_decode($response, true);
-
-    if ($status === 429) {
-        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s free-tier rate limit was hit. Wait a minute and try again.'];
+    if (in_array($lastStatus, [500, 502, 503, 504], true)) {
+        return ['ok' => false, 'text' => '', 'error' => 'Google\'s Gemini service returned a server error (HTTP ' . $lastStatus . ' on model ' . $lastModel . ': '
+            . ($lastMessage !== '' ? $lastMessage : 'no details given')
+            . '). This is on Google\'s side and usually clears within a few minutes. The system already retried automatically -- wait a moment and click Analyze Recommended Programs again.'];
     }
-    if ($status < 200 || $status >= 300) {
-        $msg = $data['error']['message'] ?? ('Gemini API returned HTTP ' . $status . '.');
-        return ['ok' => false, 'text' => '', 'error' => (string) $msg];
-    }
-
-    $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? '';
-    if ($text === '') {
-        return ['ok' => false, 'text' => '', 'error' => 'Gemini returned an empty response.'];
-    }
-
-    return ['ok' => true, 'text' => $text, 'error' => null];
+    return ['ok' => false, 'text' => '', 'error' => $lastCurlError !== '' ? $lastCurlError : 'Could not reach the Gemini API.'];
 }
 
 /** Two-letter initials for an avatar circle, e.g. "Kevin Alvarado" -> "KA". */
@@ -304,6 +346,37 @@ function program_visual(string $name): array
     return ['🎓', 'tone-blue'];
 }
 
+/**
+ * Six-tier staff priority ranking, used to break ties in match_percent
+ * when ordering recommended participants (and shown on each card so the
+ * ordering isn't a black box). Mirrors the program's own priority table
+ * exactly:
+ *   OSY + Unemployed        -> Very High
+ *   OSY + Employed          -> High
+ *   ISY + Unemployed        -> Moderate
+ *   ISY + Employed          -> Low
+ *   Graduated + Unemployed  -> Very Low
+ *   Graduated + Employed    -> Minimal
+ * A category outside these three (blank, a typo, a future value) sorts
+ * last -- after Minimal -- so a data gap never silently outranks a real
+ * classification. Lower rank = higher priority.
+ */
+function priority_tier(string $category, bool $isUnemployed): array
+{
+    $tiers = [
+        'OSY' => ['Very High', 'High'],
+        'ISY' => ['Moderate', 'Low'],
+        'Graduated' => ['Very Low', 'Minimal'],
+    ];
+    $order = array_keys($tiers);
+    $idx = array_search($category, $order, true);
+    if ($idx === false) {
+        return ['rank' => 99, 'label' => 'Unranked'];
+    }
+    $rank = $idx * 2 + ($isUnemployed ? 0 : 1);
+    return ['rank' => $rank, 'label' => $tiers[$category][$isUnemployed ? 0 : 1]];
+}
+
 /** Small helper for building pagination/sort/filter links on the demand list. */
 function rec_query_string(array $params): string
 {
@@ -361,19 +434,22 @@ if (isset($_SESSION['rec_flash_error'])) {
 }
 
 // ---- Load everything needed for both the analytics panel and the AI matcher ----
-// These 6 reads are all independent of each other (none depends on
+// These 5 reads are all independent of each other (none depends on
 // another's result), so instead of waiting for each HTTP round trip to
 // finish before starting the next one, fire them all at once and wait
 // for the slowest -- same tables, same columns, same filters, same
 // result shapes as before, just not queued sequentially. See
 // supabase_request_multi() in includes/supabase_client.php.
-[$youthListRaw, $programsListRaw, $certsRaw, $historyRaw, $successRaw, $statsRaw] = supabase_request_multi([
-    ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests&order=full_name.asc&limit=1000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+//
+// training_invitations (pending only) lets each candidate card show
+// "Invitation pending" instead of an Invite button that would just bounce
+// off the one-pending-invite-per-youth rule.
+[$youthListRaw, $programsListRaw, $historyRaw, $statsRaw, $invRaw] = supabase_request_multi([
+    ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id&order=full_name.asc&limit=1000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/training_programs?select=id,name,status,slots,start_date&order=name.asc', 'headers' => ['Authorization: Bearer ' . $accessToken]],
-    ['method' => 'GET', 'path' => '/rest/v1/youth_certifications_summary?select=youth_id,certifications', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/youth_training_history?select=youth_id,completed_programs,dropped_programs,ongoing_programs', 'headers' => ['Authorization: Bearer ' . $accessToken]],
-    ['method' => 'GET', 'path' => '/rest/v1/training_participation_summary?select=*', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'POST', 'path' => '/rest/v1/rpc/get_dashboard_stats', 'headers' => ['Authorization: Bearer ' . $accessToken], 'body' => []],
+    ['method' => 'GET', 'path' => '/rest/v1/training_invitations?select=program_id,youth_id&status=eq.pending', 'headers' => ['Authorization: Bearer ' . $accessToken]],
 ]);
 
 $youthListResult = supabase_select_shape($youthListRaw);
@@ -388,35 +464,43 @@ if (!$programsListResult['ok'] && $connectionError === null) {
     $connectionError = $programsListResult['error'];
 }
 
-// Certifications + training history, merged into $youthList by id. These
-// come from the summary views in sql/certifications_and_training_history.sql
-// -- pre-aggregated server-side so this is one lightweight call each,
-// not N+1 queries per youth. (Fetched in the concurrent batch above.)
-$certsResult = supabase_select_shape($certsRaw);
+// Youth with a login account = youth_records.auth_user_id is set (the same
+// link current_youth_id() uses). Read from the youth list itself, so there's
+// no extra request and nothing role-dependent that could silently return
+// nothing. Youth without one get a disabled Invite button with a hover
+// message, never a missing button.
+$accountYouthIds = [];
+foreach ($youthList as $acc) {
+    if (!empty($acc['auth_user_id'])) {
+        $accountYouthIds[(string) $acc['id']] = true;
+    }
+}
+
+// Pending invitations, keyed "programId|youthId" for O(1) lookups in the
+// per-candidate cards below. A failed/missing read just means no card
+// shows "Invitation pending" -- the server still refuses a duplicate.
+$invResult = supabase_select_shape($invRaw);
+$pendingInvites = [];
+foreach ($invResult['rows'] ?? [] as $invRow) {
+    $pendingInvites[$invRow['program_id'] . '|' . $invRow['youth_id']] = true;
+}
+
+// Training history, merged into $youthList by id. This comes from the
+// summary view in sql/certifications_and_training_history.sql --
+// pre-aggregated server-side so this is one lightweight call, not N+1
+// queries per youth. (Fetched in the concurrent batch above.)
 $historyResult = supabase_select_shape($historyRaw);
 
-$certsById = [];
-foreach ($certsResult['rows'] ?? [] as $row) {
-    $certsById[$row['youth_id']] = $row['certifications'] ?? [];
-}
 $historyById = [];
 foreach ($historyResult['rows'] ?? [] as $row) {
     $historyById[$row['youth_id']] = $row;
 }
 foreach ($youthList as &$y) {
-    $y['certifications'] = $certsById[$y['id']] ?? [];
     $y['completed_programs'] = $historyById[$y['id']]['completed_programs'] ?? [];
     $y['dropped_programs'] = $historyById[$y['id']]['dropped_programs'] ?? [];
     $y['ongoing_programs'] = $historyById[$y['id']]['ongoing_programs'] ?? [];
 }
 unset($y);
-
-// Program success rates (real completion/employment-outcome data).
-$successResult = supabase_select_shape($successRaw);
-$successByProgram = [];
-foreach ($successResult['rows'] ?? [] as $row) {
-    $successByProgram[$row['program_name']] = $row;
-}
 
 // Baseline population stats (reuses the same RPC the main Dashboard uses).
 $statsResult = supabase_dashboard_stats_from_rpc_result($statsRaw);
@@ -520,7 +604,6 @@ foreach ($programsForRanking as $p) {
         }
     }
     arsort($matchedWordFreq);
-    $success = $successByProgram[$p['name']] ?? null;
     $programRanking[] = [
         'id' => $p['id'],
         'name' => $p['name'],
@@ -529,8 +612,6 @@ foreach ($programsForRanking as $p) {
         'start_date' => $p['start_date'] ?? null,
         'qualified_count' => $qualifiedCount,
         'osy_qualified' => $osyQualified,
-        'completion_rate' => $success['completion_rate_pct'] ?? null,
-        'total_employed_after' => $success['total_employed_after'] ?? null,
         'matched_words' => array_keys($matchedWordFreq),
     ];
 }
@@ -604,12 +685,11 @@ if ($runAnalysis) {
                 $y = $c['youth'];
                 $youthById[$y['id']] = $y;
                 $lines[] = sprintf(
-                    '- program: %s (status: %s) | youth_id: %s | %s | age %d | %s | %s | %s | employment: %s | skills: %s | interests: %s | certifications: %s | completed: %s',
+                    '- program: %s (status: %s) | youth_id: %s | %s | age %d | %s | %s | %s | employment: %s | skills: %s | interests: %s | completed: %s',
                     $p['name'], $p['status'] ?? 'Upcoming', $y['id'], $y['full_name'], (int) $y['age'], $y['sex'] ?? '', $y['category'] ?? '', $y['barangay'] ?? '',
                     $y['employment_status'] ?? '',
                     ($y['skills'] ?? '') !== '' ? $y['skills'] : 'none',
                     ($y['interests'] ?? '') !== '' ? $y['interests'] : 'none',
-                    !empty($y['certifications']) ? implode('; ', $y['certifications']) : 'none',
                     !empty($y['completed_programs']) ? implode('; ', $y['completed_programs']) : 'none'
                 );
             }
@@ -633,8 +713,8 @@ if ($runAnalysis) {
                 . "in the data below, even ones not listed here.\n\n"
                 . "Ranking rules:\n"
                 . "- Only include a pairing if there is a genuine, real-world connection you could defend "
-                . "to a caseworker in one concrete sentence. If a candidate's skills, interests, and "
-                . "certifications have NO meaningful connection to a program, leave that pairing out of "
+                . "to a caseworker in one concrete sentence. If a candidate's skills and interests "
+                . "have NO meaningful connection to a program, leave that pairing out of "
                 . "the results entirely -- do not invent, stretch, or force a tenuous link just to give "
                 . "them a score. It is normal, and expected, for most candidates in the pool below to have "
                 . "zero genuine matches and be excluded from the result entirely.\n"
@@ -662,7 +742,6 @@ if ($runAnalysis) {
                 . "\"matched_skills\" (exact substrings verbatim from that youth's skills field that are "
                 . "relevant -- include conceptually related skills even if words differ),\n"
                 . "\"matched_interests\" (exact substrings verbatim from that youth's interests; empty if none),\n"
-                . "\"matched_certifications\" (exact certification names verbatim; empty if none),\n"
                 . "\"category_relevant\" (true only if OSY/ISY classification meaningfully affects the fit),\n"
                 . "\"employment_relevant\" (true only if employment status meaningfully affects the fit),\n"
                 . "\"explanation\" (ONE sentence for a caseworker explaining the semantic connection -- "
@@ -694,7 +773,6 @@ if ($runAnalysis) {
                     $programName = (string) $entry['program_name'];
                     $skillsText = (string) ($y['skills'] ?? '');
                     $interestsText = (string) ($y['interests'] ?? '');
-                    $realCerts = $y['certifications'] ?? [];
 
                     // Cross-check every claim against the real record before trusting
                     // it -- same verification discipline as before, it just now backs
@@ -719,7 +797,7 @@ if ($runAnalysis) {
                     }
 
                     // Require a genuine, verified skill or interest connection --
-                    // certifications, OSY category, or employment status alone are
+                    // OSY category or employment status alone are
                     // not a skills match and shouldn't get someone recommended.
                     // Semantic matches still count (e.g. "cooking" for a food
                     // processing program), as long as the claimed skill/interest is
@@ -728,12 +806,6 @@ if ($runAnalysis) {
                         continue;
                     }
 
-                    foreach ((array) ($entry['matched_certifications'] ?? []) as $claim) {
-                        $claim = trim((string) $claim);
-                        if ($claim !== '' && in_array($claim, $realCerts, true)) {
-                            $verifiedFacts[] = 'the "' . $claim . '" certification';
-                        }
-                    }
                     if (!empty($entry['category_relevant'])) {
                         $verifiedFacts[] = 'their ' . $y['category'] . ' classification';
                     }
@@ -755,6 +827,7 @@ if ($runAnalysis) {
                     // regardless of OSY/ISY classification.
                     $isUnemployed = strcasecmp(trim($employmentStatus), 'Employed') !== 0;
                     $isOsy = ($y['category'] ?? '') === 'OSY';
+                    $category = (string) ($y['category'] ?? '');
 
                     // Deterministic priority boost on top of Gemini's semantic score.
                     // The prompt only asks the model to "prioritize... when relevant,"
@@ -770,6 +843,13 @@ if ($runAnalysis) {
                         $explanation .= ' (Priority-boosted +' . $priorityBoost . '% for ' . $boostReason . '.)';
                     }
 
+                    // Six-tier priority (see priority_tier() above) -- used below to
+                    // break ties when two candidates land on the exact same
+                    // match_percent, and shown on each card so staff can see WHY
+                    // one candidate outranks another at the same percentage instead
+                    // of it looking arbitrary.
+                    $tier = priority_tier($category, $isUnemployed);
+
                     $recommendations[] = [
                         'label' => $y['full_name'],
                         'program' => $programName,
@@ -780,6 +860,9 @@ if ($runAnalysis) {
                         'initials' => initials($y['full_name']),
                         'is_osy' => $isOsy,
                         'is_unemployed' => $isUnemployed,
+                        'category' => $category,
+                        'priority_rank' => $tier['rank'],
+                        'priority_label' => $tier['label'],
                         'skills' => $skillsText,
                         'age' => (int) $y['age'],
                         'barangay' => $y['barangay'] ?? '—',
@@ -787,21 +870,18 @@ if ($runAnalysis) {
                         'youth_id' => $y['id'],
                     ];
                 }
-                // Rank by match first, then break ties in favor of OSY --
-                // "prioritize OSY while still considering skills," as a
-                // transparent, deterministic tie-break rather than letting
-                // the model silently decide it.
+                // Rank by match_percent first; ties are broken by the six-tier
+                // priority table (priority_tier()) instead of the old two-flag
+                // (is_osy, is_unemployed) comparison -- that only distinguished 4
+                // combinations and silently treated a "Graduated" youth the same
+                // as ISY. priority_rank is a single, total ordering across all six
+                // tiers (plus a last-place fallback for anything unrecognized), so
+                // every tie now resolves the same, deterministic way.
                 usort($recommendations, static function ($a, $b) {
                     if ($a['match_percent'] !== $b['match_percent']) {
                         return $b['match_percent'] <=> $a['match_percent'];
                     }
-                    if ($a['is_osy'] !== $b['is_osy']) {
-                        return $b['is_osy'] <=> $a['is_osy'];
-                    }
-                    // Unemployed candidates (including unemployed ISY) are
-                    // prioritized over employed ones when everything else ties --
-                    // these programs exist to help people without steady income.
-                    return $b['is_unemployed'] <=> $a['is_unemployed'];
+                    return $a['priority_rank'] <=> $b['priority_rank'];
                 });
 
                 // Batch the audit-log insert into ONE request instead of one HTTP
@@ -1004,7 +1084,17 @@ $pagedPrograms = array_slice($programRanking, ($currentPage - 1) * $perPage, $pe
 $ageBucketLabels = ['15-17', '18-20', '21-24', '25-30', '31+'];
 $ageBuckets = array_fill_keys($ageBucketLabels, 0);
 if ($recommendations !== null) {
+    // $recommendations has one row per youth-PROGRAM pair, so a youth who fits
+    // three programs appears three times. This chart is about people, so each
+    // youth is counted ONCE, in their age bracket (the bar totals now add up to
+    // the number of distinct recommended youth, not the number of pairings).
+    $countedYouthIds = [];
     foreach ($recommendations as $rec) {
+        $yid = (string) ($rec['youth_id'] ?? '');
+        if ($yid === '' || isset($countedYouthIds[$yid]) || !isset($rec['age'])) {
+            continue;
+        }
+        $countedYouthIds[$yid] = true;
         $ageBuckets[age_bucket((int) $rec['age'])]++;
     }
 }
@@ -1296,6 +1386,13 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               $rowDetailRecs = $recommendations !== null ? filter_recommendations_for_program($recommendations, $row['name'], $filteredYouthIds) : null;
               $rowDetailPanelId = 'rec-details-panel-' . (string) $row['id'];
               $rowCanEnroll = in_array($row['status'] ?? '', ['Active', 'Upcoming'], true);
+              // How many of this program's recommended candidates to show
+              // before folding the rest behind "See more" -- capped to the
+              // program's own slot count, since that's the real-world limit
+              // on how many of them can actually be enrolled. A program with
+              // no slots configured (0) shows everyone; nothing to cap against.
+              $rowSlotCap = $row['slots'] > 0 ? $row['slots'] : ($rowDetailRecs !== null ? count($rowDetailRecs) : 0);
+              $rowExtraPanelId = 'rec-extra-panel-' . (string) $row['id'];
             ?>
             <div class="rec-program-row">
               <span class="rec-program-rank"><?= $globalRank ?></span>
@@ -1349,18 +1446,31 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                 </div>
               <?php else: ?>
                 <div class="rec-history-panel" style="margin-top:0; background:var(--white);">
-                  <p class="panel-sub" style="margin:0 0 0.75rem;"><?= count($rowDetailRecs) ?> recommended participant<?= count($rowDetailRecs) === 1 ? '' : 's' ?>, ranked strongest match first.</p>
+                  <p class="panel-sub" style="margin:0 0 0.75rem;">
+                    <?= count($rowDetailRecs) ?> recommended participant<?= count($rowDetailRecs) === 1 ? '' : 's' ?>, ranked strongest match first<?php if ($row['slots'] > 0 && count($rowDetailRecs) > $rowSlotCap): ?> — top <?= $rowSlotCap ?> shown to match this program's <?= $rowSlotCap ?> slot<?= $rowSlotCap === 1 ? '' : 's' ?><?php endif; ?>.
+                  </p>
                   <?php foreach ($rowDetailRecs as $di => $rec): ?>
+                    <?php if ($di === $rowSlotCap): ?>
+                      <button type="button" class="rec-history-btn-sm rec-see-more-btn" data-toggle-panel="<?= htmlspecialchars($rowExtraPanelId) ?>" aria-expanded="false">
+                        See <?= count($rowDetailRecs) - $rowSlotCap ?> more beyond this program's <?= $rowSlotCap ?> slot<?= $rowSlotCap === 1 ? '' : 's' ?>
+                        <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 5 5-5"/></svg>
+                      </button>
+                      <div id="<?= htmlspecialchars($rowExtraPanelId) ?>" hidden>
+                    <?php endif; ?>
                     <div class="rec-result-card" style="<?= $di === count($rowDetailRecs) - 1 ? 'margin-bottom:0;' : '' ?>">
                       <div class="rec-result-head">
                         <span class="rec-rank">#<?= $di + 1 ?></span>
                         <div class="rec-result-title">
                           <strong>
                             <?= htmlspecialchars($rec['label']) ?>
-                            <?php if ($rec['is_osy']): ?><span class="pill gold" style="margin-left:0.4rem;">OSY</span><?php endif; ?>
+                            <?php $recCategory = (string) ($rec['category'] ?? ''); ?>
+                            <?php if ($recCategory !== ''): ?>
+                              <?php $categoryPillColor = ['OSY' => 'gold', 'ISY' => 'blue', 'Graduated' => 'green'][$recCategory] ?? 'gray'; ?>
+                              <span class="pill <?= $categoryPillColor ?>" style="margin-left:0.4rem;"><?= htmlspecialchars($recCategory) ?></span>
+                            <?php endif; ?>
                             <?php if ($rec['is_unemployed']): ?><span class="pill blue" style="margin-left:0.4rem;">Unemployed</span><?php endif; ?>
                           </strong>
-                          <span><?= htmlspecialchars($rec['meta']) ?></span>
+                          <span><?= htmlspecialchars($rec['meta']) ?><?php if (!empty($rec['priority_label'])): ?> · Priority: <?= htmlspecialchars($rec['priority_label']) ?><?php endif; ?></span>
                         </div>
                         <div class="rec-result-score">
                           <span class="rec-match-percent"><?= (int) $rec['match_percent'] ?>%</span>
@@ -1373,33 +1483,50 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                         </details>
                       <?php endif; ?>
                       <?php if ($isFocal): ?>
-                        <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php">
-                          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-                          <input type="hidden" name="program_id" value="<?= htmlspecialchars((string) $row['id']) ?>">
-                          <input type="hidden" name="youth_id" value="<?= htmlspecialchars($rec['youth_id']) ?>">
-                          <input type="hidden" name="status" value="ongoing">
-                          <!-- Enrolling here now lands the focal person on this
-                               program's own Manage Participants page instead of
-                               back on Recommendations -- that's where the newly
-                               enrolled youth (and the rest of the AI-recommended
-                               candidates for this program) actually live. -->
-                          <input type="hidden" name="redirect_to" value="<?= htmlspecialchars('/dashboard/training_participants.php?program_id=' . urlencode((string) $row['id'])) ?>">
-                          <?php if ($rowCanEnroll): ?>
-                            <button type="submit" class="rec-enroll-btn">+ Enroll in this program</button>
-                          <?php else: ?>
-                            <!-- A disabled <button> doesn't reliably fire native title
-                                 tooltips on hover in most browsers, so the message is
-                                 attached to a wrapping span instead (see .rec-enroll-tip
-                                 in the CSS) -- same disabled state, just an actually
-                                 visible reason why. -->
-                            <span class="rec-enroll-tip" data-tooltip="This program is not currently Active or Upcoming">
-                              <button type="submit" class="rec-enroll-btn" disabled>+ Enroll in this program</button>
-                            </span>
-                          <?php endif; ?>
-                        </form>
+                        <?php if (isset($pendingInvites[(string) $row['id'] . '|' . (string) $rec['youth_id']])): ?>
+                          <!-- Already invited -- the youth hasn't answered yet. -->
+                          <span class="pill gold" style="margin-top:0.9rem; display:inline-block;" title="Waiting for the youth to accept or decline from their dashboard">&#9993; Invitation pending</span>
+                        <?php else: ?>
+                          <?php
+                            // The Invite button is always shown. If it can't be used it is
+                            // disabled and the hover message says why: no account, program
+                            // not Active/Upcoming, or both.
+                            $inviteReasons = [];
+                            if (!isset($accountYouthIds[(string) $rec['youth_id']])) {
+                                $inviteReasons[] = 'No account yet';
+                            }
+                            if (!$rowCanEnroll) {
+                                $inviteReasons[] = 'This program is not currently Active or Upcoming';
+                            }
+                          ?>
+                          <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_invitation_send.php">
+                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                            <input type="hidden" name="program_id" value="<?= htmlspecialchars((string) $row['id']) ?>">
+                            <input type="hidden" name="youth_id" value="<?= htmlspecialchars($rec['youth_id']) ?>">
+                            <!-- After sending, land on this program's own Manage
+                                 Participants page -- it shows the flash message and
+                                 marks this youth as "Invited" there. The youth is
+                                 only enrolled once THEY accept from their dashboard. -->
+                            <input type="hidden" name="redirect_to" value="<?= htmlspecialchars('/dashboard/training_participants.php?program_id=' . urlencode((string) $row['id'])) ?>">
+                            <?php if (empty($inviteReasons)): ?>
+                              <button type="submit" class="rec-enroll-btn">&#9993; Invite to this program</button>
+                            <?php else: ?>
+                              <!-- A disabled <button> doesn't reliably fire native title
+                                   tooltips on hover in most browsers, so the message is
+                                   attached to a wrapping span instead (see .rec-enroll-tip
+                                   in the CSS). -->
+                              <span class="rec-enroll-tip" data-tooltip="<?= htmlspecialchars(implode(' · ', $inviteReasons)) ?>" tabindex="0">
+                                <button type="submit" class="rec-enroll-btn" disabled>&#9993; Invite to this program</button>
+                              </span>
+                            <?php endif; ?>
+                          </form>
+                        <?php endif; ?>
                       <?php endif; ?>
                     </div>
                   <?php endforeach; ?>
+                  <?php if ($row['slots'] > 0 && count($rowDetailRecs) > $rowSlotCap): ?>
+                    </div> <!-- close #<?= htmlspecialchars($rowExtraPanelId) ?> -->
+                  <?php endif; ?>
                 </div>
               <?php endif; ?>
             </div>
@@ -1511,7 +1638,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <span class="rec-tip-icon">💡</span>
       <div>
         <p class="rec-tip-title">Tip</p>
-        <p class="rec-tip-body">Programs with higher demand have more interested youth and better chances of a strong turnout once enrollment opens.</p>
+        <p class="rec-tip-body">Programs with higher demand have more interested youth and better chances of a strong turnout once enrollment opens. Invited youth confirm from their own dashboard.</p>
       </div>
     </div>
   </div>

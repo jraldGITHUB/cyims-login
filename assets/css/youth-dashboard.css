@@ -25,7 +25,7 @@
   --blue-100: #fbefc4;   /* light accent bg for badges */
 
   --gold-500: #e3b23c;   /* focus-ring accent, a touch brighter for visibility */
-  --gold-600: #b38600;   /* gold badge / certification text */
+  --gold-600: #b38600;   /* gold badge text */
 
   --success: #2f6b46;    /* unchanged -- green stays green for clarity */
   --success-bg: #eaf5ec;
@@ -368,6 +368,119 @@
   outline-offset: 2px;
 }
 
+/* ---------- Training invitations (from MSWDO) ----------
+   Highlighted panel at the top of the right column so a new invitation
+   is the first thing a youth sees. Join = green (same "positive action"
+   color used for enrolling on the staff side), Decline = quiet outline
+   that turns red on hover. */
+
+.yd-invite-panel {
+  border-color: var(--gold-500);
+  background: #fffdf3;
+}
+
+.yd-invite-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 0.35rem;
+  margin-left: 0.35rem;
+  border-radius: 20px;
+  background: var(--gold-500);
+  color: var(--white);
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+
+.yd-invite-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.yd-invite-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+}
+
+.yd-invite-info {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.yd-invite-info strong {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--ink-900);
+}
+
+.yd-invite-info span {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+}
+
+.yd-invite-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.yd-invite-accept,
+.yd-invite-decline {
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.yd-invite-accept {
+  background: var(--success);
+  color: var(--white);
+  border: 1px solid var(--success);
+}
+
+.yd-invite-accept:hover {
+  background: #265a3b;
+  border-color: #265a3b;
+}
+
+.yd-invite-decline {
+  background: var(--white);
+  color: var(--ink-500);
+  border: 1px solid var(--line);
+}
+
+.yd-invite-decline:hover {
+  border-color: var(--red-700);
+  color: var(--red-700);
+  background: var(--red-50);
+}
+
+.yd-invite-accept:focus-visible,
+.yd-invite-decline:focus-visible {
+  outline: 3px solid var(--gold-500);
+  outline-offset: 2px;
+}
+
 /* ---------- Matched programs ---------- */
 
 .yd-match-list {
@@ -445,27 +558,6 @@
   padding: 0.45rem 0.65rem;
 }
 
-/* ---------- Certifications ---------- */
-
-.yd-cert-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.yd-cert-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--gold-600);
-  background: #fff8e0;
-  border: 1px solid rgba(179, 134, 0, 0.3);
-  padding: 0.35rem 0.75rem;
-  border-radius: 20px;
-}
-
 /* ---------- Empty states ---------- */
 
 .yd-empty {
@@ -508,5 +600,19 @@
 
   .yd-info-list .value {
     text-align: left;
+  }
+
+  .yd-invite-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .yd-invite-actions {
+    width: 100%;
+  }
+
+  .yd-invite-accept,
+  .yd-invite-decline {
+    flex: 1;
   }
 }

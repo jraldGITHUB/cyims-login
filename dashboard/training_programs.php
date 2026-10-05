@@ -50,17 +50,22 @@ if (!$allResult['ok']) {
 //      Completed the moment its end_date passed, never having shown as
 //      Active while it was actually running, which is also why staff
 //      had no clear "it's running, go enroll people" signal.
+//      Inactive is intentionally NOT included here: Inactive now means
+//      "no schedule at all" (the Add/Edit form below no longer lets an
+//      Inactive program carry a start_date/end_date), so an Inactive
+//      program simply never has the dates needed to match this
+//      condition in the first place -- it's structurally excluded
+//      rather than needing an explicit status check.
 //   2. Auto-complete: once a program's end_date has passed, flip it to
-//      Completed -- unchanged from before.
+//      Completed -- unchanged from before. Still skips Inactive and
+//      Completed; same belt-and-suspenders reasoning.
 //
 // Both write back to Supabase immediately and also update $allPrograms
 // in memory so this same render shows the corrected status without a
-// reload. Auto-complete still deliberately skips Inactive (an explicit
-// "this program is done/paused, leave it alone" signal from staff) and
-// anything already Completed. Failures on either step are silently
-// skipped on purpose -- this is a background correction of a cosmetic
-// status field, not something that should block the whole page or
-// surface an error banner over what's still perfectly viewable data.
+// reload. Failures on either step are silently skipped on purpose --
+// this is a background correction of a cosmetic status field, not
+// something that should block the whole page or surface an error
+// banner over what's still perfectly viewable data.
 if ($allResult['ok']) {
     $today = date('Y-m-d');
     foreach ($allPrograms as &$p) {
@@ -242,11 +247,6 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         $slots = (int) $p['slots'];
         $pct = $slots > 0 ? min(100, round($enrolled / $slots * 100)) : 0;
         $implemented = $everEnrolled > 0;
-        // Once a program is Completed, there's no more "yet" left to wait
-        // for -- its enrollment window is over, so a never-enrolled
-        // Completed program should read as a flat "Not implemented"
-        // rather than implying enrollment could still happen.
-        $enrollmentWindowOver = ($p['status'] ?? '') === 'Completed';
         $statusKey = strtolower($p['status'] ?? '');
         $statusColor = $statusColors[$p['status']] ?? 'gray';
         $visual = program_visual($p['name']);
@@ -258,15 +258,17 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
             <?php if (!empty($p['focus_skill'])): ?>
               <span class="tp-focus-pill <?= htmlspecialchars($visual[1]) ?>"><?= htmlspecialchars($p['focus_skill']) ?></span>
             <?php endif; ?>
-            <span class="tp-impl-badge <?= $implemented ? 'is-yes' : 'is-no' ?>" title="<?= $implemented ? 'Youth have actually enrolled in this program' : ($enrollmentWindowOver ? 'This program ended with no youth ever enrolled' : 'No youth have enrolled in this program yet') ?>">
-              <?php if ($implemented): ?>
-                <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M6.5 10.3l2.3 2.3 4.7-5"/></svg>
-                Implemented
-              <?php else: ?>
-                <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5" stroke-dasharray="2.2 2.2"/></svg>
-                <?= $enrollmentWindowOver ? 'Not implemented' : 'Not yet implemented' ?>
-              <?php endif; ?>
-            </span>
+            <?php if (($p['status'] ?? '') !== 'Completed'): ?>
+              <span class="tp-impl-badge <?= $implemented ? 'is-yes' : 'is-no' ?>" title="<?= $implemented ? 'Youth have actually enrolled in this program' : 'No youth have enrolled in this program yet' ?>">
+                <?php if ($implemented): ?>
+                  <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M6.5 10.3l2.3 2.3 4.7-5"/></svg>
+                  Implemented
+                <?php else: ?>
+                  <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5" stroke-dasharray="2.2 2.2"/></svg>
+                  Not yet implemented
+                <?php endif; ?>
+              </span>
+            <?php endif; ?>
           </div>
           <?php if ($isFocal): ?>
             <div class="tp-card-actions">
@@ -350,7 +352,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         <label>Start date<input type="date" name="start_date" id="tp-start-date" value="<?= htmlspecialchars((string) ($formValues['start_date'] ?? '')) ?>"></label>
         <label>End date<input type="date" name="end_date" id="tp-end-date" value="<?= htmlspecialchars((string) ($formValues['end_date'] ?? '')) ?>"></label>
       </div>
-      <p class="tp-dates-hint" id="tp-dates-hint" hidden>Start and end date are required for a program marked Active or Upcoming.</p>
+      <p class="tp-dates-hint" id="tp-dates-hint" hidden></p>
 
       <div class="yr-form-row"><label>Location<input type="text" name="location" value="<?= htmlspecialchars((string) ($formValues['location'] ?? '')) ?>"></label></div>
 
@@ -365,14 +367,17 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 </div>
 
 <script>
-// Active/Upcoming programs need a start and end date -- Completed/Inactive
-// don't (a completed program's dates are historical record, an inactive
-// one may not have a schedule yet). This is UX-side only: it stops staff
-// from submitting an Active program with no dates and getting a vague
-// error back, by making the requirement visible and enforced with the
-// browser's own validation before the form ever submits. The real,
-// authoritative check still belongs in training_program_save.php server-side
-// -- this doesn't replace that, it just makes the common case pleasant.
+// Active/Upcoming programs need a start and end date -- Completed keeps
+// them as an optional historical record. Inactive now means "no schedule
+// at all": the inputs are disabled (so a disabled field isn't submitted
+// with the form, same as the server seeing no start_date/end_date) and
+// cleared, rather than letting an Inactive program carry dates that the
+// date-based auto-activate/auto-complete logic in training_programs.php
+// would otherwise act on. This is UX-side only, enforced with the
+// browser's own required/disabled behavior before the form ever submits
+// -- the real, authoritative check still belongs in
+// training_program_save.php server-side, which should likewise ignore/
+// clear start_date and end_date whenever status is Inactive.
 (function () {
   var statusSelect = document.getElementById('tp-status-select');
   var startInput = document.getElementById('tp-start-date');
@@ -380,15 +385,38 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
   var hint = document.getElementById('tp-dates-hint');
   if (!statusSelect || !startInput || !endInput) { return; }
 
-  function syncRequired() {
-    var needsDates = statusSelect.value === 'Active' || statusSelect.value === 'Upcoming';
+  function syncDatesForStatus() {
+    var status = statusSelect.value;
+    var needsDates = status === 'Active' || status === 'Upcoming';
+    var isInactive = status === 'Inactive';
+
     startInput.required = needsDates;
     endInput.required = needsDates;
-    if (hint) { hint.hidden = !needsDates; }
+
+    startInput.disabled = isInactive;
+    endInput.disabled = isInactive;
+    if (isInactive) {
+      startInput.value = '';
+      endInput.value = '';
+    }
+
+    if (hint) {
+      if (isInactive) {
+        hint.textContent = "Inactive programs don't have a schedule -- change the status to set a start/end date.";
+        hint.classList.add('is-info');
+        hint.hidden = false;
+      } else if (needsDates) {
+        hint.textContent = 'Start and end date are required for a program marked Active or Upcoming.';
+        hint.classList.remove('is-info');
+        hint.hidden = false;
+      } else {
+        hint.hidden = true;
+      }
+    }
   }
 
-  statusSelect.addEventListener('change', syncRequired);
-  syncRequired();
+  statusSelect.addEventListener('change', syncDatesForStatus);
+  syncDatesForStatus();
 })();
 </script>
 

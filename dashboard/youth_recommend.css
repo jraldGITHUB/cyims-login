@@ -802,6 +802,26 @@
   flex-shrink: 0;
 }
 
+/* "See N more beyond this program's slots" toggle inside the View
+   Details dropdown -- same look/behavior as the other .rec-history-btn-sm
+   toggles (generic [data-toggle-panel] script at the bottom of the page
+   handles it, nothing new needed there), just full-width and with a
+   little breathing room since it sits between two stacked cards rather
+   than next to other controls in a row. */
+.rec-see-more-btn {
+  width: 100%;
+  justify-content: center;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.rec-see-more-btn svg {
+  transition: transform 0.15s ease;
+}
+
+.rec-see-more-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
 .rec-history-panel {
   margin-top: 1rem;
   border: 1px solid var(--line);

@@ -28,11 +28,12 @@
   box-shadow: 0 0 0 3px rgba(0, 56, 168, 0.16);
 }
 
-/* Same green "enroll" treatment as .rec-enroll-btn on the
-   Recommendations page (youth_recommend.css) -- enrolling a youth is
+/* Same green "invite" treatment as .rec-enroll-btn on the
+   Recommendations page (youth_recommend.css) -- inviting a youth is
    the same action in both places, so it should look like the same
    action in both places, not a different color depending on which
-   page you happen to be enrolling from. */
+   page you happen to be inviting from. (Class name kept as
+   .tpp-enroll-btn so nothing else that references it breaks.) */
 .tpp-enroll-btn {
   display: inline-flex;
   align-items: center;
@@ -45,6 +46,7 @@
   font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
@@ -65,9 +67,35 @@
   color: var(--ink-500);
 }
 
+/* Invitation cell: "Invited" / "Declined" pill next to the button or the
+   Cancel link, kept on one line. */
+.tpp-invite-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.tpp-invite-cancel {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-500);
+  font-family: var(--font-body);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tpp-invite-cancel:hover {
+  color: #a90f21;
+}
+
 /* Same CSS-driven tooltip fix as .rec-enroll-tip on the Recommendations
    page -- a disabled <button> doesn't reliably fire a native title
-   tooltip on hover in most browsers, so the "why can't I enroll" message
+   tooltip on hover in most browsers, so the "why can't I invite" message
    is attached to a wrapping span instead. */
 .tpp-enroll-tip {
   position: relative;
@@ -154,48 +182,4 @@
 .tpp-match-col {
   width: 90px;
   text-align: center;
-}
-
-/* Certification chips shown per participant -- same small-pill
-   language as .pill elsewhere in this app, in gold since a
-   certification is an achievement/credential, distinct from the
-   blue/green/gold status pills already used for category/employment. */
-.tpp-cert-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.tpp-cert-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--gold-600, #cf9f00);
-  background: #fff8e0;
-  border: 1px solid rgba(207, 159, 0, 0.3);
-  padding: 0.2rem 0.55rem;
-  border-radius: 20px;
-  white-space: nowrap;
-}
-
-.tpp-cert-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: inherit;
-  font-size: 0.85rem;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.65;
-}
-
-.tpp-cert-remove:hover {
-  opacity: 1;
 }

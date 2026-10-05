@@ -300,13 +300,19 @@
   margin-top: 0.75rem;
 }
 
-/* Conditional "dates required" hint in the Add/Edit modal -- only shown
-   when Status is Active or Upcoming (toggled via JS, see the inline
-   script at the bottom of training_programs.php). */
+/* Conditional dates hint in the Add/Edit modal -- text/visibility toggled
+   via JS (see the inline script at the bottom of training_programs.php).
+   Red by default for the "dates required" message (Active/Upcoming); the
+   .is-info variant below is used instead for the neutral "Inactive
+   programs don't have a schedule" message, since that one isn't an error. */
 .tp-dates-hint {
   margin: -0.5rem 0 0.85rem;
   font-size: 0.78rem;
   color: #a90f21;
+}
+
+.tp-dates-hint.is-info {
+  color: var(--ink-500);
 }
 
 @media (max-width: 640px) {
