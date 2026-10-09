@@ -27,7 +27,7 @@
   flex-shrink: 0;
 }
 
-/* ---------- Report-type tabs (grouped: "Quick breakdowns" / "Official SK forms") ---------- */
+/* ---------- Report-type tabs ---------- */
 
 .rpt-tabs {
   display: flex;
@@ -313,6 +313,94 @@
   margin: 0.25rem 0 0;
   font-size: 0.82rem;
   color: var(--ink-500);
+}
+
+/* ==================== MOBILE ==================== */
+/* `screen` keeps these out of print -- a portrait A4 page is ~794px wide,
+   which would otherwise trip some of these breakpoints on paper. */
+
+@media screen and (max-width: 720px) {
+
+  .rpt-panel {
+    padding: 1rem;
+  }
+
+  /* --- Header: title on top, Print / Download Word side by side --- */
+  .rpt-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rpt-actions {
+    width: 100%;
+  }
+
+  .rpt-actions .yr-btn {
+    flex: 1;
+  }
+
+  /* --- Report-type tabs: two per row --- */
+  .rpt-tab-row {
+    width: 100%;
+  }
+
+  .rpt-tab-row .yr-btn {
+    flex: 1 1 calc(50% - 0.25rem);
+    white-space: normal;
+    text-align: center;
+  }
+
+  /* --- Barangay picker: label above a full-width select --- */
+  .rpt-barangay-filter {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.35rem;
+  }
+
+  .rpt-barangay-filter select {
+    width: 100%;
+    min-width: 0;
+    font-size: 16px; /* stops iOS Safari zooming on focus */
+  }
+
+  /* --- Charts --- */
+  .rpt-chart-card {
+    padding: 0.75rem;
+  }
+
+  .rpt-chart-wrap {
+    height: 220px;
+  }
+
+  /* --- Tables --- */
+  .rpt-table {
+    font-size: 0.8rem;
+  }
+
+  .rpt-table th {
+    padding: 0.6rem 0.65rem;
+  }
+
+  .rpt-table td {
+    padding: 0.55rem 0.65rem;
+  }
+
+  .rpt-table-wide {
+    min-width: 820px;
+  }
+
+  /* --- Footer --- */
+  .rpt-footer {
+    margin-top: 1.5rem;
+  }
+
+  .rpt-sign-caption {
+    margin-bottom: 1.4rem;
+  }
+
+  .rpt-sign-input {
+    font-size: 16px;
+  }
 }
 
 /* ==================== PRINT STYLESHEET ==================== */

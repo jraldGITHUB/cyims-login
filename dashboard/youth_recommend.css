@@ -148,12 +148,6 @@
   font-weight: 600;
 }
 
-.rec-hero-sub {
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--ink-500);
-}
-
 .rec-hero-tagline {
   flex-shrink: 0;
   display: flex;
@@ -474,6 +468,72 @@
   margin-bottom: 0.2rem;
 }
 
+/* ---------- Slots left (bar on each program row) ---------- */
+
+.rec-slots {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.rec-slots-bar {
+  display: flex;
+  width: 120px;
+  height: 8px;
+  border-radius: 20px;
+  background: var(--line);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.rec-slots-seg {
+  display: block;
+  height: 100%;
+}
+
+.rec-slots-seg.is-enrolled { background: var(--blue-700); }
+.rec-slots-seg.is-invited { background: var(--gold-500); }
+
+.rec-slots-text {
+  font-size: 0.76rem;
+  color: var(--ink-500);
+}
+
+.rec-slots-text strong {
+  color: var(--ink-900);
+  font-weight: 700;
+}
+
+.rec-slots-text strong.is-full {
+  color: #a90f21;
+}
+
+/* ---------- Invitation progress chips (on each program row) ---------- */
+
+.rec-invite-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+
+.rec-prog-chip {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.18rem 0.55rem;
+  border-radius: 20px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.rec-prog-chip.is-invited { background: #fdf0d5; color: #b3760a; border-color: #f3dfa0; }
+.rec-prog-chip.is-accepted { background: #e3f2e7; color: #2f6b46; border-color: #cfe8d6; }
+.rec-prog-chip.is-declined { background: #eef0f3; color: #5b6472; border-color: #dfe3e8; }
+.rec-prog-chip.is-new { background: var(--blue-50); color: var(--blue-700); border-color: rgba(0, 56, 168, 0.18); }
+.rec-prog-chip.is-muted { background: var(--paper-50); color: var(--ink-500); border-color: var(--line); font-weight: 600; }
+
 /* ---------- Pagination ---------- */
 
 .rec-pagination {
@@ -541,6 +601,11 @@
   margin-bottom: 0.9rem;
 }
 
+.rec-result-card.is-enrolled {
+  background: var(--paper-50);
+  border-left: 3px solid var(--green-600);
+}
+
 .rec-result-head {
   display: flex;
   align-items: center;
@@ -599,6 +664,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Per-candidate checkbox used by the bulk "Invite" bar (tied to the bar's
+   <form> with the form="" attribute, so it sits inside the card's header). */
+.rec-bulk-check {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--green-600);
+}
+
 /* ---------- Why this match (collapsible) ---------- */
 
 .rec-why-match {
@@ -640,7 +716,7 @@
   margin: 0.6rem 0 0;
 }
 
-/* ---------- Enroll button ---------- */
+/* ---------- Enroll / Invite button ---------- */
 
 .rec-enroll-btn {
   display: inline-flex;
@@ -712,13 +788,83 @@
   transform: translateY(0);
 }
 
-@media (max-width: 640px) {
-  .rec-enroll-tip::after {
-    left: auto;
-    right: 0;
-    white-space: normal;
-    width: 200px;
-  }
+
+/* ---------- Bulk invite bar (top of a program's View Details panel) ---------- */
+
+.rec-bulk-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  margin: 0 0 0.9rem;
+  padding: 0.7rem 0.85rem;
+  background: var(--paper-50);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.rec-bulk-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-700);
+  cursor: pointer;
+}
+
+.rec-bulk-count {
+  font-size: 0.78rem;
+  color: var(--ink-500);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-bulk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.rec-bulk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--green-600);
+  background: var(--white);
+  color: var(--green-600);
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.rec-bulk-btn:hover {
+  background: var(--green-600);
+  color: var(--white);
+}
+
+.rec-bulk-btn-solid {
+  background: var(--green-600);
+  color: var(--white);
+}
+
+.rec-bulk-btn-solid:hover {
+  filter: brightness(0.92);
+}
+
+.rec-bulk-btn:disabled,
+.rec-bulk-btn:disabled:hover {
+  border-color: var(--line);
+  background: var(--paper-50);
+  color: var(--ink-500);
+  cursor: not-allowed;
+  filter: none;
 }
 
 /* ---------- Chart panels ---------- */
@@ -802,7 +948,7 @@
   flex-shrink: 0;
 }
 
-/* "See N more beyond this program's slots" toggle inside the View
+/* "See N more beyond this program's free slots" toggle inside the View
    Details dropdown -- same look/behavior as the other .rec-history-btn-sm
    toggles (generic [data-toggle-panel] script at the bottom of the page
    handles it, nothing new needed there), just full-width and with a
@@ -988,39 +1134,328 @@
   line-height: 1.5;
 }
 
+/* ---------- Filter panel: collapsible on small screens ---------- */
+
+.rec-filter-details > summary {
+  list-style: none;
+}
+
+.rec-filter-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.rec-filter-summary-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.rec-filter-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--blue-700);
+  background: var(--blue-50);
+  border-radius: 20px;
+  padding: 0.12rem 0.5rem;
+  white-space: nowrap;
+}
+
+/* The chevron only matters when the panel can collapse (small screens). */
+.rec-filter-chevron {
+  display: none;
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.rec-filter-details[open] .rec-filter-chevron {
+  transform: rotate(180deg);
+}
+
+.rec-filter-details:not([open]) > summary {
+  margin-bottom: 0;
+}
+
+/* ================= RESPONSIVE ================= */
+
+/* ---------- Tablet and below (single column) ---------- */
+
+@media (max-width: 980px) {
+  /* Filters first (collapsed), so they're not buried under a long list. */
+  .rec-sidebar {
+    order: -1;
+  }
+
+  .rec-tip-box {
+    display: none;
+  }
+
+  .rec-filter-details > summary {
+    cursor: pointer;
+    min-height: 36px;
+  }
+
+  .rec-filter-chevron {
+    display: inline-block;
+  }
+}
+
+/* ---------- Phones ---------- */
+
 @media (max-width: 640px) {
+  /* Banner */
   .rec-hero {
-    flex-wrap: wrap;
+    padding: 1rem;
+    gap: 0.8rem;
+  }
+
+  .rec-hero-icon {
+    width: 46px;
+    height: 46px;
+  }
+
+  .rec-hero-icon svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .rec-hero-copy {
+    flex: 1 1 180px;
+  }
+
+  .rec-hero-copy h1 {
+    font-size: 1.25rem;
+  }
+
+  .rec-hero-lead {
+    font-size: 0.84rem;
+  }
+
+  /* Main panel header: title, then a full-width Analyze button */
+  .rec-programs-panel {
+    padding-left: 0.9rem;
+    padding-right: 0.9rem;
+  }
+
+  .rec-programs-head {
+    gap: 0.75rem;
+  }
+
+  .rec-programs-head-title {
+    min-width: 0;
+  }
+
+  .rec-programs-head-actions {
+    width: 100%;
+  }
+
+  .rec-programs-head-actions .rec-ai-trigger {
+    flex: 1 1 auto;
+  }
+
+  .rec-analyze-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 42px;
+  }
+
+  .rec-history-btn-sm {
+    min-height: 40px;
+  }
+
+  /* Sort row */
+  .rec-sort-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .rec-sort-control {
+    justify-content: space-between;
+  }
+
+  .rec-sort-control select {
+    flex: 1;
+    max-width: 62%;
+    min-height: 40px;
+  }
+
+  /* Program rows: rank + icon + title on the first line, the rest full width */
+  .rec-program-row {
+    padding: 0.85rem;
+    gap: 0.7rem;
+  }
+
+  .rec-program-avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 1.1rem;
+  }
+
+  .rec-program-body {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .rec-program-title-row strong {
+    overflow-wrap: anywhere;
+  }
+
+  .rec-program-skills {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    align-items: flex-start;
+  }
+
+  .rec-program-row-actions {
+    width: 100%;
+  }
+
+  .rec-view-details-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 40px;
+  }
+
+  .rec-slots {
+    gap: 0.35rem;
+  }
+
+  .rec-slots-bar {
+    width: 100%;
+  }
+
+  /* Details panel + candidate cards */
+  .rec-history-panel {
+    padding: 0.5rem;
+  }
+
+  .rec-result-card {
+    padding: 0.9rem;
   }
 
   .rec-result-head {
     flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.6rem;
+  }
+
+  .rec-result-title {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .rec-result-title strong {
+    overflow-wrap: anywhere;
   }
 
   .rec-result-score {
-    align-items: flex-start;
+    width: auto;
+    margin-left: auto;
     flex-direction: row;
-    gap: 0.6rem;
+    align-items: center;
+  }
+
+  .rec-match-percent {
+    font-size: 1.2rem;
+  }
+
+  .rec-bulk-check {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* Buttons: full width, finger-sized */
+  .rec-enroll-tip {
+    display: block;
+  }
+
+  .rec-enroll-btn {
     width: 100%;
-    margin-left: calc(34px + 0.85rem);
+    justify-content: center;
+    min-height: 40px;
   }
 
-  .rec-chart-wrap {
-    height: 220px;
+  .rec-bulk-bar {
+    padding: 0.65rem;
   }
 
+  .rec-bulk-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .rec-bulk-actions > .rec-bulk-btn,
+  .rec-bulk-actions > .rec-enroll-tip {
+    flex: 1 1 140px;
+  }
+
+  .rec-bulk-btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+  }
+
+  /* Hover messages: no hover on touch, so they show on tap (the wrapper is
+     focusable). Anchored LEFT so they can't run off the screen edge. */
+  .rec-enroll-tip::after {
+    left: 0;
+    right: auto;
+    white-space: normal;
+    width: max-content;
+    max-width: min(260px, 78vw);
+  }
+
+  /* History list */
   .rec-history-item {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.35rem;
   }
 
-  .rec-program-row {
+  /* Pagination */
+  .rec-pagination {
     flex-direction: column;
+    align-items: center;
+    text-align: center;
   }
 
-  .rec-program-skills {
-    align-items: flex-start;
-    width: 100%;
+  .rec-pagination-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .rec-page-btn {
+    min-width: 36px;
+    height: 36px;
+  }
+
+  /* Charts: taller, so the legend (now below the pie) has room */
+  .rec-charts-row {
+    gap: 0.75rem;
+  }
+
+  .rec-chart-wrap {
+    height: 220px;
+  }
+
+  .rec-chart-wrap-sm {
+    height: 240px;
+  }
+
+  .rec-chart-empty {
+    height: 120px;
+  }
+
+  /* Form fields: 16px stops iOS from zooming the page when a field is tapped */
+  .filter-field select,
+  .filter-field input[type="text"],
+  .rec-sort-control select {
+    font-size: 16px;
+    min-height: 42px;
+  }
+
+  .rec-filter-submit {
+    min-height: 44px;
   }
 }

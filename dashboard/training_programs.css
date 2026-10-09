@@ -2,7 +2,9 @@
 
 .tp-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  /* min(320px, 100%) lets a card shrink below 320px on very narrow
+     phones instead of overflowing the screen. */
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 1.1rem;
 }
 
@@ -15,6 +17,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+  min-width: 0;
   transition: box-shadow 0.2s ease, transform 0.2s ease, border-left-color 0.2s ease;
 }
 
@@ -46,10 +49,8 @@
 
 /* Small colored dot in front of every pill on this page's cards (status,
    focus-skill) -- purely a page-scoped visual add via ::before, so the
-   shared .pill class used elsewhere in the app (Recommendations,
-   Participants, etc.) is untouched. currentColor means the dot
-   automatically matches whichever pill variant's own text color, no
-   per-variant duplication needed. */
+   shared .pill class used elsewhere in the app is untouched. currentColor
+   means the dot automatically matches whichever pill variant's text color. */
 .tp-card .pill {
   display: inline-flex;
   align-items: center;
@@ -105,12 +106,9 @@
   border-color: var(--line);
 }
 
-/* Focus-skill pill -- promoted from the plain tag-chip that used to sit
-   near the bottom of the card, up into the badge row next to status.
-   Colored per program TYPE using the exact same tone mapping as the
-   avatar square below (see program_visual() in training_programs.php),
-   so a program's category color is consistent everywhere on the card,
-   not an arbitrary third color. */
+/* Focus-skill pill -- colored per program TYPE using the exact same tone
+   mapping as the avatar square below (see program_visual() in
+   training_programs.php). */
 .tp-focus-pill {
   display: inline-flex;
   align-items: center;
@@ -140,10 +138,8 @@
 .tp-focus-pill.tone-teal { background: #dff3f1; color: #1f7a6c; }
 .tp-focus-pill.tone-brown { background: #efe3d6; color: #7a5230; }
 
-/* Icon avatar + name row -- same visual language as
-   .rec-program-avatar on the Recommendations page (same tone colors,
-   same emoji-by-keyword mapping via program_visual()), so a program
-   looks like the same program everywhere it appears in the app. */
+/* Icon avatar + name row -- same visual language as .rec-program-avatar
+   on the Recommendations page. */
 .tp-title-row {
   display: flex;
   align-items: center;
@@ -178,6 +174,7 @@
   color: var(--blue-900);
   margin: 0;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .tp-desc {
@@ -302,9 +299,8 @@
 
 /* Conditional dates hint in the Add/Edit modal -- text/visibility toggled
    via JS (see the inline script at the bottom of training_programs.php).
-   Red by default for the "dates required" message (Active/Upcoming); the
-   .is-info variant below is used instead for the neutral "Inactive
-   programs don't have a schedule" message, since that one isn't an error. */
+   Red by default for "dates required"; .is-info is the neutral variant
+   used for the Inactive message, since that one isn't an error. */
 .tp-dates-hint {
   margin: -0.5rem 0 0.85rem;
   font-size: 0.78rem;
@@ -315,9 +311,22 @@
   color: var(--ink-500);
 }
 
-@media (max-width: 640px) {
+/* ==================== MOBILE ==================== */
+/* `screen` keeps these out of print. */
+
+@media screen and (max-width: 640px) {
   .tp-grid {
     grid-template-columns: 1fr;
+    gap: 0.85rem;
+  }
+
+  .tp-card {
+    padding: 1rem;
+  }
+
+  /* No hover-lift on touch -- it just sticks after a tap. */
+  .tp-card:hover {
+    transform: none;
   }
 
   .tp-meta-grid {
@@ -326,5 +335,82 @@
 
   .tp-card-top {
     flex-wrap: wrap;
+  }
+
+  .tp-avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 1.2rem;
+  }
+
+  .tp-name {
+    font-size: 1rem;
+  }
+
+  /* --- Filter bar: search on its own row, Add button full width,
+         status select + Apply/Clear side by side --- */
+  .yr-filters-row1 {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tp-search-wrap {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .yr-search {
+    min-width: 0;
+  }
+
+  .yr-filters-actions {
+    width: 100%;
+  }
+
+  .yr-filters-actions .yr-btn {
+    flex: 1;
+  }
+
+  .yr-filters-row2 {
+    margin-top: 0;
+  }
+
+  .yr-filters-row2 select {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .yr-filters-row2 .yr-btn {
+    flex: 1;
+  }
+
+  /* 16px inputs stop iOS Safari from zooming the page on focus. */
+  .yr-filters-row2 select,
+  .yr-search,
+  .tp-search-input,
+  .yr-form-row input,
+  .yr-form-row select,
+  .yr-form-row textarea {
+    font-size: 16px;
+  }
+
+  /* --- Add/Edit modal: full-screen sheet --- */
+  .yr-modal-backdrop {
+    padding: 0;
+  }
+
+  .yr-modal {
+    max-width: none;
+    min-height: 100%;
+    border-radius: 0;
+    padding: 1.1rem 1rem 1.5rem;
+  }
+
+  .yr-modal-actions {
+    flex-direction: column-reverse;
+  }
+
+  .yr-modal-actions .yr-btn {
+    width: 100%;
   }
 }

@@ -85,10 +85,18 @@ $invitations = ($invitationsResult['ok'] ?? false) ? ($invitationsResult['rows']
 youth_header('My Dashboard', $displayName);
 ?>
 
-<div class="yd-page-head">
-  <span class="eyebrow-sm">My Dashboard</span>
-  <h1>Welcome, <?= htmlspecialchars(explode(' ', trim($displayName))[0] ?: 'there') ?></h1>
-  <p>Your profile, matched training programs, and status in one place.</p>
+<!-- Applies the youth's saved text size (Settings page) before the rest of the page draws. -->
+<script src="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/youth_prefs.js"></script>
+
+<div class="yd-page-head yd-page-head-row">
+  <div>
+    <h1>Hi, <?= htmlspecialchars(explode(' ', trim($displayName))[0] ?: 'there') ?>!</h1>
+    <p>Here's your profile, the training programs that fit you best, and where you stand.</p>
+  </div>
+  <a class="yd-settings-link" href="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/settings.php">
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></svg>
+    Settings
+  </a>
 </div>
 
 <?php if ($flashSuccess): ?>
@@ -140,7 +148,7 @@ youth_header('My Dashboard', $displayName);
             <span class="value"><?= trim((string) ($youth['interests'] ?? '')) !== '' ? nl2br(htmlspecialchars($youth['interests'])) : 'Not on file yet' ?></span>
           </li>
         </ul>
-        <p class="yd-readonly-note">Contact your MSWDO focal person to have these updated.</p>
+        <p class="yd-readonly-note">Want to change these? Ask your MSWDO focal person.</p>
       </div>
     </div>
 
@@ -197,9 +205,11 @@ youth_header('My Dashboard', $displayName);
         <?php else: ?>
           <ul class="yd-match-list">
             <?php foreach ($bestByProgram as $m): ?>
+              <?php $pct = max(0, min(100, (int) $m['match_percent'])); ?>
               <li class="yd-match-item">
                 <span class="yd-match-name"><?= htmlspecialchars($m['program_name']) ?></span>
-                <span class="yd-match-percent"><?= (int) $m['match_percent'] ?>%</span>
+                <span class="yd-match-percent"><?= $pct ?>%</span>
+                <span class="yd-match-bar" role="presentation"><span style="width: <?= $pct ?>%"></span></span>
               </li>
             <?php endforeach; ?>
           </ul>
@@ -213,7 +223,7 @@ youth_header('My Dashboard', $displayName);
           <div class="yd-status-col ongoing">
             <h4>Ongoing</h4>
             <?php if (empty($ongoingPrograms)): ?>
-              <p class="yd-empty" style="padding:0.5rem 0;">None</p>
+              <p class="yd-empty yd-empty-sm">None</p>
             <?php else: ?>
               <ul class="yd-chip-list"><?php foreach ($ongoingPrograms as $p): ?><li class="yd-chip"><?= htmlspecialchars($p) ?></li><?php endforeach; ?></ul>
             <?php endif; ?>
@@ -221,7 +231,7 @@ youth_header('My Dashboard', $displayName);
           <div class="yd-status-col completed">
             <h4>Completed</h4>
             <?php if (empty($completedPrograms)): ?>
-              <p class="yd-empty" style="padding:0.5rem 0;">None</p>
+              <p class="yd-empty yd-empty-sm">None</p>
             <?php else: ?>
               <ul class="yd-chip-list"><?php foreach ($completedPrograms as $p): ?><li class="yd-chip"><?= htmlspecialchars($p) ?></li><?php endforeach; ?></ul>
             <?php endif; ?>
@@ -229,7 +239,7 @@ youth_header('My Dashboard', $displayName);
           <div class="yd-status-col dropped">
             <h4>Dropped</h4>
             <?php if (empty($droppedPrograms)): ?>
-              <p class="yd-empty" style="padding:0.5rem 0;">None</p>
+              <p class="yd-empty yd-empty-sm">None</p>
             <?php else: ?>
               <ul class="yd-chip-list"><?php foreach ($droppedPrograms as $p): ?><li class="yd-chip"><?= htmlspecialchars($p) ?></li><?php endforeach; ?></ul>
             <?php endif; ?>

@@ -220,7 +220,7 @@ function docx_response(string $filename, string $bodyXml, bool $landscape): void
 
     $tmpPath = tempnam(sys_get_temp_dir(), 'rpt_docx_');
     $zip = new ZipArchive();
-    $zip->open($tmpPath, ZipArchive::OVERWRITE);
+    $zip->open($tmpPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
     $zip->addFromString('[Content_Types].xml', $contentTypes);
     $zip->addFromString('_rels/.rels', $rootRels);
     $zip->addFromString('word/document.xml', $documentXml);
@@ -455,8 +455,6 @@ if (isset($_GET['download']) && $_GET['download'] === 'docx') {
                 $rows[] = $row;
             }
             $body .= docx_table($header, $rows);
-            $body .= docx_p('', []);
-            $body .= docx_p(count($detailRecords) . ' record' . (count($detailRecords) === 1 ? '' : 's') . ($selectedBarangay !== '' ? ' in ' . $selectedBarangay : ' across all barangays') . '. "Barangay" is the finest location this system tracks; more specific Purok/Zone/Sitio addresses aren\'t captured here.', ['size' => 8]);
         }
     }
 
@@ -744,11 +742,6 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
           </tbody>
         </table>
       </div>
-      <p class="rpt-note">
-        <?= count($detailRecords) ?> record<?= count($detailRecords) === 1 ? '' : 's' ?><?= $selectedBarangay !== '' ? ' in ' . htmlspecialchars($selectedBarangay) : ' across all barangays' ?>.
-        "Barangay" is the finest location this system tracks; the paper ledger's more specific Purok/Zone/Sitio addresses (e.g. "Zone 3", "Tigbao") aren't captured here.
-        This table is wide &mdash; choosing Landscape in the print dialog will fit it better on paper.
-      </p>
     <?php endif; ?>
 
   <?php endif; ?>
@@ -758,7 +751,6 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
   <?php endif; ?>
 
   <div class="rpt-footer">
-    <p class="rpt-sign-hint no-print">✏️ These names are editable &mdash; click a field to fill it in before printing.</p>
     <div class="rpt-sign-grid">
       <div class="rpt-sign">
         <p class="rpt-sign-caption">Prepared by:</p>

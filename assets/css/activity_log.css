@@ -143,6 +143,7 @@
   margin: 0;
   font-size: 0.87rem;
   color: var(--ink-900);
+  overflow-wrap: anywhere;
 }
 
 .activity-actor {
@@ -239,5 +240,55 @@
   .yr-filters-row1 {
     flex-direction: column;
     align-items: stretch;
+  }
+}
+
+/* ==================== MOBILE ==================== */
+/* `screen` keeps these out of print. */
+
+@media screen and (max-width: 600px) {
+  .yr-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+  }
+
+  /* User + type selects side by side, Apply/Clear underneath */
+  .yr-filters-row2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+
+  .yr-filters-row2 select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .yr-filters-row2 .yr-btn {
+    width: 100%;
+  }
+
+  /* 16px inputs stop iOS Safari from zooming the page on focus. */
+  .yr-filters-row2 select,
+  .yr-filters-row1 input.yr-search {
+    font-size: 16px;
+  }
+
+  .activity-item {
+    gap: 0.6rem;
+  }
+
+  .activity-text p {
+    font-size: 0.85rem;
+  }
+
+  /* The log can run to dozens of pages -- let the pill wrap instead of
+     pushing the page wider than the screen. */
+  .yr-pagination-pill {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+    border-radius: 18px;
   }
 }

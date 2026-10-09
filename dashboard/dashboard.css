@@ -1471,9 +1471,44 @@ button {
     padding: 1rem;
   }
 
-  /* Stat cards become 2-column on tablet, 1-column on phone */
+  /* Stat cards: 2 columns, compact */
   .stat-grid {
     grid-template-columns: repeat(2, 1fr);
+    gap: 0.65rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .stat-card {
+    padding: 0.8rem 0.85rem;
+  }
+
+  .stat-card-head {
+    gap: 0.4rem;
+  }
+
+  .stat-card-head span {
+    font-size: 0.72rem;
+    line-height: 1.25;
+  }
+
+  .stat-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+  }
+
+  .stat-icon svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .stat-value {
+    font-size: 1.6rem;
+    margin: 0.3rem 0 0.05rem;
+  }
+
+  .stat-foot {
+    font-size: 0.72rem;
   }
 
   .hero-banner {
@@ -1482,11 +1517,16 @@ button {
 }
 
 @media (max-width: 480px) {
-  .stat-grid {
-    grid-template-columns: 1fr;
-  }
-
+  /* Stat grid stays at 2 columns; just tighten the topbar and type */
   .topbar {
     padding: 0.65rem 0.85rem;
+  }
+
+  .stat-card-head span {
+    font-size: 0.68rem;
+  }
+
+  .stat-value {
+    font-size: 1.4rem;
   }
 }

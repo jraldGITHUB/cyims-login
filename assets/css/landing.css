@@ -1,546 +1,244 @@
-/*
-  CYIMS public landing page
-  Loaded AFTER auth.css on landing.php — reuses its :root tokens
-  (blue/gold/red PH palette, Fraunces + Public Sans) so the landing
-  page and the sign-in page read as one product, not two.
-*/
+/* Landing page — replaces the old assets/css/landing.css entirely.
+   Layout: hero with the banner as its background (bottom cropped, navy
+   fade behind the text), then the sign-in and "why" sections.
+   Youth buttons/cards use the violet youth theme (#5b3df5); staff stays blue. */
 
 .landing-body {
-  background: var(--paper-50);
+  /* Reuse auth.css's tokens so this page matches the sign-in pages;
+     the fallbacks only apply if a token is missing. */
+  --blue: var(--blue-700, #0038a8);
+  --blue-dark: var(--blue-800, #0a2470);
+  --navy: var(--blue-900, #0b2a63);
+  --gold: var(--gold-500, #fcd116);
+  --gold-dark: #cf9f00;
+  --ink: var(--ink-900, #111c33);
+  --muted: var(--ink-500, #5b6472);
+  --bg: var(--paper-50, #f6f8fc);
+  --card: var(--white, #ffffff);
+
+  /* Youth theme (matches youth login + youth dashboard) */
+  --violet: #5b3df5;
+  --violet-dark: #4a2ed6;
+  --violet-100: #e8e3ff;
+
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body, 'Public Sans', system-ui, -apple-system, 'Segoe UI', sans-serif);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
 }
+.landing-body *, .landing-body *::before, .landing-body *::after { box-sizing: border-box; }
+.landing-body img { max-width: 100%; display: block; }
 
-/* ---------- Top bar ---------- */
+.skip-link {
+  position: absolute; left: -999px; top: 0;
+  background: var(--gold); color: var(--navy);
+  padding: 0.6rem 1rem; font-weight: 700; z-index: 100;
+}
+.skip-link:focus { left: 0.5rem; top: 0.5rem; border-radius: 6px; }
 
+/* ===== TOP BAR ===== */
 .landing-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 1.25rem clamp(1.25rem, 4vw, 3rem);
-  max-width: 1180px;
-  margin: 0 auto;
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
 }
-
-.landing-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  min-width: 0;
+.landing-topbar-inner {
+  max-width: 1180px; margin: 0 auto;
+  padding: 0.7rem 1.5rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
 }
-
-.landing-brand img {
-  flex-shrink: 0;
-  width: 38px;
-  height: 38px;
-  object-fit: contain;
-}
-
-.landing-brand-text {
-  line-height: 1.25;
-  text-align: left;
-}
-
+.landing-brand { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.landing-brand img { flex: none; }
+.landing-brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .landing-brand-text .office {
-  display: block;
-  font-size: 0.62rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--blue-700);
-  font-weight: 700;
+  font-size: 0.64rem; font-weight: 700; letter-spacing: 0.07em;
+  text-transform: uppercase; color: var(--blue);
 }
+.landing-brand-text .school { font-size: 0.95rem; font-weight: 700; color: var(--ink); }
+.landing-brand-text .system { font-size: 0.74rem; color: var(--muted); }
 
-.landing-brand-text .school {
-  display: block;
-  font-size: 0.86rem;
-  font-weight: 700;
-  color: var(--ink-900);
-}
-
-.landing-brand-text .system {
-  display: block;
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: var(--ink-500);
-  margin-top: 0.05rem;
-}
-
-.landing-topbar-links {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  flex-shrink: 0;
-}
-
+.landing-topbar-links { display: flex; gap: 0.6rem; flex: none; }
 .landing-topbar-link {
-  font-size: 0.82rem;
-  font-weight: 700;
-  text-decoration: none;
-  padding: 0.55rem 1rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
-  white-space: nowrap;
+  text-decoration: none; font-size: 0.85rem; font-weight: 600;
+  padding: 0.55rem 1.1rem; border-radius: 8px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
+.landing-topbar-link:hover { transform: translateY(-1px); }
+.landing-topbar-link.is-youth { background: var(--violet); color: #fff; }
+.landing-topbar-link.is-youth:hover { background: var(--violet-dark); }
+.landing-topbar-link.is-staff { background: var(--blue); color: #fff; }
+.landing-topbar-link.is-staff:hover { background: var(--blue-dark); }
 
-/* Staff — solid blue, white text. Matches the staff entry card / staff
-   sign-in button everywhere else in the product. */
-.landing-topbar-link.is-staff {
-  background: var(--blue-700);
-  color: var(--white);
-  box-shadow: 0 6px 16px -8px rgba(0, 56, 168, 0.55);
-}
-
-.landing-topbar-link.is-staff:hover {
-  background: var(--blue-800);
-  transform: translateY(-1px);
-}
-
-/* Youth — solid gold, dark navy text. The tinted-outline version this
-   replaced (gold text on a near-white background) was too low-contrast
-   to read at this size; solid fill + dark text fixes that and matches
-   the youth entry card's gold button elsewhere in the product. */
-.landing-topbar-link.is-youth {
-  background: var(--gold-500);
-  color: var(--blue-900);
-  box-shadow: 0 6px 16px -8px rgba(207, 159, 0, 0.55);
-}
-
-.landing-topbar-link.is-youth:hover {
-  background: #ffe066;
-  transform: translateY(-1px);
-}
-
-.landing-topbar-link:focus-visible {
-  outline: 2px solid var(--blue-900);
-  outline-offset: 2px;
-}
-
-/* ---------- Hero ---------- */
-
+/* ===== HERO ===== */
 .landing-hero {
   position: relative;
   overflow: hidden;
-  /* Background photo (assets/images/Landing.png) layered *under* a
-     tinted version of the original gradient, same pattern as the
-     dashboard hero banner's photo. In CSS multiple-background syntax
-     the first layer listed paints on top, so the semi-transparent
-     gradient sits above the photo and keeps the white hero text
-     readable while still letting the image show through. Path is
-     relative to this stylesheet (assets/css/ -> ../images/), so it
-     doesn't depend on BASE_URL. */
-  background-image:
-    linear-gradient(175deg, rgba(11, 42, 99, 0.92) 0%, rgba(15, 52, 128, 0.86) 62%, rgba(0, 56, 168, 0.8) 100%),
-    url('../images/Landing.png');
-  background-size: cover, cover;
-  background-position: center, center;
-  background-repeat: no-repeat, no-repeat;
-  color: var(--panel-fg);
-  padding: clamp(3rem, 7vw, 5.5rem) clamp(1.25rem, 4vw, 3rem) clamp(3.5rem, 8vw, 6rem);
+  color: #fff;
+  background-color: var(--navy);
+  min-height: clamp(440px, 42vw, 580px);
+  display: flex;
+  align-items: center;
 }
-
+/* Banner image. It is made 14% taller than the hero and pinned to the
+   top, so the bottom of the picture (its built-in tagline strip and the
+   wave) falls outside the hero and is cropped off. Path is relative to
+   this stylesheet (assets/css/ -> ../images/). */
 .landing-hero::before {
-  /* faint radial glow, gold, upper right — quiet accent, not decoration for its own sake */
   content: '';
   position: absolute;
-  top: -20%;
-  right: -10%;
-  width: 620px;
-  height: 620px;
-  background: radial-gradient(circle, rgba(252, 209, 22, 0.16) 0%, rgba(252, 209, 22, 0) 68%);
-  pointer-events: none;
+  left: 0; right: 0; top: 0; bottom: -14%;
+  background: url('../images/Landing.png') right top / cover no-repeat;
 }
-
+/* Navy fade: nearly solid behind the text on the left, clear on the right. */
+.landing-hero::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, rgba(7, 26, 82, 0.97) 0%, rgba(7, 26, 82, 0.93) 36%, rgba(7, 26, 82, 0.55) 58%, rgba(7, 26, 82, 0.08) 80%, rgba(7, 26, 82, 0) 100%);
+}
 .landing-hero-inner {
-  position: relative;
-  z-index: 1;
-  max-width: 1180px;
-  margin: 0 auto;
-  display: grid;
-  gap: 1.1rem;
+  position: relative; z-index: 1;
+  width: 100%;
+  max-width: 1180px; margin: 0 auto;
+  padding: 4rem 1.5rem 4.5rem;
 }
-
 .landing-eyebrow {
-  font-size: 0.72rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--gold-500);
-  font-weight: 700;
-  animation: fade-in-up 0.7s ease-out both;
+  display: inline-block;
+  font-size: 0.75rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--gold);
+  padding-bottom: 0.45rem; margin-bottom: 1.1rem;
+  border-bottom: 2px solid var(--gold);
 }
-
 .landing-hero h1 {
-  font-family: var(--font-display);
-  font-weight: 560;
-  font-size: clamp(2rem, 4.6vw, 3.1rem);
-  line-height: 1.12;
-  max-width: 16ch;
-  margin: 0;
-  animation: fade-in-up 0.8s ease-out 0.1s both;
-}
-
-.landing-hero h1 em {
-  font-style: italic;
-  color: var(--gold-500);
-}
-
-.landing-hero p.lede {
-  max-width: 56ch;
-  font-size: 1.02rem;
-  line-height: 1.6;
-  color: var(--panel-fg-muted);
-  margin: 0.25rem 0 0;
-  animation: fade-in-up 0.8s ease-out 0.2s both;
-}
-
-.landing-hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-top: 0.75rem;
-  animation: fade-in-up 0.8s ease-out 0.3s both;
-}
-
-.landing-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.82rem 1.4rem;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-body);
-  font-weight: 700;
-  font-size: 0.92rem;
-  text-decoration: none;
-  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
-}
-
-.landing-btn-primary {
-  background: var(--gold-500);
-  color: var(--blue-900);
-  box-shadow: 0 16px 40px -18px rgba(252, 209, 22, 0.55);
-}
-
-.landing-btn-primary:hover {
-  background: #ffe066;
-  transform: translateY(-1px);
-}
-
-.landing-btn-ghost {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--panel-fg);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-}
-
-.landing-btn-ghost:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.5);
-  transform: translateY(-1px);
-}
-
-.landing-btn:focus-visible {
-  outline: 3px solid var(--gold-500);
-  outline-offset: 2px;
-}
-
-.landing-btn:active {
-  transform: translateY(1px);
-}
-
-/* ---------- Skill ribbon (signature element) ----------
-   A marquee of the real livelihood/skills training categories this
-   system matches youth against — concrete content instead of a
-   decorative pattern. Duplicated once in the DOM for a seamless loop;
-   pauses to a static wrapped row under reduced motion. */
-
-.skill-ribbon {
-  position: relative;
-  z-index: 1;
-  margin-top: clamp(2rem, 5vw, 3rem);
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 8%, #000 92%, transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0, #000 8%, #000 92%, transparent 100%);
-}
-
-.skill-ribbon-track {
-  display: flex;
-  gap: 0.6rem;
-  width: max-content;
-  animation: skill-scroll 32s linear infinite;
-}
-
-.skill-ribbon:hover .skill-ribbon-track {
-  animation-play-state: paused;
-}
-
-.skill-chip {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.55rem 1rem;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: var(--panel-fg);
-  font-size: 0.83rem;
+  font-family: 'Fraunces', Georgia, serif;
   font-weight: 600;
-  white-space: nowrap;
+  font-size: clamp(2rem, 4.2vw, 3.2rem);
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  margin: 0 0 1.25rem;
+  max-width: 18ch;
+  text-shadow: 0 2px 14px rgba(7, 26, 82, 0.55);
 }
-
-.skill-chip .dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--gold-500);
-  flex-shrink: 0;
-}
-
-@keyframes skill-scroll {
-  from { transform: translateX(0); }
-  to { transform: translateX(-50%); }
-}
-
-/* ---------- "Why this matters" ---------- */
-
-.landing-section {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: clamp(3rem, 6vw, 4.5rem) clamp(1.25rem, 4vw, 3rem);
-}
-
-.landing-section-head {
-  max-width: 60ch;
+.landing-hero .lede {
+  max-width: 52ch;
   margin: 0 0 2rem;
+  font-size: 1.02rem; line-height: 1.7;
+  color: #e6edff;
+  text-shadow: 0 1px 10px rgba(7, 26, 82, 0.6);
 }
+.landing-cta { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 
-.landing-section-head .eyebrow-sm {
-  display: block;
-  font-size: 0.7rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--blue-700);
-  font-weight: 700;
-  margin-bottom: 0.5rem;
+/* ===== SMOOTH SCROLL TO SIGN-IN ===== */
+html { scroll-behavior: smooth; }
+.entry-section { scroll-margin-top: 80px; } /* clears the sticky top bar */
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* ===== BUTTONS ===== */
+.landing-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  text-align: center; text-decoration: none;
+  font-size: 0.92rem; font-weight: 700;
+  padding: 0.8rem 1.5rem; border-radius: 10px;
+  background: var(--blue); color: #fff;
+  border: 2px solid var(--blue);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
+.landing-btn:hover { background: var(--blue-dark); border-color: var(--blue-dark); transform: translateY(-1px); box-shadow: 0 8px 18px rgba(0, 56, 168, 0.25); }
+.landing-btn.is-gold { background: var(--gold); border-color: var(--gold); color: var(--navy); }
+.landing-btn.is-gold:hover { background: #ffdb3a; border-color: #ffdb3a; box-shadow: 0 8px 18px rgba(207, 159, 0, 0.3); }
+.landing-btn.is-outline { background: transparent; border-color: rgba(255, 255, 255, 0.55); color: #fff; }
+.landing-btn.is-outline:hover { background: rgba(255, 255, 255, 0.12); border-color: #fff; box-shadow: none; }
+.landing-btn:focus-visible, .landing-topbar-link:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 
+/* Youth sign-in button (the card's button carries .is-gold in the markup;
+   this overrides it with the violet youth theme, so landing.php stays as-is). */
+.entry-card.is-youth .landing-btn,
+.entry-card.is-youth .landing-btn.is-gold {
+  background: var(--violet); border-color: var(--violet); color: #fff;
+}
+.entry-card.is-youth .landing-btn:hover,
+.entry-card.is-youth .landing-btn.is-gold:hover {
+  background: var(--violet-dark); border-color: var(--violet-dark);
+  box-shadow: 0 8px 18px rgba(91, 61, 245, 0.3);
+}
+.entry-card.is-youth .landing-btn:focus-visible { outline-color: var(--violet); }
+
+/* ===== SECTIONS ===== */
+.landing-section { max-width: 1180px; margin: 0 auto; padding: 4rem 1.5rem 1rem; }
+.landing-section-head { max-width: 62ch; margin-bottom: 2rem; }
+.eyebrow-sm {
+  display: block; margin-bottom: 0.6rem;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--blue);
+}
 .landing-section-head h2 {
-  font-family: var(--font-display);
-  font-weight: 560;
-  font-size: clamp(1.5rem, 2.6vw, 1.9rem);
-  color: var(--blue-900);
-  margin: 0 0 0.6rem;
-  line-height: 1.2;
+  font-family: 'Fraunces', Georgia, serif; font-weight: 600;
+  font-size: clamp(1.5rem, 2.8vw, 2.1rem); line-height: 1.2;
+  color: var(--navy); margin: 0 0 0.8rem;
 }
+.landing-section-head p { margin: 0; color: var(--muted); font-size: 1rem; }
 
-.landing-section-head p {
-  margin: 0;
-  color: var(--ink-500);
-  font-size: 0.95rem;
-  line-height: 1.6;
-}
-
-.why-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.1rem;
-}
-
-.why-card {
-  background: var(--white);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 1.5rem 1.4rem;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.why-card:hover {
-  border-color: var(--blue-500);
-  transform: translateY(-2px);
-  box-shadow: 0 18px 40px -28px rgba(11, 42, 99, 0.35);
-}
-
-.why-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--blue-100);
-  color: var(--blue-700);
-  margin-bottom: 0.9rem;
-}
-
-.why-card h3 {
-  font-family: var(--font-display);
-  font-weight: 560;
-  font-size: 1.02rem;
-  color: var(--ink-900);
-  margin: 0 0 0.45rem;
-}
-
-.why-card p {
-  margin: 0;
-  font-size: 0.87rem;
-  line-height: 1.55;
-  color: var(--ink-500);
-}
-
-/* ---------- Entry point cards ---------- */
-
-.entry-section {
-  background: var(--blue-100);
-}
-
-.entry-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.25rem;
-}
-
+/* ===== SIGN-IN CARDS ===== */
+.entry-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.25rem; }
 .entry-card {
   position: relative;
-  background: var(--white);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 1.75rem 1.6rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  box-shadow: var(--shadow-card);
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 1.75rem; display: flex; flex-direction: column; align-items: flex-start;
+  box-shadow: 0 1px 2px rgba(16, 28, 51, 0.04);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
-
-.entry-card .entry-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
-  flex-shrink: 0;
+.entry-card::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px;
+  border-radius: 16px 16px 0 0; background: var(--blue);
 }
-
-.entry-card.is-staff .entry-icon {
-  background: var(--blue-900);
-  color: var(--white);
+.entry-card.is-youth::before { background: var(--violet); }
+.entry-card:hover { transform: translateY(-3px); box-shadow: 0 14px 30px rgba(16, 28, 51, 0.09); }
+.entry-icon, .why-icon {
+  display: inline-grid; place-items: center;
+  width: 46px; height: 46px; border-radius: 12px; margin-bottom: 1rem;
+  background: #e8efff; color: var(--blue);
 }
+.entry-card.is-youth .entry-icon { background: var(--violet-100); color: var(--violet); }
+.entry-card h3, .why-card h3 { margin: 0 0 0.45rem; font-size: 1.1rem; color: var(--navy); }
+.entry-card p, .why-card p { margin: 0 0 1.4rem; color: var(--muted); font-size: 0.94rem; }
+.entry-card .landing-btn { margin-top: auto; }
 
-.entry-card.is-youth .entry-icon {
-  background: var(--gold-500);
-  color: var(--blue-900);
+/* ===== WHY ===== */
+.why-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
+.why-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 1.6rem;
 }
+.why-card p { margin-bottom: 0; }
 
-.entry-card h3 {
-  font-family: var(--font-display);
-  font-weight: 560;
-  font-size: 1.25rem;
-  color: var(--blue-900);
-  margin: 0;
-}
-
-.entry-card p {
-  margin: 0;
-  font-size: 0.88rem;
-  line-height: 1.6;
-  color: var(--ink-500);
-  flex: 1;
-}
-
-.entry-card .landing-btn {
-  align-self: flex-start;
-}
-
-.entry-card.is-staff .landing-btn {
-  background: var(--blue-700);
-  color: var(--white);
-}
-
-.entry-card.is-staff .landing-btn:hover {
-  background: var(--blue-800);
-}
-
-.entry-card.is-youth .landing-btn {
-  background: var(--gold-500);
-  color: var(--blue-900);
-}
-
-.entry-card.is-youth .landing-btn:hover {
-  background: #ffe066;
-}
-
-/* ---------- Footer ---------- */
-
+/* ===== FOOTER ===== */
 .landing-footer {
-  padding: 2rem clamp(1.25rem, 4vw, 3rem) 2.5rem;
-  text-align: center;
+  margin-top: 4rem; background: var(--navy); color: #aebcdf;
+  padding: 1.6rem 1.5rem; text-align: center;
 }
+.landing-footer p { max-width: 80ch; margin: 0 auto; font-size: 0.8rem; line-height: 1.6; }
 
-.landing-footer p {
-  max-width: 60ch;
-  margin: 0 auto;
-  font-size: 0.78rem;
-  color: var(--ink-500);
-  line-height: 1.6;
-}
-
-/* ---------- Responsive ---------- */
-
+/* ===== RESPONSIVE ===== */
 @media (max-width: 860px) {
-  .why-grid,
-  .entry-grid {
-    grid-template-columns: 1fr;
-  }
+  .why-grid { grid-template-columns: 1fr; }
+  .landing-brand-text .system { display: none; }
 }
-
-@media (max-width: 600px) {
-  .landing-topbar {
-    padding: 1rem 1.1rem;
-  }
-
-  .landing-brand-text .school {
-    font-size: 0.78rem;
-  }
-
-  .landing-topbar-link {
-    font-size: 0.76rem;
-    padding: 0.45rem 0.7rem;
-  }
-
-  .landing-hero {
-    padding: 2.25rem 1.1rem 3rem;
-  }
-
-  .landing-hero-actions {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .landing-btn {
-    justify-content: center;
-  }
-
-  .entry-card {
-    padding: 1.4rem 1.25rem;
-  }
+@media (max-width: 640px) {
+  .entry-grid { grid-template-columns: 1fr; }
+  .landing-topbar-inner { padding: 0.6rem 1rem; }
+  .landing-brand-text .office { display: none; }
+  .landing-topbar-link { padding: 0.5rem 0.8rem; font-size: 0.8rem; }
+  .landing-hero { min-height: 0; }
+  .landing-hero::before { background-position: 70% top; }
+  .landing-hero::after { background: linear-gradient(180deg, rgba(7, 26, 82, 0.94) 0%, rgba(7, 26, 82, 0.88) 100%); }
+  .landing-hero-inner { padding: 2.5rem 1.1rem 2.75rem; }
+  .landing-hero .lede { font-size: 0.96rem; }
+  .landing-cta .landing-btn { flex: 1 1 100%; }
+  .landing-section { padding: 2.75rem 1.1rem 0.5rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .landing-eyebrow,
-  .landing-hero h1,
-  .landing-hero p.lede,
-  .landing-hero-actions {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-
-  .skill-ribbon-track {
-    animation: none;
-    flex-wrap: wrap;
-    width: 100%;
-  }
-
-  .landing-btn,
-  .why-card {
-    transition: none;
-  }
+  .entry-card, .landing-btn, .landing-topbar-link { transition: none; }
 }
