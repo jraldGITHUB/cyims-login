@@ -6,19 +6,11 @@ require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/youth_layout.php';
 
-// NOTE: assumes require_role() is generic to any role string, matching
-// how it's already called elsewhere (require_role(['focal_person', 'head'])
-// in dashboard/youth_recommend.php). Also assumes it redirects an
-// unauthenticated/unauthorized visitor somewhere sensible for a youth --
-// if it's hardcoded to send them to /login.php (the staff form) instead
-// of /youth_login.php, that's worth fixing in session_guard.php itself.
 require_role(['youth']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $displayName = $_SESSION['user']['name'] ?? 'there';
 
-// CSRF token for the Join / Decline buttons, plus one-time flash messages
-// set by invitation_respond.php.
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
@@ -28,22 +20,15 @@ $flashSuccess = $_SESSION['flash_success'] ?? null;
 unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 
 // ---- Load everything needed for this page in one round trip ----
-// Every path below is deliberately NOT filtered by youth_id in PHP --
-// see sql/youth_self_access.sql. RLS scopes each of these tables to
-// "current_youth_id()" using this session's own access_token, so the
-// same query a staff member's token would run against all rows returns
-// only this youth's own data here. If that migration hasn't been run
-// yet, these will come back empty (fails safe, not open).
-//
-// Invitations come from get_my_invitations() (sql/training_invitations.sql),
-// a SECURITY DEFINER function that returns only THIS youth's pending
-// invitations already joined with program name/dates/slots -- so this page
-// doesn't depend on the youth being allowed to read training_programs.
-[$youthRaw, $historyRaw, $matchesRaw, $invRaw] = supabase_request_multi([
+// RLS scopes each table to this youth via their own access_token.
+// get_my_invitations()       -> pending invitations (sql/training_invitations.sql)
+// get_my_program_schedule()  -> THEIR ongoing programs with venue/time/pin (1_migration.sql)
+[$youthRaw, $historyRaw, $matchesRaw, $invRaw, $schedRaw] = supabase_request_multi([
     ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/youth_training_history?select=completed_programs,dropped_programs,ongoing_programs', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/recommendation_log?select=program_name,match_percent,mode,created_at&order=match_percent.desc&limit=50', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_invitations', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
+    ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_program_schedule', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
 ]);
 
 $youthResult = supabase_select_shape($youthRaw);
@@ -61,10 +46,7 @@ $completedPrograms = $historyRow['completed_programs'] ?? [];
 $droppedPrograms = $historyRow['dropped_programs'] ?? [];
 
 $matchesResult = supabase_select_shape($matchesRaw);
-// recommendation_log can hold several historical runs that each touched
-// the same program -- collapse to one row per program, keeping the
-// strongest match_percent seen, same "best result wins" idea the staff
-// ranking table already uses elsewhere in this system.
+// Collapse to one row per program, keeping the strongest match_percent.
 $bestByProgram = [];
 foreach ($matchesResult['rows'] ?? [] as $m) {
     $name = $m['program_name'] ?? null;
@@ -77,15 +59,60 @@ foreach ($matchesResult['rows'] ?? [] as $m) {
 }
 usort($bestByProgram, static fn($a, $b) => $b['match_percent'] <=> $a['match_percent']);
 
-// Pending invitations from MSWDO. A failed read just hides the panel;
-// it never blocks the rest of the dashboard.
+// A failed read just hides the panel; it never blocks the dashboard.
 $invitationsResult = supabase_select_shape($invRaw);
 $invitations = ($invitationsResult['ok'] ?? false) ? ($invitationsResult['rows'] ?? []) : [];
+
+$scheduleResult = supabase_select_shape($schedRaw);
+$schedule = ($scheduleResult['ok'] ?? false) ? ($scheduleResult['rows'] ?? []) : [];
+
+/**
+ * Google Maps directions link. Uses the exact pin when MSWDO set one,
+ * otherwise falls back to searching the venue name. Empty string = no venue.
+ * (No API key needed for this URL format.)
+ */
+function directions_url(array $s): string
+{
+    $lat = $s['latitude'] ?? null;
+    $lng = $s['longitude'] ?? null;
+    if ($lat !== null && $lng !== null && $lat !== '' && $lng !== '') {
+        $dest = $lat . ',' . $lng;
+    } else {
+        $dest = trim((string) ($s['location'] ?? ''));
+        if ($dest === '') {
+            return '';
+        }
+        $dest .= ', Libona, Bukidnon';
+    }
+    return 'https://www.google.com/maps/dir/?api=1&destination=' . urlencode($dest) . '&travelmode=driving';
+}
+
+/**
+ * Drop button form. Only rendered for programs the youth is currently
+ * enrolled in as ongoing. The server re-checks ownership and status
+ * (drop_my_enrollment() in SQL), so this is just the UI.
+ */
+function drop_form(string $programId, string $programName, string $csrfToken): string
+{
+    return '<form method="post" action="enrollment_drop.php" class="yd-drop-form" data-drop-name="' . htmlspecialchars($programName) . '">'
+        . '<input type="hidden" name="csrf_token" value="' . htmlspecialchars($csrfToken) . '">'
+        . '<input type="hidden" name="program_id" value="' . htmlspecialchars($programId) . '">'
+        . '<input type="hidden" name="return_to" value="' . htmlspecialchars((string) ($_SERVER['REQUEST_URI'] ?? '')) . '">'
+        . '<button type="submit" class="yd-drop-btn">Drop</button>'
+        . '</form>';
+}
+
+// program name -> program id, for programs the youth is ongoing in
+$dropIdByName = [];
+foreach ($schedule as $s) {
+    if (!empty($s['program_id']) && !empty($s['program_name'])) {
+        $dropIdByName[$s['program_name']] = (string) $s['program_id'];
+    }
+}
 
 youth_header('My Dashboard', $displayName);
 ?>
 
-<!-- Applies the youth's saved text size (Settings page) before the rest of the page draws. -->
 <script src="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/youth_prefs.js"></script>
 
 <div class="yd-page-head yd-page-head-row">
@@ -152,12 +179,10 @@ youth_header('My Dashboard', $displayName);
       </div>
     </div>
 
-    <!-- Right column: invitations, matches, status -->
+    <!-- Right column: invitations, schedule, matches, status -->
     <div>
 
       <?php if (!empty($invitations)): ?>
-      <!-- Shown only when MSWDO has invited this youth to a program. The
-           youth decides -- nothing enrolls them until they press Join. -->
       <div class="yd-panel yd-invite-panel">
         <p class="yd-panel-title">
           Training invitations
@@ -197,6 +222,54 @@ youth_header('My Dashboard', $displayName);
       </div>
       <?php endif; ?>
 
+      <?php if (!empty($schedule)): ?>
+      <!-- NEW: where & when for programs this youth has joined -->
+      <div class="yd-panel">
+        <p class="yd-panel-title">Where &amp; when</p>
+        <p class="yd-panel-sub">Your programs. Tap Get directions to open Google Maps.</p>
+        <ul class="yd-loc-list">
+          <?php foreach ($schedule as $s): ?>
+            <?php
+              $dates = '';
+              if (!empty($s['start_date'])) {
+                  $dates = date('M j, Y', (int) strtotime((string) $s['start_date']));
+                  if (!empty($s['end_date'])) {
+                      $dates .= ' – ' . date('M j, Y', (int) strtotime((string) $s['end_date']));
+                  }
+              }
+              $time = '';
+              if (!empty($s['start_time'])) {
+                  $time = date('g:i A', (int) strtotime((string) $s['start_time']));
+                  if (!empty($s['end_time'])) {
+                      $time .= ' – ' . date('g:i A', (int) strtotime((string) $s['end_time']));
+                  }
+              }
+              $dirUrl = directions_url($s);
+            ?>
+            <li class="yd-loc-item">
+              <div class="yd-loc-head">
+                <strong><?= htmlspecialchars((string) ($s['program_name'] ?? 'Training program')) ?></strong>
+                <?php if (!empty($s['program_id'])): ?>
+                  <?= drop_form((string) $s['program_id'], (string) ($s['program_name'] ?? 'this program'), $csrfToken) ?>
+                <?php endif; ?>
+              </div>
+              <?php if ($dates !== ''): ?><span class="yd-loc-line">📅 <?= htmlspecialchars($dates) ?></span><?php endif; ?>
+              <?php if ($time !== ''): ?><span class="yd-loc-line">🕒 <?= htmlspecialchars($time) ?></span><?php endif; ?>
+              <?php if (!empty($s['location'])): ?><span class="yd-loc-line">📍 <?= htmlspecialchars((string) $s['location']) ?></span><?php endif; ?>
+              <?php if ($dirUrl !== ''): ?>
+                <a class="yd-loc-btn" href="<?= htmlspecialchars($dirUrl) ?>" target="_blank" rel="noopener noreferrer">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>
+                  Get directions
+                </a>
+              <?php else: ?>
+                <span class="yd-empty yd-empty-sm">Venue not set yet. Ask your MSWDO focal person.</span>
+              <?php endif; ?>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      </div>
+      <?php endif; ?>
+
       <div class="yd-panel">
         <p class="yd-panel-title">Programs you've been matched to</p>
         <p class="yd-panel-sub">Based on your skills and interests, verified against your profile.</p>
@@ -225,7 +298,14 @@ youth_header('My Dashboard', $displayName);
             <?php if (empty($ongoingPrograms)): ?>
               <p class="yd-empty yd-empty-sm">None</p>
             <?php else: ?>
-              <ul class="yd-chip-list"><?php foreach ($ongoingPrograms as $p): ?><li class="yd-chip"><?= htmlspecialchars($p) ?></li><?php endforeach; ?></ul>
+              <ul class="yd-chip-list">
+                <?php foreach ($ongoingPrograms as $p): ?>
+                  <li class="yd-chip yd-chip-row">
+                    <span><?= htmlspecialchars($p) ?></span>
+                    <?php if (isset($dropIdByName[$p])): ?><?= drop_form($dropIdByName[$p], (string) $p, $csrfToken) ?><?php endif; ?>
+                  </li>
+                <?php endforeach; ?>
+              </ul>
             <?php endif; ?>
           </div>
           <div class="yd-status-col completed">
@@ -251,5 +331,68 @@ youth_header('My Dashboard', $displayName);
   </div>
 
 <?php endif; ?>
+
+<!-- Drop confirmation dialog -->
+<div class="yd-modal-backdrop" id="yd-drop-modal" hidden>
+  <div class="yd-modal" role="dialog" aria-modal="true" aria-labelledby="yd-drop-title" aria-describedby="yd-drop-text">
+    <div class="yd-modal-icon" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5l7.2 12.5H2.8z"/><path d="M10 8.5v3.2M10 14h.01"/></svg>
+    </div>
+    <h2 id="yd-drop-title">Drop this program?</h2>
+    <p id="yd-drop-text"></p>
+    <div class="yd-modal-actions">
+      <button type="button" class="yd-modal-cancel" id="yd-drop-cancel">Keep my slot</button>
+      <button type="button" class="yd-modal-confirm" id="yd-drop-confirm">Yes, drop</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var modal = document.getElementById('yd-drop-modal');
+  if (!modal) { return; }
+  var text = document.getElementById('yd-drop-text');
+  var cancelBtn = document.getElementById('yd-drop-cancel');
+  var confirmBtn = document.getElementById('yd-drop-confirm');
+  var pendingForm = null, lastFocus = null;
+
+  function open(form) {
+    pendingForm = form;
+    lastFocus = document.activeElement;
+    text.textContent = 'You are about to leave "' + (form.getAttribute('data-drop-name') || 'this program') + '". Your slot will be freed for another youth.';
+    modal.hidden = false;
+    document.body.classList.add('yd-modal-open');
+    cancelBtn.focus();
+  }
+  function close() {
+    modal.hidden = true;
+    document.body.classList.remove('yd-modal-open');
+    pendingForm = null;
+    if (lastFocus && lastFocus.focus) { lastFocus.focus(); }
+  }
+
+  document.querySelectorAll('form.yd-drop-form').forEach(function (f) {
+    f.addEventListener('submit', function (e) { e.preventDefault(); open(f); });
+  });
+  cancelBtn.addEventListener('click', close);
+  confirmBtn.addEventListener('click', function () {
+    if (!pendingForm) { return; }
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Dropping…';
+    pendingForm.submit();
+  });
+  modal.addEventListener('click', function (e) { if (e.target === modal) { close(); } });
+  document.addEventListener('keydown', function (e) {
+    if (modal.hidden) { return; }
+    if (e.key === 'Escape') { close(); }
+    if (e.key === 'Tab') { // keep focus inside the dialog
+      var items = [cancelBtn, confirmBtn];
+      var i = items.indexOf(document.activeElement);
+      e.preventDefault();
+      items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus();
+    }
+  });
+})();
+</script>
 
 <?php youth_footer(); ?>

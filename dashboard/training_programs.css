@@ -413,4 +413,51 @@
   .yr-modal-actions .yr-btn {
     width: 100%;
   }
+  /* ===== ADD THIS TO THE END of dashboard/training_programs.css ===== */
+
+/* Map picker in the Add/Edit modal */
+.tp-map {
+  height: 260px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  isolation: isolate; /* keeps Leaflet layers below the modal header */
+}
+
+.tp-map-search {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.tp-map-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.tp-map-hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+}
+
+/* "View on map" link inside a program card */
+.tp-map-link {
+  display: inline-block;
+  margin-top: 0.15rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--blue-700);
+  text-decoration: none;
+}
+
+.tp-map-link:hover {
+  text-decoration: underline;
+}
+
+@media screen and (max-width: 640px) {
+  .tp-map { height: 220px; }
+  .tp-map-search { flex-wrap: wrap; }
+  .tp-map-search input { flex: 1 1 100%; font-size: 16px; }
+  .tp-map-search .yr-btn { flex: 1; }
+}
 }

@@ -580,6 +580,25 @@ function priority_tier(string $category, bool $isUnemployed): array
     return ['rank' => $rank, 'label' => $tiers[$category][$isUnemployed ? 0 : 1]];
 }
 
+/**
+ * Highest match % a candidate may DISPLAY, by priority tier (rank from
+ * priority_tier(): 0 = Very High ... 5 = Minimal, 99 = Unranked).
+ * Applied AFTER the AI verdict, so it never changes what is sent to Gemini,
+ * what is cached, or which candidates are considered. Edit the numbers freely.
+ */
+function priority_percent_cap(int $rank): int
+{
+    $caps = [
+        0 => 100, // OSY + Unemployed       (Very High)
+        1 => 95,  // OSY + Employed         (High)
+        2 => 90,  // ISY + Unemployed       (Moderate)
+        3 => 85,  // ISY + Employed         (Low)
+        4 => 80,  // Graduated + Unemployed (Very Low)
+        5 => 75,  // Graduated + Employed   (Minimal)
+    ];
+    return $caps[$rank] ?? 75; // Unranked / data gap: same as the lowest tier
+}
+
 /** Small helper for building pagination/sort/filter links on the demand list. */
 function rec_query_string(array $params): string
 {
@@ -1043,6 +1062,10 @@ if ($runAnalysis) {
                 $isOsy = ($y['category'] ?? '') === 'OSY';
                 $category = (string) ($y['category'] ?? '');
 
+                // Six-tier priority (see priority_tier() above). Computed first now
+                // because it also sets the display cap below.
+                $tier = priority_tier($category, $isUnemployed);
+
                 // Deterministic priority boost on top of the AI's semantic score:
                 // +10 for OSY, +5 for not-currently-employed, stacking for youth who
                 // are both, so priority candidates consistently rank and score higher.
@@ -1053,10 +1076,13 @@ if ($runAnalysis) {
                     $explanation .= ' (Priority-boosted +' . $priorityBoost . '% for ' . $boostReason . '.)';
                 }
 
-                // Six-tier priority (see priority_tier() above) -- breaks ties when
-                // two candidates land on the same match_percent, and is shown on
-                // each card so staff can see WHY one outranks another.
-                $tier = priority_tier($category, $isUnemployed);
+                // Lower priority tiers can't display above their cap, however strong
+                // the skills match. The tier tie-break below still orders equal scores.
+                $tierCap = priority_percent_cap($tier['rank']);
+                if ($matchPercent > $tierCap) {
+                    $matchPercent = $tierCap;
+                    $explanation .= ' (Capped at ' . $tierCap . '% for ' . $tier['label'] . ' priority.)';
+                }
 
                 $recommendations[] = [
                     'label' => $y['full_name'],

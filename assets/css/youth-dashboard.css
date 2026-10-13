@@ -1122,3 +1122,246 @@
     transition: none !important;
   }
 }
+
+/* Where & when panel */
+.yd-loc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.yd-loc-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.95rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--yd-radius-sm);
+  background: var(--paper-50);
+}
+
+.yd-loc-item strong {
+  font-size: 1rem;
+  line-height: 1.3;
+  color: var(--ink-900);
+  overflow-wrap: anywhere;
+}
+
+.yd-loc-item .yd-loc-line {
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: var(--ink-500);
+  overflow-wrap: anywhere;
+}
+
+.yd-loc-btn {
+  align-self: flex-start;
+  margin-top: 0.5rem;
+  min-height: var(--yd-tap);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 1.2rem;
+  background: var(--yd-btn);
+  color: var(--yd-btn-text);
+  border: 2px solid var(--ink-900);
+  border-radius: 999px;
+  box-shadow: 3px 3px 0 var(--ink-900);
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.yd-loc-btn:hover { background: var(--yd-btn-hover); }
+
+.yd-loc-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--ink-900);
+}
+
+.yd-loc-btn:focus-visible {
+  outline: 3px solid var(--blue-700);
+  outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .yd-loc-btn { width: 100%; justify-content: center; }
+}
+
+/* ===== Drop button (ongoing programs) ===== */
+.yd-drop-form { margin: 0; flex-shrink: 0; }
+
+.yd-drop-btn {
+  min-height: 36px;
+  padding: 0.3rem 1rem;
+  background: var(--white);
+  color: var(--red-700);
+  border: 2px solid var(--red-700);
+  border-radius: 999px;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.yd-drop-btn:hover { background: var(--red-50); }
+.yd-drop-btn:focus-visible { outline: 3px solid var(--blue-700); outline-offset: 2px; }
+
+/* Program name on the left, Drop button top-right */
+.yd-loc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.yd-loc-head strong { flex: 1; min-width: 0; }
+
+.yd-chip.yd-chip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.yd-chip.yd-chip-row > span { min-width: 0; }
+
+/* ===== Confirmation dialog ===== */
+body.yd-modal-open { overflow: hidden; }
+
+.yd-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(29, 27, 58, 0.55);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: yd-fade 0.15s ease;
+}
+
+.yd-modal-backdrop[hidden] { display: none; }
+
+.yd-modal {
+  width: 100%;
+  max-width: 400px;
+  padding: 1.6rem 1.4rem 1.3rem;
+  background: var(--white);
+  border: 2px solid var(--ink-900);
+  border-radius: var(--yd-radius);
+  box-shadow: 5px 5px 0 var(--ink-900);
+  text-align: center;
+  animation: yd-pop 0.18s ease;
+}
+
+.yd-modal-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin-bottom: 0.8rem;
+  border-radius: 50%;
+  background: var(--red-50);
+  color: var(--red-700);
+}
+
+.yd-modal h2 {
+  margin: 0 0 0.45rem;
+  font-family: var(--yd-head);
+  font-weight: 800;
+  font-size: 1.3rem;
+  color: var(--ink-900);
+}
+
+.yd-modal p {
+  margin: 0 0 1.3rem;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: var(--ink-500);
+  overflow-wrap: anywhere;
+}
+
+.yd-modal-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.yd-modal-cancel,
+.yd-modal-confirm {
+  flex: 1;
+  min-height: 48px;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.yd-modal-cancel {
+  background: var(--yd-btn);
+  color: var(--yd-btn-text);
+  border: 2px solid var(--ink-900);
+  box-shadow: 2px 2px 0 var(--ink-900);
+}
+
+.yd-modal-cancel:hover { background: var(--yd-btn-hover); }
+
+.yd-modal-confirm {
+  background: var(--white);
+  color: var(--red-700);
+  border: 2px solid var(--red-700);
+}
+
+.yd-modal-confirm:hover { background: var(--red-50); }
+.yd-modal-confirm:disabled { opacity: 0.6; cursor: wait; }
+
+.yd-modal-cancel:focus-visible,
+.yd-modal-confirm:focus-visible {
+  outline: 3px solid var(--blue-700);
+  outline-offset: 2px;
+}
+
+@keyframes yd-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes yd-pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: none; } }
+
+/* ===== Mobile ===== */
+@media (max-width: 640px) {
+  .yd-drop-btn { min-height: 40px; padding: 0.3rem 0.9rem; }
+
+  /* dialog becomes a bottom sheet with stacked, full-width buttons */
+  .yd-modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .yd-modal {
+    max-width: none;
+    border-radius: var(--yd-radius) var(--yd-radius) 0 0;
+    border-bottom: 0;
+    box-shadow: none;
+    padding: 1.4rem 1.1rem calc(1.2rem + env(safe-area-inset-bottom, 0px));
+    animation: yd-slide 0.2s ease;
+  }
+
+  .yd-modal-actions { flex-direction: column; }
+}
+
+@keyframes yd-slide { from { transform: translateY(100%); } to { transform: none; } }
+
+@media (max-width: 380px) {
+  .yd-chip.yd-chip-row { flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yd-modal-backdrop, .yd-modal { animation: none; }
+}
