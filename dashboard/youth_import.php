@@ -11,7 +11,7 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 // would have every insert rejected regardless of this check).
 require_role(['focal_person']);
 
-// Big files make 2-3 Supabase calls per row; don't let PHP's default 30s limit cut the import off halfway.
+// Big files make a Supabase call per row; don't let PHP's default 30s limit cut the import off halfway.
 @set_time_limit(0);
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -26,6 +26,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
  *   Skills | Work Experience | Membership in Orgs & Clubs | ISY | OSY
  * plus three optional extras the paper sheet doesn't have:
  *   Barangay | Mobile Number | Employment Status
+ *
+ * NOTE: Importing only saves youth records. It does NOT create login
+ * accounts (no @youth.mswdo.local emails). Accounts are created
+ * individually through the Add Youth form.
  */
 
 // Same fixed list/order as youth_reports.php and the Add/Edit form.
@@ -33,6 +37,10 @@ const IMPORT_BARANGAYS = [
     'Capihan', 'Crossing', 'Gango', 'Kiliog', 'Kinawe', 'Laturan', 'Maambong',
     'Nangka', 'Palabucan', 'Poblacion', 'Pongol', 'San Jose', 'Santa Fe', 'Sil-ipon',
 ];
+
+// Maximum number of data rows (not counting the header or blank rows)
+// accepted in one import. Larger files must be split into batches.
+const IMPORT_MAX_ROWS = 500;
 
 function import_fail(string $message): void
 {
@@ -61,9 +69,9 @@ function format_full_name(string $name): string
 }
 
 /** The paper sheet writes "Lastname, First M." -- the system stores
- * "First M. Lastname" (its last-name sorting and the initial login
- * password both use the LAST word), so flip it. A name with no comma is
- * assumed to already be in "First Last" order. */
+ * "First M. Lastname" (its last-name sorting uses the LAST word),
+ * so flip it. A name with no comma is assumed to already be in
+ * "First Last" order. */
 function paper_name_to_full(string $name): string
 {
     $name = trim((string) preg_replace('/\s+/', ' ', $name));
@@ -72,17 +80,6 @@ function paper_name_to_full(string $name): string
         $name = ($last !== '' && $rest !== '') ? $rest . ' ' . $last : trim(str_replace(',', ' ', $name));
     }
     return format_full_name($name);
-}
-
-// Same convention as youth_save.php: initial login password is just the
-// last (space-separated) word of the formatted full name.
-function extract_last_name(string $formattedFullName): string
-{
-    $parts = preg_split('/\s+/', trim($formattedFullName));
-    if ($parts === false || $parts === []) {
-        return $formattedFullName;
-    }
-    return (string) end($parts);
 }
 
 /** "N/A", "none", "-" etc. mean "nothing here" on the paper sheet. */
@@ -248,6 +245,7 @@ $actorName = $_SESSION['user']['name'] ?? 'A staff member';
 $actorId = $_SESSION['user']['id'] ?? null;
 
 $imported = 0;
+$dataRows = 0; // non-blank data rows seen so far, checked against IMPORT_MAX_ROWS
 $skipped = [];
 $rowNum = 1; // the header row counts as row 1
 $consecutiveFailures = 0; // database rejections in a row -- used to stop a doomed import early
@@ -259,6 +257,15 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
     // Quietly ignore fully blank rows -- common at the end of exported sheets.
     if (count(array_filter($row, static fn($v) => trim((string) $v) !== '')) === 0) {
         continue;
+    }
+
+    // Row limit: stop before touching row 501 so nothing past the cap is half-processed.
+    $dataRows++;
+    if ($dataRows > IMPORT_MAX_ROWS) {
+        $skipped[] = 'Import stopped at row ' . $rowNum . ' because a single import is limited to '
+            . IMPORT_MAX_ROWS . ' records. Rows from row ' . $rowNum . ' onward were NOT imported -- '
+            . 'put them in a new file and import it separately.';
+        break;
     }
 
     $get = static function (string $field) use ($row, $resolvedIndex): string {
@@ -377,19 +384,8 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
         $imported++;
         $consecutiveFailures = 0;
 
-        // Every imported row with a mobile number gets a login account
-        // too, same as the manual Add Youth form. Failure here doesn't
-        // undo the import -- it's noted alongside the "skipped" rows so
-        // it's still visible, even though the record itself was saved.
-        if ($mobileNumber !== '') {
-            $authResult = supabase_admin_create_youth_user($mobileNumber, extract_last_name($fullName), $fullName);
-            $newRecordId = $result['row']['id'] ?? null;
-            if ($authResult['ok'] && $newRecordId) {
-                supabase_update($accessToken, 'youth_records', (string) $newRecordId, ['auth_user_id' => $authResult['user_id']]);
-            } elseif (!$authResult['ok']) {
-                $skipped[] = "Row {$rowNum} ({$fullName}): record saved, but a login account could not be created: " . $authResult['error'];
-            }
-        }
+        // Imports only save the youth record. No login account is created
+        // here; accounts are made individually via the Add Youth form.
     } else {
         $dbError = (string) ($result['error'] ?? 'the database rejected this row');
         $skipped[] = "Row {$rowNum} ({$fullName}): " . $dbError;
@@ -405,12 +401,6 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
                 : ' because 10 rows in a row were rejected. Fix the cause (see the errors above) and re-import the remaining rows.');
             break;
         }
-    }
-
-    // Guard against an accidentally enormous file locking up the request.
-    if ($rowNum > 5000) {
-        $skipped[] = 'Stopped after 5000 rows -- split larger files into smaller batches.';
-        break;
     }
 }
 
