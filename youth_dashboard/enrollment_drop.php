@@ -7,6 +7,10 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 
 require_role(['youth']);
 
+// While fixing drop problems, show the technical reason on screen. Set to
+// false once dropping works so youth only see the friendly message.
+const DROP_DEBUG = true;
+
 $home = BASE_URL . '/youth_dashboard/dashboard.php';
 
 // Only allow redirecting back to a path on this site.
@@ -42,7 +46,10 @@ $accessToken = $_SESSION['user']['access_token'] ?? '';
 $result = supabase_select_shape($raw);
 
 if (!($result['ok'] ?? false)) {
-    $_SESSION['flash_error'] = 'Could not drop the program. Please try again.';
+    $detail = trim((string) ($result['error'] ?? ''));
+    error_log('drop_my_enrollment failed: ' . $detail);
+    $_SESSION['flash_error'] = 'Could not drop the program. Please try again.'
+        . (DROP_DEBUG && $detail !== '' ? ' [' . substr($detail, 0, 240) . ']' : '');
 } elseif (!empty($result['rows'][0]['dropped'])) {
     $_SESSION['flash_success'] = 'You dropped the program. Your slot has been freed.';
 } else {

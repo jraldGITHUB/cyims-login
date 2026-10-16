@@ -23,12 +23,15 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 // RLS scopes each table to this youth via their own access_token.
 // get_my_invitations()       -> pending invitations (sql/training_invitations.sql)
 // get_my_program_schedule()  -> THEIR ongoing programs with venue/time/pin (1_migration.sql)
-[$youthRaw, $historyRaw, $matchesRaw, $invRaw, $schedRaw] = supabase_request_multi([
+// get_my_matched_program_details() -> description + details of the programs they're matched to (5_match_program_details.sql, enrolled programs only)
+[$youthRaw, $historyRaw, $matchesRaw, $invRaw, $schedRaw, $detailRaw, $ongoingRaw] = supabase_request_multi([
     ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/youth_training_history?select=completed_programs,dropped_programs,ongoing_programs', 'headers' => ['Authorization: Bearer ' . $accessToken]],
-    ['method' => 'GET', 'path' => '/rest/v1/recommendation_log?select=program_name,match_percent,mode,created_at&order=match_percent.desc&limit=50', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_matches', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
     ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_invitations', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
     ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_program_schedule', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
+    ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_matched_program_details', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
+    ['method' => 'POST', 'path' => '/rest/v1/rpc/get_my_ongoing_enrollments', 'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'], 'body' => []],
 ]);
 
 $youthResult = supabase_select_shape($youthRaw);
@@ -44,6 +47,11 @@ $historyRow = $historyResult['rows'][0] ?? [];
 $ongoingPrograms = $historyRow['ongoing_programs'] ?? [];
 $completedPrograms = $historyRow['completed_programs'] ?? [];
 $droppedPrograms = $historyRow['dropped_programs'] ?? [];
+
+// One program at a time: while the youth has an ongoing program, Join is
+// disabled on invitations (they stay visible and can still be declined).
+$hasOngoing = is_array($ongoingPrograms) && !empty($ongoingPrograms);
+$currentProgramName = $hasOngoing ? (string) reset($ongoingPrograms) : '';
 
 $matchesResult = supabase_select_shape($matchesRaw);
 // Collapse to one row per program, keeping the strongest match_percent.
@@ -65,6 +73,18 @@ $invitations = ($invitationsResult['ok'] ?? false) ? ($invitationsResult['rows']
 
 $scheduleResult = supabase_select_shape($schedRaw);
 $schedule = ($scheduleResult['ok'] ?? false) ? ($scheduleResult['rows'] ?? []) : [];
+
+// program name -> description/details. If the SQL function isn't installed
+// yet (or fails), this stays empty and the matches list just has no dropdown.
+$detailResult = supabase_select_shape($detailRaw);
+$detailsByName = [];
+if ($detailResult['ok'] ?? false) {
+    foreach ($detailResult['rows'] ?? [] as $d) {
+        if (!empty($d['program_name'])) {
+            $detailsByName[(string) $d['program_name']] = $d;
+        }
+    }
+}
 
 /**
  * Google Maps directions link. Uses the exact pin when MSWDO set one,
@@ -102,11 +122,21 @@ function drop_form(string $programId, string $programName, string $csrfToken): s
         . '</form>';
 }
 
-// program name -> program id, for programs the youth is ongoing in
+// program name -> program id, for programs the youth is ongoing in.
+// get_my_ongoing_enrollments() (7_drop_fix.sql) covers every ongoing enrollment;
+// the schedule list is kept as a fallback if that function isn't installed yet.
 $dropIdByName = [];
+$ongoingEnrollResult = supabase_select_shape($ongoingRaw);
+if ($ongoingEnrollResult['ok'] ?? false) {
+    foreach ($ongoingEnrollResult['rows'] ?? [] as $oe) {
+        if (!empty($oe['program_id']) && !empty($oe['program_name'])) {
+            $dropIdByName[(string) $oe['program_name']] = (string) $oe['program_id'];
+        }
+    }
+}
 foreach ($schedule as $s) {
-    if (!empty($s['program_id']) && !empty($s['program_name'])) {
-        $dropIdByName[$s['program_name']] = (string) $s['program_id'];
+    if (!empty($s['program_id']) && !empty($s['program_name']) && !isset($dropIdByName[(string) $s['program_name']])) {
+        $dropIdByName[(string) $s['program_name']] = (string) $s['program_id'];
     }
 }
 
@@ -189,6 +219,9 @@ youth_header('My Dashboard', $displayName);
           <span class="yd-invite-count"><?= count($invitations) ?></span>
         </p>
         <p class="yd-panel-sub">MSWDO invited you to join the programs below. Would you like to join?</p>
+        <?php if ($hasOngoing): ?>
+          <p class="yd-invite-note">You're currently in <strong><?= htmlspecialchars($currentProgramName) ?></strong>. You can only join one program at a time, so you can join one of these after you finish or drop it.</p>
+        <?php endif; ?>
         <ul class="yd-invite-list">
           <?php foreach ($invitations as $inv): ?>
             <?php
@@ -212,7 +245,7 @@ youth_header('My Dashboard', $displayName);
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                 <input type="hidden" name="invitation_id" value="<?= htmlspecialchars((string) $inv['id']) ?>">
                 <input type="hidden" name="return_to" value="<?= htmlspecialchars((string) ($_SERVER['REQUEST_URI'] ?? '')) ?>">
-                <button type="submit" name="decision" value="accept" class="yd-invite-accept">Join</button>
+                <button type="submit" name="decision" value="accept" class="yd-invite-accept"<?= $hasOngoing ? ' disabled title="Finish or drop your current program to join another"' : '' ?>>Join</button>
                 <button type="submit" name="decision" value="decline" class="yd-invite-decline"
                         onclick="return confirm('Decline this invitation?');">Decline</button>
               </form>
@@ -226,7 +259,7 @@ youth_header('My Dashboard', $displayName);
       <!-- NEW: where & when for programs this youth has joined -->
       <div class="yd-panel">
         <p class="yd-panel-title">Where &amp; when</p>
-        <p class="yd-panel-sub">Your programs. Tap Get directions to open Google Maps.</p>
+        <p class="yd-panel-sub">Your programs. Tap Get directions to open Google Maps. Your browser may ask to allow location so the route can start from where you are.</p>
         <ul class="yd-loc-list">
           <?php foreach ($schedule as $s): ?>
             <?php
@@ -257,9 +290,9 @@ youth_header('My Dashboard', $displayName);
               <?php if ($time !== ''): ?><span class="yd-loc-line">🕒 <?= htmlspecialchars($time) ?></span><?php endif; ?>
               <?php if (!empty($s['location'])): ?><span class="yd-loc-line">📍 <?= htmlspecialchars((string) $s['location']) ?></span><?php endif; ?>
               <?php if ($dirUrl !== ''): ?>
-                <a class="yd-loc-btn" href="<?= htmlspecialchars($dirUrl) ?>" target="_blank" rel="noopener noreferrer">
+                <a class="yd-loc-btn" data-geo="1" href="<?= htmlspecialchars($dirUrl) ?>" target="_blank" rel="noopener noreferrer">
                   <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>
-                  Get directions
+                  <span class="yd-loc-btn-text">Get directions</span>
                 </a>
               <?php else: ?>
                 <span class="yd-empty yd-empty-sm">Venue not set yet. Ask your MSWDO focal person.</span>
@@ -277,12 +310,76 @@ youth_header('My Dashboard', $displayName);
           <p class="yd-empty">No matches yet. Once MSWDO runs a matching analysis, your best-fit programs will show up here.</p>
         <?php else: ?>
           <ul class="yd-match-list">
-            <?php foreach ($bestByProgram as $m): ?>
-              <?php $pct = max(0, min(100, (int) $m['match_percent'])); ?>
+            <?php foreach ($bestByProgram as $mi => $m): ?>
+              <?php
+                $pct = max(0, min(100, (int) $m['match_percent']));
+                // Details dropdown only for programs this youth is currently enrolled in.
+                $d = in_array((string) $m['program_name'], $ongoingPrograms, true)
+                    ? ($detailsByName[(string) $m['program_name']] ?? null)
+                    : null;
+                $detailPanelId = 'yd-match-details-' . (int) $mi;
+                $facts = [];
+                if ($d !== null) {
+                    if (!empty($d['status'])) {
+                        $facts['Status'] = (string) $d['status'];
+                    }
+                    if (!empty($d['start_date'])) {
+                        $range = date('M j, Y', (int) strtotime((string) $d['start_date']));
+                        if (!empty($d['end_date'])) {
+                            $range .= ' – ' . date('M j, Y', (int) strtotime((string) $d['end_date']));
+                        }
+                        $facts['Schedule'] = $range;
+                    }
+                    if (!empty($d['start_time'])) {
+                        $tm = date('g:i A', (int) strtotime((string) $d['start_time']));
+                        if (!empty($d['end_time'])) {
+                            $tm .= ' – ' . date('g:i A', (int) strtotime((string) $d['end_time']));
+                        }
+                        $facts['Time'] = $tm;
+                    }
+                    if (!empty($d['location'])) {
+                        $facts['Location'] = (string) $d['location'];
+                    }
+                    if ((int) ($d['slots'] ?? 0) > 0) {
+                        $facts['Slots'] = (int) $d['slots'] . ' slots';
+                    }
+                    if (!empty($d['focus_skill'])) {
+                        $facts['Focus skill'] = (string) $d['focus_skill'];
+                    }
+                    if (!empty($d['education_requirement'])) {
+                        $facts['Education'] = (string) $d['education_requirement'];
+                    }
+                    $minA = $d['min_age'] ?? null;
+                    $maxA = $d['max_age'] ?? null;
+                    if ($minA !== null && $maxA !== null) {
+                        $facts['Age'] = (int) $minA . '–' . (int) $maxA . ' years old';
+                    } elseif ($minA !== null) {
+                        $facts['Age'] = (int) $minA . ' years old and up';
+                    } elseif ($maxA !== null) {
+                        $facts['Age'] = 'Up to ' . (int) $maxA . ' years old';
+                    }
+                }
+              ?>
               <li class="yd-match-item">
                 <span class="yd-match-name"><?= htmlspecialchars($m['program_name']) ?></span>
                 <span class="yd-match-percent"><?= $pct ?>%</span>
                 <span class="yd-match-bar" role="presentation"><span style="width: <?= $pct ?>%"></span></span>
+                <?php if ($d !== null): ?>
+                  <button type="button" class="yd-match-toggle" data-toggle-panel="<?= htmlspecialchars($detailPanelId) ?>" aria-expanded="false" aria-controls="<?= htmlspecialchars($detailPanelId) ?>">
+                    View details
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>
+                  </button>
+                  <div class="yd-match-details" id="<?= htmlspecialchars($detailPanelId) ?>" hidden>
+                    <p class="yd-match-desc"><?= trim((string) ($d['description'] ?? '')) !== '' ? nl2br(htmlspecialchars((string) $d['description'])) : 'No description has been added for this program yet.' ?></p>
+                    <?php if (!empty($facts)): ?>
+                      <dl class="yd-match-facts">
+                        <?php foreach ($facts as $label => $value): ?>
+                          <div><dt><?= htmlspecialchars($label) ?></dt><dd><?= htmlspecialchars($value) ?></dd></div>
+                        <?php endforeach; ?>
+                      </dl>
+                    <?php endif; ?>
+                  </div>
+                <?php endif; ?>
               </li>
             <?php endforeach; ?>
           </ul>
@@ -391,6 +488,72 @@ youth_header('My Dashboard', $displayName);
       e.preventDefault();
       items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus();
     }
+  });
+})();
+</script>
+
+<script>
+// "View details" dropdown on each matched program: show/hide of content
+// that is already on the page. No new request.
+(function () {
+  document.querySelectorAll('.yd-match-toggle').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var panel = document.getElementById(btn.getAttribute('data-toggle-panel'));
+      if (!panel) { return; }
+      var open = btn.getAttribute('aria-expanded') === 'true';
+      btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+      panel.hidden = open;
+    });
+  });
+})();
+</script>
+
+<script>
+// "Get directions": ask the browser for the youth's location (the browser shows
+// its own "Allow location" prompt), then open Google Maps with that as the
+// starting point. The location is only used to build the Maps link in the
+// browser -- it is never sent to our server or saved. If location isn't
+// available, is blocked, or the page isn't HTTPS, the link just opens Google
+// Maps normally (Maps then asks for the starting point itself).
+(function () {
+  document.querySelectorAll('a.yd-loc-btn[data-geo]').forEach(function (btn) {
+    var label = btn.querySelector('.yd-loc-btn-text');
+    var original = label ? label.textContent : '';
+
+    function done() {
+      btn.style.opacity = '';
+      btn.style.pointerEvents = '';
+      btn.removeAttribute('aria-busy');
+      if (label) { label.textContent = original; }
+    }
+
+    btn.addEventListener('click', function (e) {
+      if (!navigator.geolocation || !window.isSecureContext) { return; } // normal link
+      // Open the tab right now, inside the tap, so pop-up blockers allow it;
+      // it is pointed at Google Maps once the location answer comes back.
+      var tab = window.open('', '_blank');
+      if (!tab) { return; }                                              // blocked: normal link
+      try { tab.opener = null; } catch (err) {}
+      e.preventDefault();
+
+      btn.style.opacity = '0.7';
+      btn.style.pointerEvents = 'none';
+      btn.setAttribute('aria-busy', 'true');
+      if (label) { label.textContent = 'Getting your location…'; }
+
+      var url = btn.href;
+      navigator.geolocation.getCurrentPosition(
+        function (pos) {
+          tab.location.href = url + '&origin=' + encodeURIComponent(pos.coords.latitude + ',' + pos.coords.longitude);
+          done();
+        },
+        function () {
+          tab.location.href = url; // denied / unavailable / timed out
+          done();
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      );
+    });
   });
 })();
 </script>

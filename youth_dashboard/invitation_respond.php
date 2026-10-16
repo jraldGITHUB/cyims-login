@@ -43,6 +43,34 @@ if ($invitationId === '') {
     exit;
 }
 
+// ---- One program at a time ----
+// A youth may hold several pending invitations (staff can invite them to
+// other programs at any time), but can only JOIN a new program while they
+// have no ongoing one. Declining is always allowed. Fails CLOSED: if the
+// check can't run, the join is not attempted.
+if ($accept) {
+    [$histRaw] = supabase_request_multi([[
+        'method' => 'GET',
+        'path' => '/rest/v1/youth_training_history?select=ongoing_programs',
+        'headers' => ['Authorization: Bearer ' . $accessToken],
+    ]]);
+    $hist = supabase_select_shape($histRaw);
+
+    if (!($hist['ok'] ?? false)) {
+        $_SESSION['flash_error'] = 'Could not check your current program, so nothing was changed. Please try again.';
+        header('Location: ' . $back);
+        exit;
+    }
+
+    $ongoing = $hist['rows'][0]['ongoing_programs'] ?? [];
+    if (is_array($ongoing) && !empty($ongoing)) {
+        $_SESSION['flash_error'] = 'You are already in "' . (string) reset($ongoing)
+            . '". You can only join one program at a time. You can join another after you finish or drop it.';
+        header('Location: ' . $back);
+        exit;
+    }
+}
+
 // respond_to_invitation() is SECURITY DEFINER and re-checks everything
 // server-side: the invitation must belong to THIS youth (current_youth_id()),
 // still be pending, the program must still be Active/Upcoming, and a slot

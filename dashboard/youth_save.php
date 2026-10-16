@@ -138,7 +138,7 @@ $payload = [
 
 // On edit, grab the record's current mobile_number/auth_user_id BEFORE
 // overwriting it, so we know (a) whether the mobile number actually
-// changed and needs the login's email synced, and (b) whether this
+// changed and needs the login's metadata synced, and (b) whether this
 // record somehow never got a login account and should get one now.
 $existingRecord = null;
 if ($isEdit) {
@@ -183,14 +183,11 @@ if ($mobileNumber !== '' && $savedRecordId !== '') {
             $loginWarning = ' The record was saved, but a login account could not be created: ' . $authResult['error'];
         }
     } elseif ($mobileNumber !== ($existingRecord['mobile_number'] ?? '')) {
-        // Mobile number changed on an existing account -- the youth
-        // still signs in with whatever password they're currently
-        // using, only the synthetic email (and metadata) needs updating.
-        // user_metadata updates are a shallow merge server-side, so this
-        // only ever touches these three keys -- role/is_first_login
-        // (set at account creation) are left untouched.
+        // Mobile number changed on an existing account. The login email
+        // is NOT changed anymore -- only the name/mobile metadata is
+        // updated. user_metadata updates are a shallow merge server-side,
+        // so role/is_first_login (set at account creation) are untouched.
         $syncResult = supabase_admin_update_user($existingAuthUserId, [
-            'email' => youth_synthetic_email($mobileNumber),
             'user_metadata' => ['full_name' => $fullName, 'name' => $fullName, 'display_name' => $fullName, 'mobile_number' => $mobileNumber],
         ]);
         if (!$syncResult['ok']) {

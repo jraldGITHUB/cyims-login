@@ -8,10 +8,11 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 // Read-only for both roles as far as youth_records/training_programs go
-// -- this only writes to recommendation_log (an audit trail), never to
+// -- this only writes to recommendation_pair_verdicts (the AI verdict cache)
+// and recommendation_analysis_runs (the History of each analysis), never to
 // the actual records. The focal person's "Invite" button posts to
 // training_invitation_send.php, which creates an INVITATION the youth
-// answers from their own dashboard -- nothing here enrolls anyone.
+// answers from their own dashboard 
 require_role(['focal_person', 'head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
@@ -1119,17 +1120,9 @@ if ($runAnalysis) {
                 return $byName !== 0 ? $byName : strcasecmp((string) $a['program'], (string) $b['program']);
             });
 
-            // Audit trail: ONE batched insert instead of one HTTP round trip per row.
-            if (!empty($recommendations)) {
-                $logRows = [];
-                foreach ($recommendations as $rec) {
-                    $logRows[] = [
-                        'mode' => 'all_data', 'youth_id' => $rec['youth_id'], 'program_name' => $rec['program'],
-                        'match_percent' => $rec['match_percent'], 'created_by' => $userId,
-                    ];
-                }
-                supabase_insert($accessToken, 'recommendation_log', $logRows);
-            }
+            // (The separate recommendation_log audit insert that used to be here was
+            // removed: the analysis is saved to recommendation_analysis_runs just below,
+            // and the youth dashboard now reads its matches from that table.)
         }
     }
 }
@@ -1146,8 +1139,7 @@ if ($recommendations !== null) {
     // Failure here doesn't block anything -- this run's results still
     // show on THIS page load either way (from $recommendations already
     // in memory); it just wouldn't be saved to History if the insert
-    // failed. Same "don't block on this" philosophy the audit-log insert
-    // above already uses.
+    // failed.
     supabase_insert($accessToken, 'recommendation_analysis_runs', [[
         'created_by' => $userId,
         'recommendations' => json_encode($recommendations),
