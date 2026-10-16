@@ -70,4 +70,4 @@ youth_header('Change Password', $displayName);
   </p>
 </div>
 
-<?php youth_footer(); ?>
+<?php youth_footer(); ?>  

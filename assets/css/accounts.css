@@ -1,0 +1,142 @@
+.acc-flash { padding: .75rem 1rem; border-radius: 8px; margin-bottom: 1.25rem; font-size: .85rem; }
+.acc-flash-ok { background: #e7f0ff; border: 1px solid #b9cef5; color: #0b2a63; }
+.acc-flash-error { background: #fbe9eb; border: 1px solid #f3c6c6; color: #a90f21; }
+
+.acc-panel { padding: 0; }
+.acc-toolbar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; padding: 1rem 1.25rem; border-bottom: 1px solid #e6e9f0; }
+.acc-tabs { display: flex; gap: .25rem; margin-right: auto; }
+.acc-tab { padding: .45rem .9rem; border-radius: 6px; font-size: .85rem; font-weight: 600; color: #4a5468; text-decoration: none; }
+.acc-tab:hover { background: #f1f4fa; }
+.acc-tab.is-active { background: #0038a8; color: #fff; }
+.acc-search { min-width: 220px; padding: .5rem .75rem; border: 1px solid #cfd6e4; border-radius: 6px; font: inherit; font-size: .85rem; }
+
+.acc-btn { padding: .4rem .8rem; border: 1px solid #cfd6e4; border-radius: 6px; background: #fff; color: #1d2740; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.acc-btn:hover { background: #f1f4fa; }
+.acc-btn-primary { background: #0038a8; border-color: #0038a8; color: #fff; }
+.acc-btn-primary:hover { background: #002f8c; }
+.acc-btn-danger { color: #ce1126; border-color: #f0c2c8; }
+.acc-btn-danger:hover { background: #fbe9eb; }
+.acc-btn:focus-visible, .acc-search:focus-visible, .acc-dialog input:focus-visible, .acc-dialog select:focus-visible { outline: 2px solid #0038a8; outline-offset: 2px; }
+a.acc-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+.acc-right { text-align: right; }
+.acc-actions { white-space: nowrap; }
+.acc-actions .acc-btn + .acc-btn, .acc-actions .acc-inline { margin-left: .35rem; }
+.acc-inline { display: inline; }
+.acc-you { margin-left: .4rem; padding: .1rem .4rem; border-radius: 4px; background: #fff4c2; font-size: .7rem; font-weight: 600; }
+.acc-note { display: block; margin-top: .2rem; font-size: .72rem; color: #6b7488; }
+.acc-foot { margin: 0; padding: .9rem 1.25rem; font-size: .8rem; color: #6b7488; border-top: 1px solid #e6e9f0; }
+
+.acc-dialog { border: 0; border-radius: 12px; padding: 0; width: min(440px, 92vw); box-shadow: 0 20px 50px rgba(11, 42, 99, .25); }
+.acc-dialog::backdrop { background: rgba(11, 42, 99, .45); }
+.acc-dialog form { display: flex; flex-direction: column; gap: .9rem; padding: 1.4rem; }
+.acc-dialog h2 { margin: 0; font-size: 1.05rem; }
+.acc-dialog label { display: flex; flex-direction: column; gap: .3rem; font-size: .82rem; font-weight: 600; }
+.acc-dialog input, .acc-dialog select { padding: .55rem .7rem; border: 1px solid #cfd6e4; border-radius: 6px; font: inherit; font-weight: 400; }
+.acc-dialog small { font-weight: 400; color: #6b7488; }
+.acc-dialog p { margin: 0; font-size: .85rem; }
+.acc-who { font-weight: 600; }
+.acc-dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .25rem; }
+
+/* ==================== MOBILE ==================== */
+/* `screen` keeps these out of print. */
+
+@media screen and (max-width: 720px) {
+
+  /* --- Toolbar: tabs full width, search full width, Add button full width --- */
+  .acc-toolbar { padding: .85rem; gap: .6rem; }
+  .acc-tabs { width: 100%; margin-right: 0; }
+  .acc-tab { flex: 1; text-align: center; padding: .55rem .5rem; }
+  .acc-search { width: 100%; min-width: 0; font-size: 16px; }
+  .acc-toolbar > .acc-btn { width: 100%; padding: .65rem .8rem; font-size: .85rem; }
+
+  /* --- Tables become stacked cards (one card per account). Labels come
+         from the column position, so no PHP changes are needed. Staff has
+         6 columns, Youth has 5, which :has(th:nth-child(6)) tells apart. --- */
+  #acc-table,
+  #acc-table tbody,
+  #acc-table tr,
+  #acc-table td { display: block; width: 100%; }
+
+  #acc-table thead { display: none; }
+
+  #acc-table tr {
+    padding: .9rem 1rem;
+    border-bottom: 1px solid #e6e9f0;
+  }
+
+  #acc-table tbody tr:last-child { border-bottom: none; }
+
+  #acc-table td {
+    position: relative;
+    padding: .2rem 0 .2rem 6.5rem;
+    border: none;
+    overflow-wrap: anywhere;
+  }
+
+  /* Name = card title, no label */
+  #acc-table td:first-child {
+    padding-left: 0;
+    margin-bottom: .35rem;
+    font-size: .95rem;
+  }
+
+  #acc-table td:not(:first-child)::before {
+    position: absolute;
+    left: 0;
+    top: .3rem;
+    font-size: .68rem;
+    font-weight: 700;
+    letter-spacing: .03em;
+    text-transform: uppercase;
+    color: #6b7488;
+  }
+
+  /* Staff labels */
+  #acc-table:has(th:nth-child(6)) td:nth-child(2)::before { content: "Email"; }
+  #acc-table:has(th:nth-child(6)) td:nth-child(3)::before { content: "Role"; }
+  #acc-table:has(th:nth-child(6)) td:nth-child(4)::before { content: "Status"; }
+  #acc-table:has(th:nth-child(6)) td:nth-child(5)::before { content: "Last sign-in"; }
+
+  /* Youth labels (their 5th column is the actions cell, so no label there) */
+  #acc-table:not(:has(th:nth-child(6))) td:nth-child(2)::before { content: "Mobile"; }
+  #acc-table:not(:has(th:nth-child(6))) td:nth-child(3)::before { content: "Login"; }
+  #acc-table:not(:has(th:nth-child(6))) td:nth-child(4)::before { content: "Last sign-in"; }
+
+  /* Actions row: buttons wrap under the card details */
+  #acc-table td.acc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+    padding: .7rem 0 0;
+    margin-top: .4rem;
+    border-top: 1px dashed #e6e9f0;
+    white-space: normal;
+  }
+
+  .acc-actions .acc-btn + .acc-btn,
+  .acc-actions .acc-inline { margin-left: 0; }
+
+  #acc-table td.acc-actions .acc-btn {
+    padding: .5rem .85rem;
+    font-size: .8rem;
+  }
+
+  .acc-note { margin-left: 0; }
+  .acc-foot { padding: .8rem 1rem; }
+
+  /* --- Dialogs: use the screen, scroll if the form is tall, stack buttons --- */
+  .acc-dialog {
+    width: 94vw;
+    max-height: 92dvh;
+    overflow-y: auto;
+  }
+
+  .acc-dialog form { padding: 1.1rem; }
+
+  .acc-dialog input,
+  .acc-dialog select { font-size: 16px; }
+
+  .acc-dialog-actions { flex-direction: column-reverse; }
+  .acc-dialog-actions .acc-btn { width: 100%; padding: .65rem .8rem; font-size: .85rem; }
+}

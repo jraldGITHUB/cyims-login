@@ -1,0 +1,504 @@
+/*
+  Youth Reports page -- KPI cards (reuses dashboard.css's .stat-grid),
+  report-type tabs, Chart.js panels, a printable table, and a print
+  stylesheet that hides the app chrome.
+
+  Page-scoped chart/table classes are intentionally NOT shared with
+  youth_recommend.css, even though the visual language matches it --
+  same reasoning youth_records.css documents at its own top: this page
+  shouldn't depend on, or get silently changed by, edits made for a
+  different page.
+*/
+
+/* ---------- Header row: title + Print/Download ---------- */
+
+.rpt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.rpt-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+/* ---------- Report-type tabs ---------- */
+
+.rpt-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-bottom: 1.1rem;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.rpt-tab-group {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.rpt-tab-group-label {
+  flex-shrink: 0;
+  width: 130px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ink-400);
+}
+
+.rpt-tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+@media (max-width: 680px) {
+  .rpt-tab-group {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
+  }
+  .rpt-tab-group-label {
+    width: auto;
+  }
+}
+
+/* ---------- Barangay filter (Full Youth Listing / OSY Names by Barangay) ---------- */
+
+.rpt-barangay-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 1.1rem;
+}
+
+.rpt-barangay-filter label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-600);
+}
+
+.rpt-barangay-filter select {
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--ink-900);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.7rem;
+  background: var(--white);
+  min-width: 200px;
+}
+
+/* ---------- Print-only heading ----------
+   Hidden on screen (the tabs + KPI cards already say what this is);
+   shown only in @media print, since a printed page has no tabs to
+   read the report type off of. */
+.rpt-print-heading {
+  display: none;
+}
+
+/* ---------- Chart panels ---------- */
+
+.rpt-chart-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.rpt-chart-row-single {
+  grid-template-columns: 1fr;
+}
+
+.rpt-chart-card {
+  background: var(--paper-50);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1rem;
+  min-width: 0;
+}
+
+.rpt-chart-wrap {
+  position: relative;
+  height: 260px;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+@media (max-width: 860px) {
+  .rpt-chart-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Report table ---------- */
+
+.rpt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+/* Monitoring Tool and Full Youth Listing have far more columns than fit
+   a screen (or a portrait page) at readable size -- scroll on screen,
+   shrink on paper (see the print stylesheet below) rather than clipping
+   silently the way a plain overflow:hidden table would. */
+.rpt-table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rpt-table-wide {
+  min-width: 900px;
+}
+
+.rpt-table th {
+  text-align: left;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+  font-weight: 700;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  background: var(--paper-50);
+}
+
+.rpt-table td {
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-900);
+  vertical-align: middle;
+}
+
+.rpt-table tbody tr:hover {
+  background: var(--paper-50);
+}
+
+.rpt-barangay {
+  font-weight: 600;
+}
+
+.rpt-total-row td {
+  font-weight: 700;
+  background: var(--blue-50);
+  border-top: 2px solid var(--blue-500);
+  border-bottom: none;
+}
+
+.rpt-note {
+  margin: 0.9rem 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+  font-style: italic;
+}
+
+/* ---------- Footer: three editable signature blocks + generated timestamp ---------- */
+
+.rpt-footer {
+  margin-top: 2.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.rpt-sign-hint {
+  margin: 0 0 1.1rem;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+  font-style: italic;
+}
+
+.rpt-sign-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.rpt-sign {
+  min-width: 0;
+}
+
+.rpt-sign-caption {
+  margin: 0 0 1.9rem;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+}
+
+.rpt-sign-line {
+  border-bottom: 1px solid var(--ink-400);
+  margin-bottom: 0.4rem;
+}
+
+.rpt-sign-input {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ink-900);
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed var(--ink-400);
+  padding: 0.15rem 0.2rem;
+}
+
+.rpt-sign-input::placeholder {
+  font-weight: 500;
+  color: var(--ink-400);
+}
+
+.rpt-sign-input:focus {
+  outline: 2px solid var(--blue-500);
+  outline-offset: 2px;
+  border-bottom-style: solid;
+}
+
+.rpt-sign-role {
+  margin: 0.3rem 0 0;
+  font-size: 0.75rem;
+  color: var(--ink-500);
+  text-align: center;
+}
+
+.rpt-generated {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-400);
+}
+
+@media (max-width: 680px) {
+  .rpt-sign-grid {
+    grid-template-columns: 1fr;
+    gap: 1.75rem;
+  }
+}
+
+/* ---------- Print letterhead text (shown only on paper) ---------- */
+
+.rpt-eyebrow {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-500);
+}
+
+.rpt-org {
+  margin: 0.1rem 0 0.6rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-700);
+}
+
+.rpt-print-heading h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 620;
+  color: var(--ink-900);
+}
+
+.rpt-print-heading .rpt-sub {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+  color: var(--ink-500);
+}
+
+/* ==================== MOBILE ==================== */
+/* `screen` keeps these out of print -- a portrait A4 page is ~794px wide,
+   which would otherwise trip some of these breakpoints on paper. */
+
+@media screen and (max-width: 720px) {
+
+  .rpt-panel {
+    padding: 1rem;
+  }
+
+  /* --- Header: title on top, Print / Download Word side by side --- */
+  .rpt-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rpt-actions {
+    width: 100%;
+  }
+
+  .rpt-actions .yr-btn {
+    flex: 1;
+  }
+
+  /* --- Report-type tabs: two per row --- */
+  .rpt-tab-row {
+    width: 100%;
+  }
+
+  .rpt-tab-row .yr-btn {
+    flex: 1 1 calc(50% - 0.25rem);
+    white-space: normal;
+    text-align: center;
+  }
+
+  /* --- Barangay picker: label above a full-width select --- */
+  .rpt-barangay-filter {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.35rem;
+  }
+
+  .rpt-barangay-filter select {
+    width: 100%;
+    min-width: 0;
+    font-size: 16px; /* stops iOS Safari zooming on focus */
+  }
+
+  /* --- Charts --- */
+  .rpt-chart-card {
+    padding: 0.75rem;
+  }
+
+  .rpt-chart-wrap {
+    height: 220px;
+  }
+
+  /* --- Tables --- */
+  .rpt-table {
+    font-size: 0.8rem;
+  }
+
+  .rpt-table th {
+    padding: 0.6rem 0.65rem;
+  }
+
+  .rpt-table td {
+    padding: 0.55rem 0.65rem;
+  }
+
+  .rpt-table-wide {
+    min-width: 820px;
+  }
+
+  /* --- Footer --- */
+  .rpt-footer {
+    margin-top: 1.5rem;
+  }
+
+  .rpt-sign-caption {
+    margin-bottom: 1.4rem;
+  }
+
+  .rpt-sign-input {
+    font-size: 16px;
+  }
+}
+
+/* ==================== PRINT STYLESHEET ==================== */
+
+@media print {
+  /* No sidebar, no topbar, no interactive controls -- just the report. */
+  .sidebar,
+  .topbar,
+  .no-print {
+    display: none !important;
+  }
+
+  /* .app-shell is a 2-column grid (sidebar + main) on screen; with the
+     sidebar hidden it still reserves that column's width unless the
+     grid itself is turned off. */
+  .app-shell {
+    display: block !important;
+  }
+
+  .content {
+    padding: 0 !important;
+  }
+
+  body {
+    background: #fff !important;
+  }
+
+  .stat-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+    margin-bottom: 1rem !important;
+  }
+
+  .stat-card {
+    box-shadow: none !important;
+    border: 1px solid #ccc !important;
+    break-inside: avoid;
+  }
+
+  .panel {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  .rpt-print-heading {
+    display: block !important;
+    margin-bottom: 1.25rem;
+  }
+
+  .rpt-chart-row {
+    break-inside: avoid;
+  }
+
+  .rpt-chart-card {
+    background: #fff !important;
+    border: 1px solid #ddd !important;
+  }
+
+  .rpt-table thead {
+    display: table-header-group;
+  }
+
+  .rpt-table tr {
+    break-inside: avoid;
+  }
+
+  /* Wide tables (Monitoring Tool, Full Youth Listing) never fit portrait
+     at normal size -- shrink text/padding hard so as much survives on
+     paper as possible; the on-screen note already tells people to pick
+     Landscape in the print dialog for these. */
+  .rpt-table-wide {
+    font-size: 0.62rem;
+    min-width: 0;
+  }
+
+  .rpt-table-wide th,
+  .rpt-table-wide td {
+    padding: 0.35rem 0.4rem;
+  }
+
+  .rpt-table-scroll {
+    overflow-x: visible;
+  }
+
+  .rpt-total-row td {
+    background: #eef1f5 !important;
+  }
+
+  .rpt-footer {
+    margin-top: 2rem;
+  }
+
+  .rpt-sign-input {
+    border-bottom: none;
+    color: #000 !important;
+  }
+
+  @page {
+    margin: 1.4cm;
+  }
+}

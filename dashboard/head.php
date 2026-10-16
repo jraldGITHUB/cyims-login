@@ -249,14 +249,13 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
 
       <div class="section-heading"><h2>Quick actions</h2></div>
       <div class="quick-actions">
-        <a class="quick-action" href="#" aria-disabled="true" onclick="return false;">
-          <span class="quick-action-soon">Soon</span>
+        <a class="quick-action" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/ManageAccounts/accounts.php">
           <span class="quick-action-icon">
             <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="10" y1="4" x2="10" y2="16"/><line x1="4" y1="10" x2="16" y2="10"/></svg>
           </span>
           <span>
-            <strong>Create staff account</strong>
-            <span>Add a Focal Person or Head</span>
+            <strong>Manage accounts</strong>
+            <span>Staff and youth logins</span>
           </span>
         </a>
         <a class="quick-action" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">

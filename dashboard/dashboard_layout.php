@@ -16,7 +16,7 @@ declare(strict_types=1);
  * Opens the document, sidebar, topbar, and <main class="content">.
  * Every dashboard page's own markup goes right after calling this.
  *
- * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records'
+ * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records' | 'training_programs' | 'recommend' | 'activity_log' | 'accounts' | 'youth_reports'
  * @param string $pageTitle Big topbar heading, e.g. "Dashboard" or "Youth Records"
  * @param string $pageSubtitle Small text under the heading (optional)
  * @param array<string> $extraStylesheets Extra CSS paths this page needs, relative to BASE_URL,
@@ -103,15 +103,19 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
         </a>
       </li>
       <?php if ($isHead): ?>
-      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">
-        <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5l6 2.2v5c0 4-2.6 6.8-6 7.8-3.4-1-6-3.8-6-7.8v-5z"/><circle cx="10" cy="8.6" r="1.7"/><path d="M7.2 13c.6-1.3 1.7-2 2.8-2s2.2.7 2.8 2"/></svg></span>
-        Staff Accounts <span class="nav-soon">Soon</span>
-      </a></li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'accounts' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/ManageAccounts/accounts.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5l6 2.2v5c0 4-2.6 6.8-6 7.8-3.4-1-6-3.8-6-7.8v-5z"/><circle cx="10" cy="8.6" r="1.7"/><path d="M7.2 13c.6-1.3 1.7-2 2.8-2s2.2.7 2.8 2"/></svg></span>
+          Manage Accounts
+        </a>
+      </li>
       <?php endif; ?>
-      <li><a class="nav-link" href="#" aria-disabled="true" onclick="return false;">
-        <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V10M10 16V6M16 16v-4"/></svg></span>
-        Reports <span class="nav-soon">Soon</span>
-      </a></li>
+      <li>
+        <a class="nav-link<?= $activeNav === 'youth_reports' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_reports.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V10M10 16V6M16 16v-4"/></svg></span>
+          Reports
+        </a>
+      </li>
     </ul>
     <div class="sidebar-footer">
       <span class="avatar"><?= $initial ?></span>

@@ -7,7 +7,7 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 // View-only for Head, same convention as youth_records.php and
-// training_programs.php -- adding/removing/changing status is Focal
+// training_programs.php -- inviting/removing/changing status is Focal
 // Person work.
 require_role(['focal_person', 'head']);
 
@@ -52,70 +52,64 @@ if (!$enrollResult['ok']) {
     $connectionError = $enrollResult['error'];
 }
 
-// Certification-eligible participants -- deliberately ONLY status
-// 'completed', not 'ongoing' or 'dropped' (or any unrecognized status,
-// which would otherwise render as the catch-all gray pill). A
-// certification represents actually finishing the program; someone
-// still in progress or who dropped out hasn't earned one for THIS
-// program. Used both to gate the "Add a certification" panel itself and
-// to populate its Youth picker below.
-$completedEnrollments = array_values(array_filter(
-    $enrollments,
-    static fn(array $e): bool => $e['status'] === 'completed'
-));
-
-$enrolledYouthIds = array_column($enrollments, 'youth_id');
-
 // "Already joined" = currently ongoing or completed -- NOT dropped.
 // A dropped participant is deliberately still eligible to appear as a
 // candidate again below (Recommended Participants / All Youth), since
 // dropping out isn't a permanent disqualification -- circumstances
-// change and staff may want to re-enroll them later. $enrolledYouthIds
-// above (all statuses, dropped included) is kept as-is for the
-// certifications lookup right below -- a dropped participant may still
-// have genuinely earned a certification before dropping, that shouldn't
-// disappear.
+// change and staff may want to invite them again later.
 $joinedYouthIds = array_column(
     array_filter($enrollments, static fn(array $e): bool => $e['status'] !== 'dropped'),
     'youth_id'
 );
 
-// Certifications for this program's participants only -- scoped here
-// rather than fetched for every youth in the system, since this page
-// is specifically about managing THIS program's people. Skipped
-// entirely if no one's enrolled yet (an empty "in.()" filter is
-// malformed against PostgREST).
-$certsByYouth = [];
-if (!empty($enrolledYouthIds)) {
-    $idList = implode(',', array_map('urlencode', $enrolledYouthIds));
-    $certsResult = supabase_select(
-        $accessToken, 'youth_certifications',
-        'select=id,youth_id,certification_name,issued_by,date_earned&youth_id=in.(' . $idList . ')&order=date_earned.desc.nullslast'
-    );
-    if ($certsResult['ok']) {
-        foreach ($certsResult['rows'] as $cert) {
-            $certsByYouth[$cert['youth_id']][] = $cert;
+// ---- Invitations for THIS program ----
+// Enrolling is no longer something the focal person does directly: they
+// INVITE a youth, and the youth accepts or declines from their own
+// dashboard (youth/invitation_respond.php). The enrollment row only
+// appears once the youth accepts.
+//   pending  -> shows an "Invited" pill + Cancel instead of a Send button
+//   declined -> shows a small "Declined" pill; staff may still re-invite
+$pendingInviteIds = [];
+$declinedInviteIds = [];
+$invResult = supabase_select(
+    $accessToken, 'training_invitations',
+    'select=youth_id,status,created_at&program_id=eq.' . urlencode($programId)
+        . '&status=in.(pending,declined)&order=created_at.desc'
+);
+if ($invResult['ok']) {
+    foreach ($invResult['rows'] as $inv) {
+        if ($inv['status'] === 'pending') {
+            $pendingInviteIds[$inv['youth_id']] = true;
+        } elseif ($inv['status'] === 'declined') {
+            $declinedInviteIds[$inv['youth_id']] = true;
         }
-    } elseif ($connectionError === null) {
-        $connectionError = $certsResult['error'];
     }
+} elseif ($connectionError === null) {
+    $connectionError = $invResult['error'];
 }
 
-$allYouthResult = supabase_select($accessToken, 'youth_records', 'select=id,full_name,barangay,category,skills&order=full_name.asc');
+$allYouthResult = supabase_select($accessToken, 'youth_records', 'select=id,full_name,barangay,category,skills,auth_user_id&order=full_name.asc');
 $allYouth = $allYouthResult['rows'];
 if (!$allYouthResult['ok'] && $connectionError === null) {
     $connectionError = $allYouthResult['error'];
 }
 $youthById = [];
+// A youth "has an account" when youth_records.auth_user_id is set (the same
+// link current_youth_id() uses). Read straight from the youth list -- no
+// extra request, no role-dependent helper that could silently return nothing.
+$accountYouthIds = [];
 foreach ($allYouth as $y) {
     $youthById[$y['id']] = $y;
+    if (!empty($y['auth_user_id'])) {
+        $accountYouthIds[$y['id']] = true;
+    }
 }
 
 // ---- Recommended participants for THIS program ----
 // Pulled from recommendation_log -- the persisted audit trail every
 // "Analyze Recommended Programs" run writes to (see youth_recommend.php)
 // -- NOT from PHP session data. This is deliberate: it means this table
-// is populated correctly whether staff arrived here by clicking "Enroll"
+// is populated correctly whether staff arrived here by clicking "Invite"
 // on the Recommendations page, or navigated here directly without ever
 // touching that page in this session. recommendation_log stores the
 // program by NAME, not id (see sql/certifications_and_training_history.sql),
@@ -162,7 +156,7 @@ usort($recommendedYouth, static fn($a, $b) => $b['match_percent'] <=> $a['match_
 // Only youth who are NOT currently joined (ongoing/completed) AND NOT
 // already listed in the Recommended Participants table above show up
 // here. A previously dropped participant is deliberately still shown --
-// see $joinedYouthIds above -- so staff can re-enroll them if
+// see $joinedYouthIds above -- so staff can invite them again if
 // circumstances change. A name already visible above doesn't need to be
 // repeated in this second, unranked list.
 $search = trim((string) ($_GET['search'] ?? ''));
@@ -182,14 +176,92 @@ $availableYouth = array_values(array_filter($allYouth, static function (array $y
 $statusLabels = ['ongoing' => 'Ongoing', 'completed' => 'Completed', 'dropped' => 'Dropped'];
 $statusColors = ['ongoing' => 'blue', 'completed' => 'green', 'dropped' => 'gold'];
 
-// New enrollments are allowed while a program is Active or Upcoming --
+// New invitations are allowed while a program is Active or Upcoming --
 // recruiting people ahead of a program's start date is normal.
-// training_participant_save.php enforces the same rule server-side
-// (the real boundary, since youth_recommend.php's "Enroll" button also
-// posts there) -- this is just what the UI shows so a focal person
-// sees why before they even click, instead of clicking Enroll and only
-// then getting bounced back with an error.
+// training_invitation_send.php enforces the same rule server-side (the
+// real boundary, since youth_recommend.php's "Invite" button also posts
+// there, and respond_to_invitation() re-checks it again when the youth
+// accepts) -- this is just what the UI shows so a focal person sees why
+// before they even click.
 $programCanEnroll = in_array($program['status'] ?? '', ['Active', 'Upcoming'], true);
+
+/**
+ * Renders the action cell for one candidate row (used by both the
+ * Recommended Participants and All Youth tables, so the invite UI is
+ * defined exactly once):
+ *   - invitation pending  -> "Invited" pill + Cancel link
+ *   - otherwise           -> "Send invitation" button (disabled with a
+ *                            tooltip if the program isn't Active/Upcoming),
+ *                            plus a small "Declined" pill if they said no
+ *                            to an earlier invitation.
+ * Head is view-only: only the invitation STATUS is shown (Invited /
+ * Declined), never a button or form. Sending and cancelling are Focal
+ * Person only -- training_invitation_send.php enforces that server-side
+ * with require_role(['focal_person']); this just keeps the UI honest.
+ */
+$renderInviteCell = static function (string $youthId) use ($isFocal, $accountYouthIds, $pendingInviteIds, $declinedInviteIds, $programId, $csrfToken, $programCanEnroll): void {
+    if (!$isFocal) {
+        if (isset($pendingInviteIds[$youthId])) {
+            echo '<span class="pill gold" title="Waiting for the youth to accept or decline">Invited</span>';
+        } elseif (isset($declinedInviteIds[$youthId])) {
+            echo '<span class="pill gray" title="This youth declined an earlier invitation">Declined</span>';
+        } elseif (!isset($accountYouthIds[$youthId])) {
+            echo '<span class="pill gray" title="This youth has no account yet">No account</span>';
+        } else {
+            echo '<span class="yr-dash">&mdash;</span>';
+        }
+        return;
+    }
+
+    $action = htmlspecialchars(BASE_URL) . '/dashboard/training_invitation_send.php';
+    $redirectTo = htmlspecialchars((string) ($_SERVER['REQUEST_URI'] ?? ''));
+    $csrf = htmlspecialchars($csrfToken);
+    $pid = htmlspecialchars($programId);
+    $yid = htmlspecialchars($youthId);
+
+    if (isset($pendingInviteIds[$youthId])) {
+        echo '<form method="post" action="' . $action . '" class="tpp-invite-wrap">';
+        echo '<input type="hidden" name="csrf_token" value="' . $csrf . '">';
+        echo '<input type="hidden" name="action" value="cancel">';
+        echo '<input type="hidden" name="program_id" value="' . $pid . '">';
+        echo '<input type="hidden" name="youth_id" value="' . $yid . '">';
+        echo '<input type="hidden" name="redirect_to" value="' . $redirectTo . '">';
+        echo '<span class="pill gold" title="Waiting for the youth to accept or decline">Invited</span>';
+        echo '<button type="submit" class="tpp-invite-cancel" onclick="return confirm(\'Cancel this invitation?\');">Cancel</button>';
+        echo '</form>';
+        return;
+    }
+
+    echo '<form method="post" action="' . $action . '" class="tpp-invite-wrap">';
+    echo '<input type="hidden" name="csrf_token" value="' . $csrf . '">';
+    echo '<input type="hidden" name="program_id" value="' . $pid . '">';
+    echo '<input type="hidden" name="youth_id" value="' . $yid . '">';
+    echo '<input type="hidden" name="redirect_to" value="' . $redirectTo . '">';
+    if (isset($declinedInviteIds[$youthId])) {
+        echo '<span class="pill gray" title="This youth declined an earlier invitation">Declined</span>';
+    }
+
+    // The button is ALWAYS shown. When it can't be used it is disabled and a
+    // hover tooltip says why -- no account, program not Active/Upcoming, or
+    // both. (Enforced server-side and in the database as well; this is just
+    // what the person sees.)
+    $reasons = [];
+    if (!isset($accountYouthIds[$youthId])) {
+        $reasons[] = 'No account yet';
+    }
+    if (!$programCanEnroll) {
+        $reasons[] = 'Program is not Active or Upcoming';
+    }
+
+    if (empty($reasons)) {
+        echo '<button type="submit" class="tpp-enroll-btn">&#9993; Send invitation</button>';
+    } else {
+        echo '<span class="tpp-enroll-tip" data-tooltip="' . htmlspecialchars(implode(' · ', $reasons)) . '" tabindex="0">';
+        echo '<button type="submit" class="tpp-enroll-btn" disabled>&#9993; Send invitation</button>';
+        echo '</span>';
+    }
+    echo '</form>';
+};
 
 $activeNav = 'training_programs';
 dashboard_header('training_programs', 'Manage Participants', $program['name'], ['/dashboard/training_programs.css', '/dashboard/training_participants.css']);
@@ -217,7 +289,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   <p class="panel-title"><?= htmlspecialchars($program['name']) ?> &mdash; <?= count($enrollments) ?> / <?= (int) $program['slots'] ?> enrolled</p>
 
   <?php if (empty($enrollments)): ?>
-    <div class="empty-state"><p>No one is enrolled in this program yet. Add a participant below.</p></div>
+    <div class="empty-state"><p>No one is enrolled in this program yet. <?= $isFocal ? 'Invite a participant below &mdash; they\'ll appear here once they accept.' : '' ?></p></div>
   <?php else: ?>
     <div class="yr-table-scroll">
       <table class="yr-table">
@@ -227,7 +299,6 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
             <th>Barangay</th>
             <th>Classification</th>
             <th>Status</th>
-            <th>Certifications</th>
             <?php if ($isFocal): ?><th></th><?php endif; ?>
           </tr>
         </thead>
@@ -255,28 +326,6 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
                   <span class="pill <?= $statusColors[$e['status']] ?? 'gray' ?>"><?= htmlspecialchars($statusLabels[$e['status']] ?? $e['status']) ?></span>
                 <?php endif; ?>
               </td>
-              <td>
-                <?php $youthCerts = $certsByYouth[$e['youth_id']] ?? []; ?>
-                <?php if (empty($youthCerts)): ?>
-                  <span class="yr-dash">—</span>
-                <?php else: ?>
-                  <div class="tpp-cert-list">
-                    <?php foreach ($youthCerts as $cert): ?>
-                      <span class="tpp-cert-chip">
-                        <?= htmlspecialchars($cert['certification_name']) ?>
-                        <?php if ($isFocal): ?>
-                          <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/certification_delete.php" onsubmit="return confirm('Remove this certification?');" style="display:inline;">
-                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-                            <input type="hidden" name="certification_id" value="<?= htmlspecialchars($cert['id']) ?>">
-                            <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($_SERVER['REQUEST_URI']) ?>">
-                            <button type="submit" class="tpp-cert-remove" title="Remove certification" aria-label="Remove certification">&times;</button>
-                          </form>
-                        <?php endif; ?>
-                      </span>
-                    <?php endforeach; ?>
-                  </div>
-                <?php endif; ?>
-              </td>
               <?php if ($isFocal): ?>
               <td class="yr-actions">
                 <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_delete.php" onsubmit="return confirm('Remove <?= htmlspecialchars(addslashes($y['full_name'] ?? 'this participant')) ?> from this program?');" style="display:inline;">
@@ -297,52 +346,10 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   <?php endif; ?>
 </div>
 
-<?php if ($isFocal && $program['status'] === 'Completed' && !empty($completedEnrollments)): ?>
-<div class="panel" style="margin-bottom:1.5rem;">
-  <p class="panel-title">Add a certification</p>
-  <p class="panel-sub">Log a certification earned by one of this program's participants. Defaults to this program's own name, since that's usually the qualification completing it actually earns -- edit it if the certification is called something else.</p>
-
-  <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/certification_save.php" class="yr-form">
-    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-    <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($_SERVER['REQUEST_URI']) ?>">
-
-    <div class="yr-form-row yr-form-grid">
-      <label>Youth
-        <select name="youth_id" required>
-          <option value="">Select…</option>
-          <?php foreach ($completedEnrollments as $e): ?>
-            <?php $y = $youthById[$e['youth_id']] ?? null; ?>
-            <?php if ($y): ?>
-              <option value="<?= htmlspecialchars($e['youth_id']) ?>"><?= htmlspecialchars($y['full_name']) ?></option>
-            <?php endif; ?>
-          <?php endforeach; ?>
-        </select>
-      </label>
-      <label>Certification name
-        <input type="text" name="certification_name" required value="<?= htmlspecialchars($program['name']) ?>">
-      </label>
-    </div>
-
-    <div class="yr-form-row yr-form-grid">
-      <label>Issued by <span style="font-weight:400; color:var(--ink-500);">(optional)</span>
-        <input type="text" name="issued_by" placeholder="e.g. TESDA">
-      </label>
-      <label>Date earned <span style="font-weight:400; color:var(--ink-500);">(optional)</span>
-        <input type="date" name="date_earned">
-      </label>
-    </div>
-
-    <button type="submit" class="yr-btn yr-btn-primary">Add certification</button>
-  </form>
-</div>
-<?php endif; ?>
-
-<?php if ($isFocal): ?>
-
-<?php if (!$programCanEnroll): ?>
+<?php if ($isFocal && !$programCanEnroll): ?>
   <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
     <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
-      This program's status is <strong><?= htmlspecialchars($program['status']) ?></strong>. New participants can only be enrolled while a program is Active or Upcoming -- change its status on the Training Programs page first if it should be accepting participants.
+      This program's status is <strong><?= htmlspecialchars($program['status']) ?></strong>. Youth can only be invited while a program is Active or Upcoming -- change its status on the Training Programs page first if it should be accepting participants.
     </p>
   </div>
 <?php endif; ?>
@@ -353,14 +360,18 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
     <svg class="tpp-panel-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2l1.4 4.2L16 8l-4.6 1.8L10 14l-1.4-4.2L4 8l4.6-1.8z"/></svg>
     Recommended Participants
   </p>
-  <p class="panel-sub">AI-matched candidates for this program from your latest analyses, not yet enrolled.</p>
+  <?php if ($isFocal): ?>
+    <p class="panel-sub">AI-matched candidates for this program from your latest analyses, not yet enrolled. Send an invitation &mdash; they can accept or decline it from their own dashboard. Only youth with an account can be invited.</p>
+  <?php else: ?>
+    <p class="panel-sub">AI-matched candidates for this program from the latest analyses, not yet enrolled. The Focal Person sends invitations; their status is shown here (view only).</p>
+  <?php endif; ?>
 
   <?php if (empty($recommendedYouth)): ?>
     <p style="font-size:0.85rem; color:var(--ink-500);">No AI-recommended candidates for this program yet. Run <strong>Analyze Recommended Programs</strong> on the Recommendations page to find good-fit candidates.</p>
   <?php else: ?>
     <div class="yr-table-scroll">
       <table class="yr-table">
-        <thead><tr><th>Full Name</th><th>Barangay</th><th>Classification</th><th>Skills</th><th class="tpp-match-col">Match</th><th></th></tr></thead>
+        <thead><tr><th>Full Name</th><th>Barangay</th><th>Classification</th><th>Skills</th><th class="tpp-match-col">Match</th><th><?= $isFocal ? '' : 'Invitation' ?></th></tr></thead>
         <tbody>
           <?php foreach ($recommendedYouth as $y): ?>
             <tr>
@@ -369,21 +380,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
               <td><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span></td>
               <td class="yr-skills"><?= htmlspecialchars($y['skills'] !== null && $y['skills'] !== '' ? $y['skills'] : '—') ?></td>
               <td class="tpp-match-col"><span class="tpp-match-badge"><?= (int) $y['match_percent'] ?>%</span></td>
-              <td>
-                <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php">
-                  <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-                  <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
-                  <input type="hidden" name="youth_id" value="<?= htmlspecialchars($y['id']) ?>">
-                  <input type="hidden" name="status" value="ongoing">
-                  <?php if ($programCanEnroll): ?>
-                    <button type="submit" class="tpp-enroll-btn">+ Enroll</button>
-                  <?php else: ?>
-                    <span class="tpp-enroll-tip" data-tooltip="Program is not Active or Upcoming">
-                      <button type="submit" class="tpp-enroll-btn" disabled>+ Enroll</button>
-                    </span>
-                  <?php endif; ?>
-                </form>
-              </td>
+              <td><?php $renderInviteCell((string) $y['id']); ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>
@@ -392,6 +389,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   <?php endif; ?>
 </div>
 
+<?php if ($isFocal): ?>
 <!-- ===== ALL YOUTH (everyone else -- excludes anyone already shown above) ===== -->
 <div class="panel">
   <p class="panel-title">All Youth</p>
@@ -416,21 +414,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
               <td><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
               <td><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span></td>
               <td class="yr-skills"><?= htmlspecialchars($y['skills'] !== null && $y['skills'] !== '' ? $y['skills'] : '—') ?></td>
-              <td>
-                <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php">
-                  <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-                  <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
-                  <input type="hidden" name="youth_id" value="<?= htmlspecialchars($y['id']) ?>">
-                  <input type="hidden" name="status" value="ongoing">
-                  <?php if ($programCanEnroll): ?>
-                    <button type="submit" class="tpp-enroll-btn">+ Enroll</button>
-                  <?php else: ?>
-                    <span class="tpp-enroll-tip" data-tooltip="Program is not Active or Upcoming">
-                      <button type="submit" class="tpp-enroll-btn" disabled>+ Enroll</button>
-                    </span>
-                  <?php endif; ?>
-                </form>
-              </td>
+              <td><?php $renderInviteCell((string) $y['id']); ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>

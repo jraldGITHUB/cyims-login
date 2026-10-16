@@ -105,15 +105,17 @@
   overflow: hidden;
 }
 
+/* The "no records" message sits directly in the padding-less panel, so it
+   needs its own padding or it hugs the card edge. */
+.yr-table-panel > p {
+  padding: 1.25rem 1.4rem;
+}
+
 .yr-table-scroll {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  /* FIX: the table has 9-11 columns and will always be wider than the
-     panel, which is fine -- overflow-x:auto already lets you scroll it.
-     The problem was that nothing *showed* it was scrollable, so extra
-     columns just looked cut off instead of "scroll for more". A visible
-     scrollbar (instead of the OS's default near-invisible one) makes
-     that obvious. */
+  /* The table has ~19 columns and will always be wider than the panel.
+     A visible scrollbar makes it obvious there's more to scroll to. */
   scrollbar-width: thin;
   scrollbar-color: var(--ink-400) var(--paper-50);
 }
@@ -137,10 +139,8 @@
 
 .yr-table {
   width: 100%;
-  /* FIX: border-collapse:collapse is known to break position:sticky on
-     table cells inconsistently across browsers -- separate + zero
-     spacing looks identical for our bottom-border-only style but keeps
-     sticky columns rendering correctly. */
+  /* border-collapse:collapse breaks position:sticky on cells in some
+     browsers -- separate + zero spacing looks identical here. */
   border-collapse: separate;
   border-spacing: 0;
   font-size: 0.85rem;
@@ -174,12 +174,10 @@
   background: var(--paper-50);
 }
 
-/* FIX: pin Youth ID *and* Full Name together while scrolling
-   horizontally. Pinning only Youth ID left the name sliding out from
-   under it -- you'd scroll one column and be looking at a meaningless
-   fragment of someone's name with no way to tell whose row it was.
-   The fixed width on the first column makes its offset predictable so
-   the second column's `left` lines up exactly against it. */
+/* Pin Youth ID *and* Full Name together while scrolling horizontally so
+   you always know whose row you're looking at. The fixed width on the
+   first column makes the second column's `left` line up exactly. (On
+   phones only the name is pinned -- see the mobile block at the bottom.) */
 .yr-table th:first-child,
 .yr-table td:first-child {
   position: sticky;
@@ -446,5 +444,118 @@
 @media (max-width: 480px) {
   .yr-form-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ==================== MOBILE ==================== */
+/* `screen` keeps these out of print. */
+
+@media screen and (max-width: 720px) {
+
+  /* --- Filter bar: stack search above the buttons, filters in a 2-col grid --- */
+  .yr-filters-row1 {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .yr-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .yr-filters-actions {
+    width: 100%;
+  }
+
+  .yr-filters-actions .yr-btn {
+    flex: 1;
+  }
+
+  .yr-filters-row2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+
+  .yr-filters-row2 select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .yr-filters-row2 .yr-btn {
+    width: 100%;
+  }
+
+  /* 16px inputs stop iOS Safari from zooming the page on focus. */
+  .yr-filters-row2 select,
+  .yr-filters-row1 input.yr-search,
+  .yr-form-row input,
+  .yr-form-row select,
+  .yr-form-row textarea {
+    font-size: 16px;
+  }
+
+  /* --- Table: tighter cells; only the name stays pinned (ID scrolls away)
+         so the pinned part doesn't eat half the screen --- */
+  .yr-table {
+    font-size: 0.8rem;
+  }
+
+  .yr-table th,
+  .yr-table td {
+    padding: 0.7rem 0.8rem;
+  }
+
+  .yr-table th:first-child,
+  .yr-table td:first-child {
+    position: static;
+    z-index: auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .yr-table th:nth-child(2),
+  .yr-table td:nth-child(2) {
+    left: 0;
+    z-index: 2;
+    min-width: 130px;
+  }
+
+  .yr-table-panel > p {
+    padding: 1rem;
+  }
+
+  /* --- Pagination: let the capsule wrap instead of overflowing --- */
+  .yr-pagination {
+    padding: 0.8rem 0.6rem;
+  }
+
+  .yr-pagination-pill {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+    border-radius: 18px;
+  }
+
+  /* --- Modal: full-screen sheet --- */
+  .yr-modal-backdrop {
+    padding: 0;
+  }
+
+  .yr-modal {
+    max-width: none;
+    min-height: 100%;
+    border-radius: 0;
+    padding: 1.1rem 1rem 1.5rem;
+  }
+
+  .yr-modal-actions {
+    flex-direction: column-reverse;
+  }
+
+  .yr-modal-actions .yr-btn {
+    width: 100%;
   }
 }

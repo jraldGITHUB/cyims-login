@@ -88,23 +88,26 @@ function supabase_request(string $method, string $path, array $headers = [], ?ar
 
 /**
  * Low-level request helper for Supabase's ADMIN API
- * (/auth/v1/admin/...), which requires the SERVICE ROLE key instead of
- * the anon key + a user's access token. The service role key bypasses
- * every Row Level Security policy, so it must never reach the browser
- * -- it is only ever read here, server-side, from the
- * SUPABASE_SERVICE_ROLE_KEY constant (add it to config/supabase.php,
- * right next to SUPABASE_URL / SUPABASE_ANON_KEY).
+ * (/auth/v1/admin/...) and for server-side REST calls that must bypass
+ * Row Level Security. Requires the SERVICE ROLE / secret key instead of
+ * the anon key + a user's access token. That key bypasses every RLS
+ * policy, so it must never reach the browser -- it is only ever read
+ * here, server-side, from the SUPABASE_SERVICE_ROLE_KEY constant.
  *
  * Deliberately does NOT reuse supabase_request()'s header-building --
  * that function always sends the anon apikey, and sending both the
  * anon and service-role keys as duplicate 'apikey' headers on the same
- * request is undefined behavior against Supabase's gateway. Keeping
- * this as its own small curl call avoids that entirely.
+ * request is undefined behavior against Supabase's gateway.
+ *
+ * Key formats: legacy service_role keys are JWTs and are sent as both
+ * apikey and Authorization: Bearer. The newer "sb_secret_..." keys are
+ * NOT JWTs, so they are sent as apikey only (no Bearer header).
  *
  * @param array<mixed>|null $body
+ * @param array<string> $extraHeaders e.g. ['Prefer: return=minimal']
  * @return array{ok: bool, status: int, data: mixed, error: ?string}
  */
-function supabase_admin_request(string $method, string $path, ?array $body = null): array
+function supabase_admin_request(string $method, string $path, ?array $body = null, array $extraHeaders = []): array
 {
     if (!function_exists('curl_init')) {
         return [
@@ -120,7 +123,7 @@ function supabase_admin_request(string $method, string $path, ?array $body = nul
             'ok' => false,
             'status' => 0,
             'data' => null,
-            'error' => 'SUPABASE_SERVICE_ROLE_KEY is not configured. Add it to config/supabase.php.',
+            'error' => 'SUPABASE_SERVICE_ROLE_KEY is not configured. Set it as an environment variable or in config/secrets.php.',
         ];
     }
 
@@ -129,14 +132,18 @@ function supabase_admin_request(string $method, string $path, ?array $body = nul
         return ['ok' => false, 'status' => 0, 'data' => null, 'error' => 'Could not open a connection to Supabase.'];
     }
 
+    $headers = [
+        'apikey: ' . SUPABASE_SERVICE_ROLE_KEY,
+        'Content-Type: application/json',
+    ];
+    if (!str_starts_with(SUPABASE_SERVICE_ROLE_KEY, 'sb_secret_')) {
+        $headers[] = 'Authorization: Bearer ' . SUPABASE_SERVICE_ROLE_KEY;
+    }
+
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => [
-            'apikey: ' . SUPABASE_SERVICE_ROLE_KEY,
-            'Authorization: Bearer ' . SUPABASE_SERVICE_ROLE_KEY,
-            'Content-Type: application/json',
-        ],
+        CURLOPT_HTTPHEADER => array_merge($headers, $extraHeaders),
         CURLOPT_CONNECTTIMEOUT => 8,
         CURLOPT_TIMEOUT => 10,
     ]);
@@ -184,16 +191,9 @@ function supabase_admin_request(string $method, string $path, ?array $body = nul
  * requests were submitted (not completion order), each shaped exactly
  * like a single supabase_request() call: ['ok','status','data','error'].
  *
- * This only changes HOW independent, unrelated reads are sent over the
- * wire (all at once instead of queued one-by-one) -- it doesn't change
- * what gets requested, how auth/headers are built, or how responses are
- * interpreted, so it's safe to use anywhere a page currently makes
- * several supabase_select()/supabase_rpc() calls that don't depend on
- * each other's results.
- *
- * Falls back to plain sequential supabase_request() calls if curl_multi
- * isn't available on this host for some reason -- same requests, same
- * results, just without the concurrency win.
+ * Falls back to plain sequential supabase_request() calls if any
+ * curl_multi_* function is unavailable on this host (e.g. InfinityFree
+ * and other shared hosts that disable curl_multi_exec()).
  *
  * @param array<int,array{method:string,path:string,headers?:array<string>,body?:?array}> $requests
  * @return array<int,array{ok: bool, status: int, data: mixed, error: ?string}>
@@ -204,7 +204,24 @@ function supabase_request_multi(array $requests): array
         return [];
     }
 
-    if (!function_exists('curl_multi_init')) {
+    $curlMultiFunctions = [
+        'curl_multi_init',
+        'curl_multi_add_handle',
+        'curl_multi_exec',
+        'curl_multi_select',
+        'curl_multi_getcontent',
+        'curl_multi_remove_handle',
+        'curl_multi_close',
+    ];
+    $curlMultiAvailable = true;
+    foreach ($curlMultiFunctions as $fn) {
+        if (!function_exists($fn)) {
+            $curlMultiAvailable = false;
+            break;
+        }
+    }
+
+    if (!$curlMultiAvailable) {
         $results = [];
         foreach ($requests as $req) {
             $results[] = supabase_request($req['method'], $req['path'], $req['headers'] ?? [], $req['body'] ?? null);
@@ -230,8 +247,7 @@ function supabase_request_multi(array $requests): array
         ];
         $body = $req['body'] ?? null;
         if ($body !== null) {
-            // Same "empty array becomes a JSON object" fix as supabase_request()
-            // -- PostgREST's /rpc/ endpoint expects {} not [] for no-argument calls.
+            // Same "empty array becomes a JSON object" fix as supabase_request().
             $opts[CURLOPT_POSTFIELDS] = empty($body) ? '{}' : json_encode($body);
         }
         curl_setopt_array($ch, $opts);
@@ -288,10 +304,7 @@ function supabase_request_multi(array $requests): array
 
 /**
  * Converts one raw supabase_request()-shaped result (ok/status/data/error)
- * into the same ['ok','rows','error'] shape supabase_select() returns --
- * byte-for-byte the same conversion supabase_select() does internally.
- * Used to unpack a SELECT-style entry out of supabase_request_multi()'s
- * batched results without re-fetching it.
+ * into the same ['ok','rows','error'] shape supabase_select() returns.
  *
  * @param array{ok: bool, status?: int, data: mixed, error: ?string} $rawResult
  * @return array{ok: bool, rows: array, error: ?string}
@@ -335,15 +348,9 @@ function supabase_sign_in(string $email, string $password): array
         'access_token' => $result['data']['access_token'] ?? null,
         'refresh_token' => $result['data']['refresh_token'] ?? null,
         'user_id' => $user['id'] ?? null,
-        // Staff login (login_process.php) ignores this and looks up
-        // public.profiles instead -- youth have no profiles row (that
-        // table is staff-only, see profiles_role_check), so
-        // youth_login_process.php reads role/full_name/is_first_login
-        // from here instead. Accepts either key name -- Supabase Studio's
-        // own "Raw JSON" user view displays this as raw_user_meta_data,
-        // while the /token endpoint's documented response uses
-        // user_metadata; checking both means this works regardless of
-        // which one this project's Auth version actually returns.
+        // Youth have no profiles row, so youth_login_process.php reads
+        // role/full_name/is_first_login from here. Accepts either key
+        // name (user_metadata or raw_user_meta_data).
         'user_metadata' => $user['user_metadata'] ?? $user['raw_user_meta_data'] ?? [],
         'error' => null,
     ];
@@ -351,10 +358,6 @@ function supabase_sign_in(string $email, string $password): array
 
 /**
  * Look up the caller's row in public.profiles (full_name, role, status).
- *
- * The access token is required so Row Level Security scopes the read to
- * "auth.uid() = id" -- with the anon key alone, a signed-in user can only
- * ever fetch their OWN profile through this call. See sql/profiles_setup.sql.
  *
  * @return array{ok: bool, profile: ?array, error: ?string}
  */
@@ -374,8 +377,7 @@ function supabase_get_profile(string $accessToken, string $userId): array
 }
 
 /**
- * Revoke the current Supabase session. Best-effort: logout proceeds
- * locally on the PHP side regardless of whether this call succeeds.
+ * Revoke the current Supabase session. Best-effort.
  */
 function supabase_sign_out(string $accessToken): void
 {
@@ -385,8 +387,6 @@ function supabase_sign_out(string $accessToken): void
 /**
  * Generic SELECT against any table exposed by PostgREST. $query is the
  * raw query-string part, e.g. "select=name,status&order=name.asc&limit=6".
- * Row Level Security still applies -- this only ever sees what the
- * signed-in user's policies allow.
  *
  * @return array{ok: bool, rows: array, error: ?string}
  */
@@ -399,9 +399,7 @@ function supabase_select(string $accessToken, string $table, string $query = '')
 }
 
 /**
- * Generic INSERT against any table exposed by PostgREST. Row Level
- * Security still applies -- an insert this user's policies don't allow
- * comes back as ok=false with Postgres's own error message.
+ * Generic INSERT against any table exposed by PostgREST.
  *
  * @param array<string,mixed> $data Column => value for the new row
  * @return array{ok: bool, row: ?array, error: ?string}
@@ -427,9 +425,7 @@ function supabase_insert(string $accessToken, string $table, array $data): array
 }
 
 /**
- * Generic UPDATE (PATCH) of a single row by id. Row Level Security still
- * applies -- an update this user's policies don't allow comes back as
- * ok=false rather than silently doing nothing.
+ * Generic UPDATE (PATCH) of a single row by id.
  *
  * @param array<string,mixed> $data Column => new value
  * @return array{ok: bool, row: ?array, error: ?string}
@@ -455,9 +451,7 @@ function supabase_update(string $accessToken, string $table, string $id, array $
 }
 
 /**
- * Generic DELETE of a single row by id. Row Level Security still
- * applies -- see sql/youth_records_delete_policy.sql for the one table
- * that currently allows it (youth_records, Head only).
+ * Generic DELETE of a single row by id.
  *
  * @return array{ok: bool, error: ?string}
  */
@@ -473,8 +467,7 @@ function supabase_delete(string $accessToken, string $table, string $id): array
 }
 
 /**
- * Generic SELECT of a single row by id. Thin wrapper over
- * supabase_select() for the common "load one record to edit" case.
+ * Generic SELECT of a single row by id.
  *
  * @return array{ok: bool, row: ?array, error: ?string}
  */
@@ -509,12 +502,8 @@ function supabase_rpc(string $accessToken, string $function, array $args = []): 
 
 /**
  * Shared default-merging logic behind supabase_get_dashboard_stats().
- * Pulled into its own function so a batched/concurrent RPC result (from
- * supabase_request_multi()) can be turned into the same ['ok','stats','error']
- * shape without making a second, redundant request. supabase_get_dashboard_stats()
- * below is unchanged in behavior -- it just calls this instead of inlining it.
  *
- * @param array{ok: bool, data: mixed, error: ?string} $rpcResult Shaped like supabase_rpc()'s return (a raw supabase_request_multi() entry also fits, since it has the same ok/data/error keys plus an unused 'status')
+ * @param array{ok: bool, data: mixed, error: ?string} $rpcResult
  * @return array{ok: bool, stats: array<string,int>, error: ?string}
  */
 function supabase_dashboard_stats_from_rpc_result(array $rpcResult): array
@@ -535,10 +524,7 @@ function supabase_dashboard_stats_from_rpc_result(array $rpcResult): array
 
 /**
  * Everything the dashboard's stat cards and age-bracket panel need, in
- * one round trip via the get_dashboard_stats() SQL function (see
- * sql/dashboard_schema.sql). Falls back to all-zero counts -- rather
- * than a fatal error -- if the RPC isn't reachable yet or the schema
- * hasn't been created, so the page still renders during setup.
+ * one round trip via the get_dashboard_stats() SQL function.
  *
  * @return array{ok: bool, stats: array<string,int>, error: ?string}
  */
@@ -551,12 +537,7 @@ function supabase_get_dashboard_stats(string $accessToken): array
 
 /**
  * Turns a youth's mobile number into the synthetic email Supabase Auth
- * stores for them. Auth requires an email-shaped identifier even though
- * youth only ever type their mobile number -- this address is never
- * actually emailed to anyone, it's purely an internal login key. Used
- * on both sides: here when creating the account, and in
- * youth_login_process.php when translating what the youth typed into
- * something supabase_sign_in() can check.
+ * stores for them. Never actually emailed -- purely an internal login key.
  */
 function youth_synthetic_email(string $mobileNumber): string
 {
@@ -564,27 +545,9 @@ function youth_synthetic_email(string $mobileNumber): string
 }
 
 /**
- * Creates a Supabase Auth account for a newly added youth record, via
- * the Admin API (bypasses email confirmation, which a synthetic address
- * could never receive anyway). Called from youth_save.php (on add) and
- * youth_import.php (per imported row) right after the youth_records
- * insert succeeds.
- *
- * The initial password is whatever the caller decided on (last name,
- * per the current convention) -- this function doesn't choose it, so
- * that policy can change in one place without touching this helper.
- * user_metadata.is_first_login is set to true so
- * youth_login_process.php knows to offer the one-time "want to change
- * your password?" prompt after the very first successful sign-in.
- *
- * @return array{ok: bool, user_id: ?string, error: ?string}
- */
-/**
  * Converts a local PH mobile number (09XXXXXXXXX) to E.164 format
- * (+639XXXXXXXXX), which is the format Supabase Auth's phone field
- * expects. Used only to make the account's Phone column display
- * correctly in Studio -- sign-in itself never touches this, it's
- * still entirely email+password against the synthetic address.
+ * (+639XXXXXXXXX), which is what Supabase Auth's phone field expects.
+ * Only used so the Phone column displays correctly in Studio.
  */
 function mobile_to_e164_ph(string $mobileNumber): string
 {
@@ -593,6 +556,15 @@ function mobile_to_e164_ph(string $mobileNumber): string
         : $mobileNumber;
 }
 
+/**
+ * Creates a Supabase Auth account for a newly added youth record, via
+ * the Admin API (bypasses email confirmation). Called from
+ * youth_save.php (on add) and youth_import.php (per imported row).
+ * user_metadata.is_first_login is set to true so youth_login_process.php
+ * offers the one-time "change your password?" prompt.
+ *
+ * @return array{ok: bool, user_id: ?string, error: ?string}
+ */
 function supabase_admin_create_youth_user(string $mobileNumber, string $initialPassword, string $fullName): array
 {
     $result = supabase_admin_request('POST', '/auth/v1/admin/users', [
@@ -601,10 +573,8 @@ function supabase_admin_create_youth_user(string $mobileNumber, string $initialP
         'email_confirm' => true,
         'user_metadata' => [
             'role' => 'youth',
-            // Supabase Studio's "Display name" column reads a few
-            // different possible keys depending on version -- setting
-            // all three means it shows up regardless of which one this
-            // project's Studio actually checks.
+            // Studio's "Display name" column reads different keys
+            // depending on version -- set all three.
             'full_name' => $fullName,
             'name' => $fullName,
             'display_name' => $fullName,
@@ -619,13 +589,8 @@ function supabase_admin_create_youth_user(string $mobileNumber, string $initialP
 
     $userId = $result['data']['id'] ?? null;
 
-    // Best-effort, separate call: populates Studio's "Phone" column so
-    // it doesn't look like the mobile number ended up in the wrong
-    // field. Deliberately AFTER account creation and its own request,
-    // not merged into the create call above -- if Supabase ever
-    // rejects this specific number for phone-format reasons, it can
-    // only leave the Phone column blank (same as today), never break
-    // account creation itself. Ignored on failure, on purpose.
+    // Best-effort, separate call: populates Studio's "Phone" column.
+    // Ignored on failure, on purpose.
     if ($userId !== null) {
         supabase_admin_request('PUT', '/auth/v1/admin/users/' . urlencode($userId), [
             'phone' => mobile_to_e164_ph($mobileNumber),
@@ -637,10 +602,8 @@ function supabase_admin_create_youth_user(string $mobileNumber, string $initialP
 }
 
 /**
- * Deletes a youth's Supabase Auth account via the Admin API. Called
- * from youth_delete.php right before the youth_records row itself is
- * deleted (using the auth_user_id column that links the two), so a
- * removed record never leaves behind a still-working login.
+ * Deletes a youth's (or staff member's) Supabase Auth account via the
+ * Admin API.
  *
  * @return array{ok: bool, error: ?string}
  */
@@ -652,15 +615,10 @@ function supabase_admin_delete_user(string $userId): array
 }
 
 /**
- * Updates a youth's Supabase Auth account (email and/or metadata and/or
- * password) via the Admin API. Used when a focal person edits a
- * youth's mobile number or last name in youth_save.php, so the
- * synthetic login email and the default password an unused account
- * would fall back to both stay in sync with the record -- and to flip
- * is_first_login back to false once the change-password prompt has
- * been shown (or skipped).
+ * Updates a Supabase Auth account (email, password, user_metadata,
+ * ban_duration, ...) via the Admin API.
  *
- * @param array<string,mixed> $fields Any of: email, password, user_metadata
+ * @param array<string,mixed> $fields
  * @return array{ok: bool, error: ?string}
  */
 function supabase_admin_update_user(string $userId, array $fields): array
@@ -672,10 +630,7 @@ function supabase_admin_update_user(string $userId, array $fields): array
 
 /**
  * Lets a SIGNED-IN user change their own password, using their own
- * access token -- the normal Supabase Auth self-service endpoint, not
- * the Admin API. This is what the youth "change your password" page
- * uses: no service-role key involved, so a youth can only ever change
- * their own password, never anyone else's.
+ * access token -- no service-role key involved.
  *
  * @return array{ok: bool, error: ?string}
  */
