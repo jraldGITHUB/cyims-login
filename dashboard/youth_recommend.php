@@ -53,6 +53,10 @@ if ($runAnalysis || isset($_GET['history_run'])) {
 $activeResultMode = $_SESSION['rec_active_mode'] ?? null;
 
 /**
+ * FUNCTION SUMMARY: Sends one prompt to Google's Gemini API and returns the
+ * raw JSON text it answers with (or a plain-English error). Retries busy /
+ * rate-limited responses up to 3 times before giving up.
+ *
  * Calls the Gemini API (the single model named by GEMINI_MODEL in
  * config/gemini.php) and returns the raw text response.
  *
@@ -183,6 +187,9 @@ const REC_MIN_MATCH_PERCENT = 15;
 const REC_AI_TIME_BUDGET = 45;
 
 /**
+ * FUNCTION SUMMARY: Turns a youth's "skills" and "interests" text into a clean
+ * list of individual lowercase skills, dropping blanks and "n/a"/"none" entries.
+ *
  * Splits a youth's skills + interests into individual normalized skills
  * ("Cooking, Sewing" -> cooking, sewing). The AI judges each SKILL against
  * each program once, and every youth who lists that skill reuses the answer --
@@ -208,6 +215,9 @@ function skill_tokens(array $youth): array
 }
 
 /**
+ * FUNCTION SUMMARY: Builds the unique ID (an md5 hash) used to look up a saved
+ * AI verdict for one program + one skill, so the same question is never asked twice.
+ *
  * Fingerprint of everything an AI verdict for one (program, single skill)
  * judgment depends on. If none of it changed, the saved verdict is reused --
  * which is what makes repeated analyses identical and fast.
@@ -218,7 +228,12 @@ function token_fingerprint(string $programName, string $token): string
     return md5(implode("\x1f", [REC_PROMPT_VERSION, GEMINI_MODEL, $norm($programName), $norm($token)]));
 }
 
-/** Cleans one AI answer into the exact shape that is saved and later verified. */
+/**
+ * FUNCTION SUMMARY: Takes one raw answer from the AI and cleans it into a safe,
+ * fixed shape (percent clamped to 0-100, lists of strings, trimmed explanation).
+ *
+ * Cleans one AI answer into the exact shape that is saved and later verified.
+ */
 function normalize_verdict(array $entry): array
 {
     $strings = static function ($value): array {
@@ -246,6 +261,10 @@ function normalize_verdict(array $entry): array
 }
 
 /**
+ * FUNCTION SUMMARY: Writes the full instruction text sent to Gemini for one
+ * batch: the judging rules, the numbered program/skill entries, and the exact
+ * JSON format the AI must answer in.
+ *
  * The prompt for one batch of numbered judgments. The AI is asked for a verdict on
  * EVERY numbered entry (0 = no genuine connection) instead of "pick and rank the
  * best N" -- scoring each fixed entry on its own is far more repeatable than a
@@ -298,6 +317,9 @@ function build_pair_prompt(array $lines): string
 }
 
 /**
+ * FUNCTION SUMMARY: Asks Gemini to judge a whole batch of (program, skill) pairs
+ * and collects the verdicts, re-asking once for any entries the AI skipped.
+ *
  * Gets an AI verdict for every judgment in $batch. If the answer comes back
  * missing some entries, asks once more for just those. Returns whatever verdicts
  * were obtained (so completed work can still be saved) and ok=false if any
@@ -363,6 +385,9 @@ function analyze_pair_batch(array $batch): array
 }
 
 /**
+ * FUNCTION SUMMARY: Formats a saved timestamp as Philippine time (UTC+8) so
+ * History dates always read correctly regardless of the server's timezone.
+ *
  * Formats a Unix timestamp in Philippine time (Asia/Manila, UTC+8, no daylight
  * saving), whatever timezone the server itself runs in. History times come from
  * Supabase as UTC; date() would print them in the server's own timezone
@@ -375,7 +400,11 @@ function ph_date(string $format, int $timestamp): string
         ->format($format);
 }
 
-/** Two-letter initials for an avatar circle, e.g. "Kevin Alvarado" -> "KA". */
+/**
+ * FUNCTION SUMMARY: Makes the 1-2 letter initials shown in a person's avatar circle.
+ *
+ * Two-letter initials for an avatar circle, e.g. "Kevin Alvarado" -> "KA".
+ */
 function initials(string $name): string
 {
     $parts = array_filter(preg_split('/\s+/', trim($name)) ?: []);
@@ -389,6 +418,9 @@ function initials(string $name): string
 }
 
 /**
+ * FUNCTION SUMMARY: Breaks a program name (e.g. "Food Processing NC II") into
+ * its meaningful keywords, ignoring filler words like "and", "training", "NC".
+ *
  * Splits a program name into its significant keywords (same stopword
  * filtering keyword_overlap() always used). Pulled out on its own so it
  * can be computed ONCE per program and reused across every youth checked
@@ -409,6 +441,9 @@ function program_keywords(string $programName): array
 }
 
 /**
+ * FUNCTION SUMMARY: Counts how many of a program's keywords appear in a block
+ * of text (a youth's skills + interests). More hits = stronger word overlap.
+ *
  * Same overlap-counting rule keyword_overlap() always used, just taking
  * the already-split program keyword list as input instead of re-deriving
  * it from the program name on every call. See program_keywords() above.
@@ -429,6 +464,9 @@ function keyword_overlap_from_words(array $programWords, string $combinedText): 
 }
 
 /**
+ * FUNCTION SUMMARY: One-call convenience version of the keyword overlap score:
+ * takes a program NAME and a text block, returns the number of shared keywords.
+ *
  * Free, instant, deterministic keyword-overlap score between a program
  * name and a block of youth text (skills + interests). This is what
  * powers the "Recommended Programs" demand list AND the sort hint for
@@ -445,7 +483,12 @@ function keyword_overlap(string $programName, string $combinedText): int
     return keyword_overlap_from_words(program_keywords($programName), $combinedText);
 }
 
-/** Buckets an age into the standard youth-program brackets used throughout this page. */
+/**
+ * FUNCTION SUMMARY: Puts an age into one of the page's brackets
+ * (15-17, 18-20, 21-24, 25-30, 31+).
+ *
+ * Buckets an age into the standard youth-program brackets used throughout this page.
+ */
 function age_bucket(int $age): string
 {
     if ($age <= 17) {
@@ -464,6 +507,9 @@ function age_bucket(int $age): string
 }
 
 /**
+ * FUNCTION SUMMARY: Applies the sidebar filters (category, employment, barangay,
+ * age range, skills text) and returns only the youth who pass all of them.
+ *
  * Powers the "Filter Recommendations" panel. Narrows the youth pool used
  * only by the free, instant "Recommended Programs" demand list (and its
  * supporting age chart) below. This is entirely additive, standalone
@@ -510,6 +556,9 @@ function apply_demand_filters(array $youthList, array $filters): array
 }
 
 /**
+ * FUNCTION SUMMARY: Converts a program's demand percentage into the
+ * High / Moderate / Low Demand badge (80%+ / 50%+ / below 50%).
+ *
  * Cosmetic-only bucketing of a program's demand percentage into the
  * High/Moderate/Low badge shown on each "Recommended Programs" row. Purely
  * a display threshold: it never changes qualified_count, match_percent, or
@@ -527,6 +576,9 @@ function demand_label(int $pct): array
 }
 
 /**
+ * FUNCTION SUMMARY: Picks an emoji icon and a color tone for a program's avatar
+ * square by looking for keywords (cook, weld, farm...) in the program name.
+ *
  * Purely cosmetic icon + color pairing for a program's avatar square in
  * the "Recommended Programs" list, picked deterministically from
  * keywords in the program's own name so the same program always renders
@@ -556,6 +608,9 @@ function program_visual(string $name): array
 }
 
 /**
+ * FUNCTION SUMMARY: Works out a youth's priority tier (Very High ... Minimal)
+ * from their category (OSY/ISY/Graduated) and whether they are unemployed.
+ *
  * Six-tier staff priority ranking, used to break ties in match_percent
  * when ordering recommended participants (and shown on each card so the
  * ordering isn't a black box). Mirrors the program's own priority table
@@ -587,6 +642,9 @@ function priority_tier(string $category, bool $isUnemployed): array
 }
 
 /**
+ * FUNCTION SUMMARY: Returns the highest match % a youth is allowed to display,
+ * based on their priority tier (higher-priority tiers can show higher scores).
+ *
  * Highest match % a candidate may DISPLAY, by priority tier (rank from
  * priority_tier(): 0 = Very High ... 5 = Minimal, 99 = Unranked).
  * Applied AFTER the AI verdict, so it never changes what is sent to Gemini,
@@ -605,13 +663,22 @@ function priority_percent_cap(int $rank): int
     return $caps[$rank] ?? 75; // Unranked / data gap: same as the lowest tier
 }
 
-/** Small helper for building pagination/sort/filter links on the demand list. */
+/**
+ * FUNCTION SUMMARY: Builds a "?key=value&..." URL query string for the sort
+ * dropdown and pagination links.
+ *
+ * Small helper for building pagination/sort/filter links on the demand list.
+ */
 function rec_query_string(array $params): string
 {
     return '?' . http_build_query($params);
 }
 
 /**
+ * FUNCTION SUMMARY: Returns the list of recommended youth for ONE program
+ * (one entry per youth, strongest match first), optionally limited to the
+ * youth who pass the sidebar filters. Used by each row's "View Details" dropdown.
+ *
  * Powers the "View Details" dropdown on each Recommended Programs row.
  * NOT an AI call and touches nothing about how matches were computed or
  * verified -- it's the exact same filter the old separate "Program
@@ -823,6 +890,7 @@ if (!isset($demandFilters['program_status'])) {
 }
 $filteredYouthList = apply_demand_filters($youthList, $demandFilters);
 $demandFiltersActive = array_filter($demandFilters, static function ($v) {
+    // Inline function: counts a filter as "active" when it holds any non-empty value.
     return is_array($v) ? !empty($v) : $v !== '';
 });
 
@@ -972,6 +1040,7 @@ if ($runAnalysis) {
         }
         // Likeliest matches first, so a time-limited run still covers the important ones.
         usort($todo, static function ($a, $b) {
+            // Inline function: sorts by keyword score (highest first), then by key for a stable order.
             return $a['score'] !== $b['score'] ? $b['score'] <=> $a['score'] : strcmp($a['key'], $b['key']);
         });
 
@@ -1132,6 +1201,7 @@ if ($runAnalysis) {
             // program -- a total ordering, so identical data always lists in the
             // identical order.
             usort($recommendations, static function ($a, $b) {
+                // Inline function: orders by match %, then priority tier, then name, then program name.
                 if ($a['match_percent'] !== $b['match_percent']) {
                     return $b['match_percent'] <=> $a['match_percent'];
                 }
@@ -1261,6 +1331,8 @@ if ($recommendations !== null) {
         }
     }
     $recommendations = array_values(array_filter($recommendations, static function ($rec) use ($programIdByName, $enrolledProgramsByYouth, &$excludedElsewhereByProgram): bool {
+        // Inline function: keeps a recommendation only if the youth isn't enrolled in a DIFFERENT
+        // program; otherwise counts them as "hidden elsewhere" for that program and drops them.
         $recPid = $programIdByName[(string) ($rec['program'] ?? '')] ?? null;
         foreach ($enrolledProgramsByYouth[(string) ($rec['youth_id'] ?? '')] ?? [] as $enrolledPid => $_unused) {
             if ($recPid === null || (string) $enrolledPid !== $recPid) {
@@ -1538,11 +1610,15 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         </div>
         <script src="/dashboard/vendor/chart.umd.min.js"></script>
         <script>
+          // FUNCTION SUMMARY (chart setup): draws the "candidates by age" bar chart and the
+          // "participants per program" pie chart using Chart.js, or shows an error note
+          // if the Chart.js file failed to load.
           (function () {
             var ageCtx = document.getElementById('age-distribution-chart');
             var programCtx = document.getElementById('program-participants-chart');
             if (!ageCtx && !programCtx) { return; }
             if (typeof window.Chart === 'undefined') {
+              // Chart.js isn't available: replace each chart canvas with a red error message.
               [ageCtx, programCtx].forEach(function (ctx) {
                 if (!ctx) { return; }
                 var n = document.createElement('p');
@@ -1580,6 +1656,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                     legend: { display: false },
                     tooltip: {
                       padding: 10, cornerRadius: 8, titleFont: { size: 12, weight: 'bold' }, bodyFont: { size: 12 },
+                      // Tooltip text for the bar chart: "N candidate(s)".
                       callbacks: { label: function (ctx) { return ctx.parsed.y + ' candidate' + (ctx.parsed.y === 1 ? '' : 's'); } },
                     },
                   },
@@ -1595,6 +1672,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               var palette = ['#0038a8', '#ce1126', '#b3760a', '#2f6b46', '#6b4fbb', '#c2185b', '#00796b', '#8d6e63', '#546174', '#e07b39'];
               var pLabels = <?= json_encode($programParticipantLabels) ?>;
               var pValues = <?= json_encode($programParticipantValues) ?>;
+              // Gives each pie slice a color from the palette, repeating if there are more slices than colors.
               var pColors = pLabels.map(function (_, idx) { return palette[idx % palette.length]; });
               new Chart(programCtx, {
                 type: 'pie',
@@ -1615,7 +1693,9 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                     tooltip: {
                       padding: 10, cornerRadius: 8, titleFont: { size: 12, weight: 'bold' }, bodyFont: { size: 12 },
                       callbacks: {
+                        // Tooltip text for the pie chart: "Program: N participant(s) (P%)".
                         label: function (ctx) {
+                          // Adds up all slices so the percentage can be calculated.
                           var total = ctx.dataset.data.reduce(function (a, b) { return a + b; }, 0);
                           var pct = total > 0 ? Math.round((ctx.parsed / total) * 100) : 0;
                           return ctx.label + ': ' + ctx.parsed + ' participant' + (ctx.parsed === 1 ? '' : 's') + ' (' + pct + '%)';
@@ -2072,12 +2152,14 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 </div>
 
 <script>
-// Generic toggle for the "History" fold-out panel on this page. Purely a
-// show/hide of already server-rendered content; clicking an entry inside
-// just follows its normal link, so no recommendation data or matching
-// logic is touched here.
+// FUNCTION SUMMARY (panel toggle): makes every button with data-toggle-panel
+// (the "History" button and each row's "View Details" button) open/close its
+// matching hidden panel. Purely a show/hide of already server-rendered content;
+// clicking an entry inside just follows its normal link, so no recommendation
+// data or matching logic is touched here.
 (function () {
   document.querySelectorAll('[data-toggle-panel]').forEach(function (btn) {
+    // Click handler: flips the panel between shown and hidden and updates aria-expanded.
     btn.addEventListener('click', function () {
       var panel = document.getElementById(btn.getAttribute('data-toggle-panel'));
       if (!panel) { return; }
@@ -2088,6 +2170,8 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   });
 })();
 
+// FUNCTION SUMMARY (bulk invite controls): wires up each program's
+// "Select all invitable", "Invite top N" and "Invite selected" controls.
 // Bulk invite controls (one bar per program). The per-card checkboxes live
 // outside the bar's <form> and are tied to it with the form="" attribute, so
 // the cards' own single-invite forms don't end up nested inside another form.
@@ -2096,6 +2180,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 // "Select all invitable" only ticks the cards currently visible (cards still
 // folded behind "Show more" are skipped).
 (function () {
+  // Returns every candidate checkbox that belongs to the given bulk form.
   function boxesFor(formId) {
     return Array.prototype.slice.call(document.querySelectorAll('input.rec-bulk-check[form="' + formId + '"]'));
   }
@@ -2107,9 +2192,12 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     var topBtn = bar.querySelector('[data-bulk-top]');
     var locked = bar.getAttribute('data-locked') === '1';
 
+    // Returns how many of this program's candidate checkboxes are currently ticked.
     function selectedCount() {
       return boxesFor(bar.id).filter(function (c) { return c.checked; }).length;
     }
+    // Updates the "N selected" label, enables/disables "Invite selected",
+    // and keeps the "Select all" box in sync with the visible checkboxes.
     function refresh() {
       var n = selectedCount();
       if (countEl) { countEl.textContent = n + ' selected'; }
@@ -2120,18 +2208,21 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       }
     }
 
+    // Any candidate checkbox change for this program refreshes the count/buttons.
     document.addEventListener('change', function (e) {
       if (e.target && e.target.matches && e.target.matches('input.rec-bulk-check[form="' + bar.id + '"]')) {
         refresh();
       }
     });
     if (allBox) {
+      // "Select all invitable": ticks or unticks every currently visible candidate.
       allBox.addEventListener('change', function () {
         boxesFor(bar.id).forEach(function (c) { if (c.offsetParent !== null) { c.checked = allBox.checked; } });
         refresh();
       });
     }
     if (topBtn) {
+      // "Invite top N": ticks the first N eligible candidates, then submits the form.
       topBtn.addEventListener('click', function () {
         var n = parseInt(bar.getAttribute('data-topn'), 10) || 0;
         var picked = 0;
@@ -2144,6 +2235,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         if (picked > 0) { bar.requestSubmit(); }
       });
     }
+    // Submit handler: blocks an empty submit and asks for confirmation before sending invitations.
     bar.addEventListener('submit', function (e) {
       var n = selectedCount();
       if (n === 0) { e.preventDefault(); return; }
@@ -2167,6 +2259,9 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   }
 })();
 
+// FUNCTION SUMMARY (show more / show less): controls the button under each
+// program's participant list. It reveals hidden candidates one batch at a time,
+// and once all are visible the same button becomes "Show less".
 // "Show more" / "Show less" under each program's participant list.
 // Reveals the next batch (= the program's slot count) of recommended
 // participants beyond the free slots. Once everything is visible the same
@@ -2180,10 +2275,13 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
 
   var extraCards = Array.prototype.slice.call(list.querySelectorAll('.rec-extra-card'));
 
+  // Returns the extra candidate cards that are still hidden.
   function hiddenCards() {
     return extraCards.filter(function (c) { return c.style.display === 'none'; });
   }
 
+  // Refreshes the button text ("Show N more (M remaining)" or "Show less")
+  // and flips the chevron arrow to match.
   function updateButton() {
     var left = hiddenCards().length;
     if (left === 0) {
@@ -2197,6 +2295,7 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
     }
   }
 
+  // Click handler: either collapses all extra cards ("Show less") or reveals the next batch.
   btn.addEventListener('click', function () {
     var panel = btn.closest('.rec-row-history-panel');
 
@@ -2225,6 +2324,9 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   updateButton();
 });
 
+// FUNCTION SUMMARY (filter panel behavior): on small screens the Filter
+// Recommendations panel is a collapsible bar (closed by default); on desktop
+// it is always open and can't be collapsed.
 // Filter panel: a collapsible bar on small screens (collapsed by default so the
 // list comes first), a normal always-open panel on desktop.
 (function () {
@@ -2234,15 +2336,20 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   if (narrow.matches) { details.open = false; }
   var summary = details.querySelector('summary');
   if (summary) {
+    // Click handler: lets the "Reset" link work, and stops the panel from collapsing on desktop.
     summary.addEventListener('click', function (e) {
       if (e.target && e.target.closest && e.target.closest('a')) { return; } // let "Reset" work
       if (!narrow.matches) { e.preventDefault(); }                          // desktop: not collapsible
     });
   }
+  // Keeps the panel open whenever the screen grows wide enough to count as desktop.
   var sync = function () { if (!narrow.matches) { details.open = true; } };
   if (narrow.addEventListener) { narrow.addEventListener('change', sync); } else if (narrow.addListener) { narrow.addListener(sync); }
 })();
 
+// FUNCTION SUMMARY (loading overlay): shows the full-screen "AI matching in
+// progress" overlay with rotating status messages when "Analyze Recommended
+// Programs" is submitted.
 // Loading overlay -- shown only for "Analyze Recommended Programs", the
 // one action left on this page that triggers a real Gemini call and can
 // take a few seconds. View Details, pagination, sorting, and filtering
@@ -2264,6 +2371,8 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   var i = 0;
   var timer = null;
 
+  // Turns the overlay on, shows the first message, then cycles to the next
+  // message and icon every 1.1 seconds while the page waits for the server.
   function startLoading() {
     overlay.classList.add('is-active');
     i = 0;
