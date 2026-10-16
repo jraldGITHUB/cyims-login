@@ -120,7 +120,22 @@
 .landing-hero {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(175deg, var(--blue-900) 0%, var(--blue-800) 62%, var(--blue-700) 100%);
+  /* Background photo (assets/images/Landing.png), same technique as
+     the dashboard hero banner: a gradient that's dark where the text
+     sits (left) and fades out toward the right, rather than a flat
+     tint or blend over the whole image. The dark zone is held solid
+     out to ~45% (roughly the width of the text column) before it
+     starts fading, so the paragraph text never catches the fade
+     partway through. `cover` (not `contain`) fills the section
+     edge-to-edge with no letterboxing. Path is relative to this
+     stylesheet (assets/css/ -> ../images/), so it doesn't depend on
+     BASE_URL. */
+  background-image:
+    linear-gradient(90deg, rgba(11, 42, 99, 0.95) 0%, rgba(11, 42, 99, 0.9) 40%, rgba(11, 42, 99, 0.55) 65%, rgba(11, 42, 99, 0.15) 100%),
+    url('../images/Landing.png');
+  background-size: cover, cover;
+  background-position: center, center;
+  background-repeat: no-repeat, no-repeat;
   color: var(--panel-fg);
   padding: clamp(3rem, 7vw, 5.5rem) clamp(1.25rem, 4vw, 3rem) clamp(3.5rem, 8vw, 6rem);
 }
@@ -265,8 +280,10 @@
   gap: 0.45rem;
   padding: 0.55rem 1rem;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: var(--panel-fg);
   font-size: 0.83rem;
   font-weight: 600;
@@ -520,10 +537,19 @@
     transform: none;
   }
 
+  /* The left/right fade mask only makes sense for a single scrolling
+     row -- once the track wraps to multiple rows it was fading the
+     edge of *every* row, which looked broken rather than intentional. */
+  .skill-ribbon {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
   .skill-ribbon-track {
     animation: none;
     flex-wrap: wrap;
     width: 100%;
+    row-gap: 0.6rem;
   }
 
   .landing-btn,

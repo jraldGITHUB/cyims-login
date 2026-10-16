@@ -31,20 +31,47 @@ $connectionError = null;
 
 $allResult = supabase_select(
     $accessToken, 'training_programs',
-    'select=id,name,description,status,slots,start_date,end_date,location,min_age,max_age,education_requirement,focus_skill&order=start_date.asc'
+    'select=id,name,description,status,slots,start_date,end_date,location,focus_skill&order=start_date.asc'
 );
 $allPrograms = $allResult['rows'];
 if (!$allResult['ok']) {
     $connectionError = $allResult['error'];
 }
 
-// Real participant counts, from the view Phase 2 already built --
-// nothing invented here. This also doubles as the source of truth for
-// whether a program has actually been implemented (i.e. someone has
-// ever actually enrolled), independent of whatever status label it
-// currently carries -- a "Completed" program with zero enrollments is
-// a data-entry red flag, and this makes that visible.
-$summaryResult = supabase_select($accessToken, 'training_participation_summary', 'select=program_name,total_enrolled,completion_rate_pct');
+// ---- Auto-complete overdue programs ----
+// If a program's end_date has passed and nobody manually set it to
+// Inactive, flip it to Completed automatically -- staff shouldn't have
+// to remember to come back and change the status by hand once a
+// program's run its course. Runs once per page load, before anything
+// renders, so the grid always reflects today's true state; updates are
+// written back to Supabase immediately and also applied to $allPrograms
+// in memory so this same render shows the corrected status without
+// needing a reload. Deliberately skips Inactive (an explicit "this
+// program is done/paused, leave it alone" signal from staff) and
+// anything already Completed (nothing to change).
+if ($allResult['ok']) {
+    $today = date('Y-m-d');
+    foreach ($allPrograms as &$p) {
+        if (
+            !empty($p['end_date'])
+            && $p['end_date'] < $today
+            && $p['status'] !== 'Inactive'
+            && $p['status'] !== 'Completed'
+        ) {
+            $autoCompleteResult = supabase_update($accessToken, 'training_programs', $p['id'], ['status' => 'Completed']);
+            if ($autoCompleteResult['ok']) {
+                $p['status'] = 'Completed';
+            }
+            // Failure here is silently skipped on purpose -- this is a
+            // background correction of a cosmetic status field, not
+            // something that should block the whole page or surface an
+            // error banner over what's still perfectly viewable data.
+        }
+    }
+    unset($p);
+}
+
+$summaryResult = supabase_select($accessToken, 'training_participation_summary', 'select=program_name,total_enrolled,active_enrolled,completion_rate_pct');
 $summaryByName = [];
 foreach ($summaryResult['rows'] ?? [] as $row) {
     $summaryByName[$row['program_name']] = $row;
@@ -74,11 +101,45 @@ $showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldIn
 $modalTitle = $editId !== '' ? 'Edit training program' : 'Add training program';
 $formValues = $oldInput ?? $editRecord ?? [
     'name' => '', 'description' => '', 'status' => 'Upcoming', 'slots' => '', 'start_date' => '',
-    'end_date' => '', 'location' => '', 'min_age' => '', 'max_age' => '', 'education_requirement' => '', 'focus_skill' => '',
+    'end_date' => '', 'location' => '', 'focus_skill' => '',
 ];
 
-// Status -> pill color + card accent, one place so the two never drift apart.
 $statusColors = ['Upcoming' => 'gold', 'Active' => 'blue', 'Completed' => 'green', 'Inactive' => 'gray'];
+
+/**
+ * Purely cosmetic icon + color pairing for a program's avatar square,
+ * picked deterministically from keywords in the program's own name so
+ * the same program always renders the same way. Never used for matching
+ * or scoring -- display only.
+ *
+ * Kept identical to program_visual() in dashboard/youth_recommend.php on
+ * purpose -- the same program should show the same icon and color no
+ * matter which page it's viewed from. If you add a keyword here, add it
+ * there too (or better: pull this into a shared include both pages
+ * require, so the two copies can't drift apart).
+ */
+function program_visual(string $name): array
+{
+    $n = strtolower($name);
+    $map = [
+        'food' => ['🍳', 'tone-orange'], 'cook' => ['🍳', 'tone-orange'], 'bak' => ['🍳', 'tone-orange'],
+        'pastry' => ['🍳', 'tone-orange'], 'catering' => ['🍳', 'tone-orange'],
+        'electric' => ['⚙️', 'tone-blue'], 'wiring' => ['⚙️', 'tone-blue'],
+        'weld' => ['🔧', 'tone-slate'], 'metal' => ['🔧', 'tone-slate'], 'fabrication' => ['🔧', 'tone-slate'],
+        'agri' => ['🌾', 'tone-green'], 'farm' => ['🌾', 'tone-green'], 'crop' => ['🌾', 'tone-green'], 'garden' => ['🌾', 'tone-green'],
+        'beaut' => ['💇', 'tone-pink'], 'hair' => ['💇', 'tone-pink'], 'salon' => ['💇', 'tone-pink'], 'nail' => ['💇', 'tone-pink'],
+        'comput' => ['💻', 'tone-purple'], 'ict' => ['💻', 'tone-purple'], 'office' => ['💻', 'tone-purple'],
+        'sew' => ['🧵', 'tone-teal'], 'garment' => ['🧵', 'tone-teal'], 'dress' => ['🧵', 'tone-teal'], 'tailor' => ['🧵', 'tone-teal'],
+        'automotive' => ['🚗', 'tone-slate'], 'driv' => ['🚗', 'tone-slate'], 'mechanic' => ['🚗', 'tone-slate'],
+        'carpentry' => ['🪚', 'tone-brown'], 'furniture' => ['🪚', 'tone-brown'], 'cabinet' => ['🪚', 'tone-brown'], 'wood' => ['🪚', 'tone-brown'],
+    ];
+    foreach ($map as $needle => $visual) {
+        if (strpos($n, $needle) !== false) {
+            return $visual;
+        }
+    }
+    return ['🎓', 'tone-blue'];
+}
 
 function qs(array $overrides = []): string
 {
@@ -123,7 +184,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     </div>
     <div class="yr-filters-row2">
       <select name="status">
-        <option value="">All statuses</option>
+        <option value="">All status</option>
         <option value="Upcoming" <?= $filterStatus === 'Upcoming' ? 'selected' : '' ?>>Upcoming</option>
         <option value="Active" <?= $filterStatus === 'Active' ? 'selected' : '' ?>>Active</option>
         <option value="Completed" <?= $filterStatus === 'Completed' ? 'selected' : '' ?>>Completed</option>
@@ -144,17 +205,34 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     <?php foreach ($filtered as $p): ?>
       <?php
         $summary = $summaryByName[$p['name']] ?? null;
-        $enrolled = $summary['total_enrolled'] ?? 0;
+        // Two different questions, two different columns -- conflating
+        // them into one $enrolled variable was a mistake I made fixing
+        // the capacity bar last time:
+        //   - active_enrolled (ongoing + completed) answers "how full
+        //     is this program RIGHT NOW" -- used for the capacity bar,
+        //     since a drop should free up a slot.
+        //   - total_enrolled (lifetime, drops included) answers "has
+        //     anyone EVER engaged with this program" -- used for the
+        //     Implemented badge. A program where everyone dropped was
+        //     still implemented; it just didn't go well. Using
+        //     active_enrolled here would wrongly flip it back to "Not
+        //     yet implemented" the moment the last active participant drops.
+        $enrolled = $summary['active_enrolled'] ?? 0;
+        $everEnrolled = $summary['total_enrolled'] ?? 0;
         $slots = (int) $p['slots'];
         $pct = $slots > 0 ? min(100, round($enrolled / $slots * 100)) : 0;
-        $implemented = $enrolled > 0;
+        $implemented = $everEnrolled > 0;
         $statusKey = strtolower($p['status'] ?? '');
         $statusColor = $statusColors[$p['status']] ?? 'gray';
+        $visual = program_visual($p['name']);
       ?>
       <div class="tp-card tp-status-<?= htmlspecialchars($statusKey) ?>">
         <div class="tp-card-top">
           <div class="tp-badges">
             <span class="pill <?= $statusColor ?>"><?= htmlspecialchars($p['status']) ?></span>
+            <?php if (!empty($p['focus_skill'])): ?>
+              <span class="tp-focus-pill <?= htmlspecialchars($visual[1]) ?>"><?= htmlspecialchars($p['focus_skill']) ?></span>
+            <?php endif; ?>
             <span class="tp-impl-badge <?= $implemented ? 'is-yes' : 'is-no' ?>" title="<?= $implemented ? 'Youth have actually enrolled in this program' : 'No youth have enrolled in this program yet' ?>">
               <?php if ($implemented): ?>
                 <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M6.5 10.3l2.3 2.3 4.7-5"/></svg>
@@ -182,7 +260,10 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
           <?php endif; ?>
         </div>
 
-        <p class="tp-name"><?= htmlspecialchars($p['name']) ?></p>
+        <div class="tp-title-row">
+          <div class="tp-avatar <?= htmlspecialchars($visual[1]) ?>"><?= $visual[0] ?></div>
+          <p class="tp-name"><?= htmlspecialchars($p['name']) ?></p>
+        </div>
         <?php if (!empty($p['description'])): ?><p class="tp-desc"><?= htmlspecialchars($p['description']) ?></p><?php endif; ?>
 
         <div class="tp-meta-grid">
@@ -198,26 +279,17 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
               <span><span class="tp-meta-label">Location</span><span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span></span>
             </div>
           <?php endif; ?>
-          <?php if (!empty($p['min_age']) || !empty($p['max_age'])): ?>
-            <div class="tp-meta-item">
-              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="2.3"/><path d="M2.5 16c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5"/><circle cx="14.5" cy="7" r="1.8"/><path d="M12.8 11.7c1.9.3 3.2 1.8 3.2 4"/></svg></span>
-              <span><span class="tp-meta-label">Age range</span><span class="tp-meta-value"><?= (int) ($p['min_age'] ?? 15) ?>–<?= (int) ($p['max_age'] ?? 30) ?> yrs</span></span>
-            </div>
-          <?php endif; ?>
-          <?php if (!empty($p['education_requirement'])): ?>
-            <div class="tp-meta-item">
-              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l8-3.5L18 8l-8 3.5L2 8z"/><path d="M5.5 9.8v3.4c0 1 2 2.3 4.5 2.3s4.5-1.3 4.5-2.3V9.8"/></svg></span>
-              <span><span class="tp-meta-label">Education</span><span class="tp-meta-value"><?= htmlspecialchars($p['education_requirement']) ?></span></span>
-            </div>
-          <?php endif; ?>
         </div>
-
-        <?php if (!empty($p['focus_skill'])): ?><span class="tag-chip"><?= htmlspecialchars($p['focus_skill']) ?></span><?php endif; ?>
 
         <div class="tp-progress">
           <div class="tp-progress-head"><span>Participants</span><span><?= (int) $enrolled ?> / <?= $slots ?> <span class="tp-progress-pct">(<?= $pct ?>%)</span></span></div>
           <div class="tp-progress-track"><div class="tp-progress-fill" style="width: <?= $pct ?>%;"></div></div>
         </div>
+
+        <a class="yr-btn yr-btn-outline" style="margin-top:0.9rem; width:100%; justify-content:center;" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participants.php?program_id=<?= urlencode($p['id']) ?>">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><circle cx="7" cy="6.5" r="2.6"/><path d="M2.3 16c0-2.7 2.1-4.7 4.7-4.7s4.7 2 4.7 4.7"/><circle cx="14.5" cy="7" r="1.9"/><path d="M12.6 11.9c1.9.4 3.2 1.9 3.2 4.1"/></svg>
+          Manage participants
+        </a>
       </div>
     <?php endforeach; ?>
   </div>
@@ -240,7 +312,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
       <div class="yr-form-row"><label>Description<textarea name="description" rows="2"><?= htmlspecialchars((string) ($formValues['description'] ?? '')) ?></textarea></label></div>
 
       <div class="yr-form-row yr-form-grid">
-        <label>Status<select name="status" required>
+        <label>Status<select name="status" id="tp-status-select" required>
           <option value="Upcoming" <?= ($formValues['status'] ?? '') === 'Upcoming' ? 'selected' : '' ?>>Upcoming</option>
           <option value="Active" <?= ($formValues['status'] ?? '') === 'Active' ? 'selected' : '' ?>>Active</option>
           <option value="Completed" <?= ($formValues['status'] ?? '') === 'Completed' ? 'selected' : '' ?>>Completed</option>
@@ -250,18 +322,13 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
       </div>
 
       <div class="yr-form-row yr-form-grid">
-        <label>Start date<input type="date" name="start_date" value="<?= htmlspecialchars((string) ($formValues['start_date'] ?? '')) ?>"></label>
-        <label>End date<input type="date" name="end_date" value="<?= htmlspecialchars((string) ($formValues['end_date'] ?? '')) ?>"></label>
+        <label>Start date<input type="date" name="start_date" id="tp-start-date" value="<?= htmlspecialchars((string) ($formValues['start_date'] ?? '')) ?>"></label>
+        <label>End date<input type="date" name="end_date" id="tp-end-date" value="<?= htmlspecialchars((string) ($formValues['end_date'] ?? '')) ?>"></label>
       </div>
+      <p class="tp-dates-hint" id="tp-dates-hint" hidden>Start and end date are required for a program marked Active or Upcoming.</p>
 
       <div class="yr-form-row"><label>Location<input type="text" name="location" value="<?= htmlspecialchars((string) ($formValues['location'] ?? '')) ?>"></label></div>
 
-      <div class="yr-form-row yr-form-grid">
-        <label>Min age<input type="number" name="min_age" min="0" value="<?= htmlspecialchars((string) ($formValues['min_age'] ?? '')) ?>"></label>
-        <label>Max age<input type="number" name="max_age" min="0" value="<?= htmlspecialchars((string) ($formValues['max_age'] ?? '')) ?>"></label>
-      </div>
-
-      <div class="yr-form-row"><label>Education requirement<input type="text" name="education_requirement" placeholder="e.g. Senior High" value="<?= htmlspecialchars((string) ($formValues['education_requirement'] ?? '')) ?>"></label></div>
       <div class="yr-form-row"><label>Focus skill tag<input type="text" name="focus_skill" placeholder="e.g. Electrical Wiring" value="<?= htmlspecialchars((string) ($formValues['focus_skill'] ?? '')) ?>"></label></div>
 
       <div class="yr-modal-actions">
@@ -271,6 +338,34 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     </form>
   </div>
 </div>
+
+<script>
+// Active/Upcoming programs need a start and end date -- Completed/Inactive
+// don't (a completed program's dates are historical record, an inactive
+// one may not have a schedule yet). This is UX-side only: it stops staff
+// from submitting an Active program with no dates and getting a vague
+// error back, by making the requirement visible and enforced with the
+// browser's own validation before the form ever submits. The real,
+// authoritative check still belongs in training_program_save.php server-side
+// -- this doesn't replace that, it just makes the common case pleasant.
+(function () {
+  var statusSelect = document.getElementById('tp-status-select');
+  var startInput = document.getElementById('tp-start-date');
+  var endInput = document.getElementById('tp-end-date');
+  var hint = document.getElementById('tp-dates-hint');
+  if (!statusSelect || !startInput || !endInput) { return; }
+
+  function syncRequired() {
+    var needsDates = statusSelect.value === 'Active' || statusSelect.value === 'Upcoming';
+    startInput.required = needsDates;
+    endInput.required = needsDates;
+    if (hint) { hint.hidden = !needsDates; }
+  }
+
+  statusSelect.addEventListener('change', syncRequired);
+  syncRequired();
+})();
+</script>
 
 </body>
 </html>

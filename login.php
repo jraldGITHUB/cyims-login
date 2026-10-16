@@ -70,25 +70,22 @@ unset($_SESSION['old_email']);
       </div>
 
       <h1></h1>
-      
+
     </div>
 
     <p class="brand-footer">
-      
+
     </p>
   </section>
 
   <!-- Form panel -->
-
-<section class="form-panel">
-  <div class="form-card">
-    <a class="form-back-link" href="<?= htmlspecialchars(BASE_URL) ?>/landing.php">
-      <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L6 10l6.5 5.5"/></svg>
-      Back
-    </a>
-
   <section class="form-panel">
     <div class="form-card">
+      <a class="form-back-link" href="<?= htmlspecialchars(BASE_URL) ?>/landing.php">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L6 10l6.5 5.5"/></svg>
+        Back
+      </a>
+
       <p class="eyebrow">Staff sign in</p>
       <h2>Welcome back</h2>
       <p class="lede">Sign in with the account issued to you by your MSWDO administrator.</p>
@@ -131,7 +128,7 @@ unset($_SESSION['old_email']);
       </form>
 
       <p class="form-footer">
-  © 2026 MSWDO Management System – Access restricted to authorized personnel in accordance with the Data Privacy Act of 2012.
+        © 2026 MSWDO Management System – Access restricted to authorized personnel in accordance with the Data Privacy Act of 2012.
       </p>
     </div>
   </section>

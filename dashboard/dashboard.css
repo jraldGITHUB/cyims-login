@@ -22,6 +22,12 @@
   --green-600: #2f6b46;
   --green-50: #eaf3ec;
 
+  --purple-600: #6c3fc7;
+  --purple-50: #efe7fb;
+
+  --pink-600: #c72f6c;
+  --pink-50: #fbe7ef;
+
   --paper-50: #f7f8fa;
   --white: #ffffff;
   --ink-900: #10182b;
@@ -86,8 +92,8 @@ button {
 /* ---------- Sidebar ---------- */
 
 .sidebar {
-  background: var(--white);
-  border-right: 1px solid var(--line);
+  background: var(--blue-900);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   position: sticky;
@@ -100,7 +106,7 @@ button {
   align-items: center;
   gap: 0.7rem;
   padding: 1.35rem 1.25rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .sidebar-seal {
@@ -119,13 +125,13 @@ button {
   font-family: var(--font-display);
   font-size: 1.05rem;
   font-weight: 560;
-  color: var(--blue-900);
+  color: var(--white);
 }
 
 .sidebar-brand-text span {
   display: block;
   font-size: 0.72rem;
-  color: var(--ink-500);
+  color: rgba(255, 255, 255, 0.55);
   margin-top: 0.1rem;
 }
 
@@ -148,7 +154,7 @@ button {
   padding: 0.62rem 0.75rem;
   border-radius: var(--radius-sm);
   text-decoration: none;
-  color: var(--ink-600);
+  color: rgba(255, 255, 255, 0.78);
   font-size: 0.92rem;
   font-weight: 500;
   font-style: italic;
@@ -156,37 +162,26 @@ button {
 }
 
 .nav-link .icon {
-  color: var(--ink-400);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .nav-link:hover {
-  background: var(--paper-50);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .nav-link.is-active {
-  background: var(--blue-50);
-  color: var(--blue-700);
+  background: var(--blue-500);
+  color: var(--white);
   font-weight: 700;
 }
 
 .nav-link.is-active .icon {
-  color: var(--blue-700);
-}
-
-.nav-link.is-active::before {
-  content: '';
-  position: absolute;
-  left: -0.75rem;
-  top: 0.35rem;
-  bottom: 0.35rem;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--gold-500);
+  color: var(--white);
 }
 
 .nav-chevron {
   margin-left: auto;
-  color: var(--blue-700);
+  color: var(--white);
 }
 
 .nav-soon {
@@ -194,9 +189,9 @@ button {
   font-size: 0.62rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--ink-400);
-  background: var(--paper-50);
-  border: 1px solid var(--line);
+  color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   padding: 0.12rem 0.4rem;
   border-radius: 20px;
   font-style: normal;
@@ -211,7 +206,7 @@ button {
   align-items: center;
   gap: 0.65rem;
   padding: 1rem 1.25rem;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .avatar {
@@ -235,13 +230,13 @@ button {
 .sidebar-footer-text strong {
   display: block;
   font-size: 0.85rem;
-  color: var(--ink-900);
+  color: var(--white);
 }
 
 .sidebar-footer-text span {
   display: block;
   font-size: 0.72rem;
-  color: var(--ink-500);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 /* ---------- Topbar ---------- */
@@ -377,6 +372,14 @@ button {
   font-weight: 560;
   color: var(--blue-900);
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.section-heading h2 svg {
+  color: var(--blue-700);
+  flex-shrink: 0;
 }
 
 .section-heading a {
@@ -390,12 +393,112 @@ button {
   text-decoration: underline;
 }
 
+/* ---------- Hero welcome banner ---------- */
+
+.hero-banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  min-height: 190px;
+  border-radius: var(--radius-md);
+  padding: 2rem 2.25rem;
+  margin-bottom: 1.75rem;
+  overflow: hidden;
+  color: var(--white);
+  isolation: isolate;
+}
+
+.hero-photo-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: var(--blue-800);
+  background-size: cover;
+  background-position: center right;
+  background-repeat: no-repeat;
+}
+
+.hero-content {
+  position: relative;
+  z-index: 1;
+  max-width: 60%;
+}
+
+.hero-eyebrow {
+  margin: 0 0 0.15rem;
+  font-size: 0.95rem;
+  opacity: 0.85;
+}
+
+.hero-name {
+  margin: 0 0 0.4rem;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 2rem;
+  color: var(--white);
+}
+
+.hero-office {
+  margin: 0 0 0.6rem;
+  font-size: 0.92rem;
+  opacity: 0.92;
+}
+
+.hero-tagline {
+  margin: 0;
+  max-width: 420px;
+  font-size: 0.85rem;
+  font-style: italic;
+  opacity: 0.85;
+}
+
+.hero-decorative {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  margin-top: 0.25rem;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 1.1rem;
+  line-height: 1.3;
+  text-align: right;
+  color: var(--gold-500);
+  transform: rotate(-2deg);
+  white-space: nowrap;
+  background: rgba(11, 42, 99, 0.6);
+  padding: 0.55rem 1rem;
+  border-radius: 10px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+@media (max-width: 720px) {
+  .hero-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 1.5rem;
+  }
+  .hero-content {
+    max-width: 100%;
+  }
+  .hero-decorative {
+    align-self: flex-end;
+  }
+}
+
 /* Stat cards */
 
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 1rem;
+  /* FIX: this grid had no space below it, so it butted straight up
+     against the panel row that follows (content-row) with almost no
+     visible gap. Match the rhythm used elsewhere (hero-banner uses the
+     same 1.75rem below it). */
+  margin-bottom: 1.75rem;
 }
 
 .stat-card {
@@ -405,6 +508,7 @@ button {
   padding: 1.2rem 1.3rem;
   position: relative;
   overflow: hidden;
+  box-shadow: 0 2px 8px rgba(16, 24, 43, 0.04);
 }
 
 .stat-card::before {
@@ -421,6 +525,8 @@ button {
 .stat-card:has(.stat-icon.gold)::before { background: var(--gold-500); }
 .stat-card:has(.stat-icon.green)::before { background: var(--green-600); }
 .stat-card:has(.stat-icon.red)::before { background: var(--red-600); }
+.stat-card:has(.stat-icon.purple)::before { background: var(--purple-600); }
+.stat-card:has(.stat-icon.pink)::before { background: var(--pink-600); }
 
 .stat-card:hover {
   box-shadow: 0 4px 14px rgba(16, 24, 43, 0.06);
@@ -451,10 +557,16 @@ button {
   flex-shrink: 0;
 }
 
+.stat-icon svg {
+  color: inherit;
+}
+
 .stat-icon.blue { background: var(--blue-50); color: var(--blue-700); }
 .stat-icon.gold { background: var(--gold-50); color: var(--gold-600); }
 .stat-icon.green { background: var(--green-50); color: var(--green-600); }
 .stat-icon.red { background: var(--red-50); color: var(--red-700); }
+.stat-icon.purple { background: var(--purple-50); color: var(--purple-600); }
+.stat-icon.pink { background: var(--pink-50); color: var(--pink-600); }
 
 .stat-value {
   font-family: var(--font-display);
@@ -485,13 +597,22 @@ button {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 1.3rem 1.4rem;
+  box-shadow: 0 2px 8px rgba(16, 24, 43, 0.04);
 }
 
 .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
   font-size: 0.95rem;
   font-weight: 700;
   color: var(--blue-900);
   margin: 0 0 0.2rem;
+}
+
+.panel-title svg {
+  color: var(--blue-700);
+  flex-shrink: 0;
 }
 
 .panel-sub {
@@ -523,15 +644,18 @@ button {
 
 .bracket-track {
   flex: 1;
-  height: 9px;
-  border-radius: 5px;
+  height: 10px;
+  border-radius: 6px;
   background: var(--paper-50);
+  border: 1px solid var(--line);
   overflow: hidden;
 }
 
 .bracket-fill {
+  display: block;
   height: 100%;
-  border-radius: 5px;
+  min-width: 4px;
+  border-radius: 6px;
   background: var(--blue-700);
   transition: width 0.6s ease;
 }
@@ -551,6 +675,10 @@ button {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 0.85rem;
+  /* FIX: same issue as .stat-grid -- no space below this grid, so the
+     "Recent activity" / "Training programs" row directly beneath it
+     had almost no gap above it. */
+  margin-bottom: 1.75rem;
 }
 
 .quick-action {
@@ -584,10 +712,6 @@ button {
   box-shadow: none;
 }
 
-.quick-action[aria-disabled="true"] .quick-action-icon {
-  background: var(--ink-400);
-}
-
 .quick-action-soon {
   position: absolute;
   top: 0.6rem;
@@ -606,12 +730,43 @@ button {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: var(--blue-700);
-  color: var(--white);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: var(--blue-50);
+  color: var(--blue-700);
   flex-shrink: 0;
+  position: relative;
+  /* FIX: plain (non-!important) display:flex here was still losing to
+     something else in the cascade, so the icon fell back to normal
+     top-left inline flow instead of being centered. Forcing it with
+     !important is what actually makes the centering hold. */
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+/* FIX: the icon was rendering dark (not blue-700) and pinned to the
+   top-left corner instead of centered -- both symptoms of something else
+   in the cascade re-declaring position/color on the svg (or on a generic
+   "svg"/"icon" selector) with higher precedence than a plain inherited
+   value. A bare `color: inherit` wasn't enough to win that fight, so this
+   pins down layout and color explicitly and backs them with !important so
+   nothing else in the stylesheet load order can knock them out again. */
+.quick-action-icon svg {
+  position: static !important;
+  top: auto !important;
+  left: auto !important;
+  transform: none !important;
+  display: block !important;
+  margin: 0 !important;
+  color: var(--blue-700) !important;
+}
+
+.quick-action[aria-disabled="true"] .quick-action-icon svg {
+  color: var(--white) !important;
+}
+
+.quick-action[aria-disabled="true"] .quick-action-icon {
+  background: var(--ink-400);
+  color: var(--white);
 }
 
 .quick-action strong {
@@ -675,7 +830,7 @@ button {
   color: var(--ink-500);
 }
 
-/* Program list */
+/* Program list (legacy -- kept for any page still using it) */
 
 .program-list {
   list-style: none;
@@ -726,6 +881,7 @@ button {
 
 .pill.blue { background: var(--blue-100); color: var(--blue-700); }
 .pill.gold { background: var(--gold-50); color: var(--gold-600); }
+.pill.green { background: var(--green-50); color: var(--green-600); }
 
 .empty-state {
   display: flex;
@@ -835,7 +991,7 @@ button {
   background: var(--paper-50);
 }
 
-/* ---------- Shared data table ---------- */
+/* ---------- Shared data table (Youth Records, Training Programs, dashboard panels, etc.) ---------- */
 
 .yr-table-panel {
   padding: 0;
@@ -852,6 +1008,11 @@ button {
   font-size: 0.85rem;
 }
 
+/* FIX: bumped left/right padding from 1.1rem to 1.4rem so the header and
+   cell text lines up with the 1.4rem panel padding used by the section
+   heading above the table (".panel { padding: 1.3rem 1.4rem; }"). At
+   1.1rem the table content sat visibly closer to the edge than everything
+   else in the panel, reading as "no margin". */
 .yr-table th {
   text-align: left;
   font-size: 0.72rem;
@@ -859,13 +1020,13 @@ button {
   text-transform: uppercase;
   color: var(--ink-500);
   font-weight: 700;
-  padding: 0.9rem 1.1rem;
+  padding: 0.9rem 1.4rem;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
 .yr-table td {
-  padding: 0.85rem 1.1rem;
+  padding: 0.85rem 1.4rem;
   border-bottom: 1px solid var(--line);
   color: var(--ink-900);
   vertical-align: middle;
@@ -934,34 +1095,57 @@ button {
 
 .yr-pagination {
   display: flex;
-  gap: 0.35rem;
-  padding: 1rem 1.1rem;
+  justify-content: center;
+  padding: 1rem 1.4rem;
   border-top: 1px solid var(--line);
+}
+
+/* The rounded capsule that holds the arrows + page numbers together. */
+.yr-pagination-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.3rem;
+  box-shadow: 0 2px 6px rgba(16, 24, 43, 0.05);
 }
 
 .yr-page-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  height: 30px;
-  padding: 0 0.5rem;
-  border-radius: 7px;
-  border: 1px solid var(--line);
+  min-width: 32px;
+  height: 32px;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  border: none;
   color: var(--ink-600);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.85rem;
+  font-weight: 700;
   text-decoration: none;
+  line-height: 1;
 }
 
 .yr-page-link.is-active {
-  background: var(--blue-700);
-  border-color: var(--blue-700);
+  background: var(--red-600);
   color: var(--white);
 }
 
-.yr-page-link:not(.is-active):hover {
+.yr-page-link:not(.is-active):not(.is-disabled):hover {
   background: var(--paper-50);
+}
+
+.yr-page-arrow {
+  color: var(--ink-500);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.yr-page-link.is-disabled {
+  opacity: 0.35;
+  pointer-events: none;
 }
 
 /* ---------- Shared modal + form ---------- */
@@ -1080,7 +1264,7 @@ button {
 .dash-donut-wrap {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
+  gap: 1.75rem;
   margin-top: 0.75rem;
   flex-wrap: wrap;
 }
@@ -1094,17 +1278,18 @@ button {
 .dash-donut-val {
   font-family: var(--font-display);
   font-style: italic;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 560;
   fill: var(--ink-900);
 }
 
 .dash-donut-lbl {
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: 10px;
   fill: var(--ink-500);
 }
 
+/* Legacy legend block (kept for backward compatibility) */
 .dash-donut-legend {
   font-size: 0.82rem;
   color: var(--ink-600);
@@ -1118,6 +1303,56 @@ button {
   border-radius: 50%;
   margin-right: 0.4rem;
   vertical-align: middle;
+}
+
+/* New row-based legend -- lists ISY / OSY / Employed / Unemployed side by side with the donut */
+.legend-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-width: 220px;
+}
+
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+.legend-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.legend-label {
+  flex: 1;
+  color: var(--ink-600);
+  font-weight: 500;
+}
+
+.legend-count {
+  width: 48px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--ink-900);
+}
+
+.legend-pct {
+  width: 40px;
+  text-align: right;
+  font-size: 0.78rem;
+  color: var(--ink-500);
 }
 
 /* Placeholder banner for not-yet-built pages */
@@ -1239,6 +1474,10 @@ button {
   /* Stat cards become 2-column on tablet, 1-column on phone */
   .stat-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .hero-banner {
+    min-height: unset;
   }
 }
 

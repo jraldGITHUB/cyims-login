@@ -44,6 +44,27 @@
   gap: 0.4rem;
 }
 
+/* Small colored dot in front of every pill on this page's cards (status,
+   focus-skill) -- purely a page-scoped visual add via ::before, so the
+   shared .pill class used elsewhere in the app (Recommendations,
+   Participants, etc.) is untouched. currentColor means the dot
+   automatically matches whichever pill variant's own text color, no
+   per-variant duplication needed. */
+.tp-card .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.tp-card .pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
 .tp-card-actions {
   display: flex;
   gap: 0.4rem;
@@ -84,6 +105,71 @@
   border-color: var(--line);
 }
 
+/* Focus-skill pill -- promoted from the plain tag-chip that used to sit
+   near the bottom of the card, up into the badge row next to status.
+   Colored per program TYPE using the exact same tone mapping as the
+   avatar square below (see program_visual() in training_programs.php),
+   so a program's category color is consistent everywhere on the card,
+   not an arbitrary third color. */
+.tp-focus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.22rem 0.6rem;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+
+.tp-focus-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.tp-focus-pill.tone-orange { background: #fdead4; color: #b3760a; }
+.tp-focus-pill.tone-blue { background: var(--blue-50); color: var(--blue-700); }
+.tp-focus-pill.tone-slate { background: #e7ebf1; color: #45526b; }
+.tp-focus-pill.tone-green { background: #e3f2e7; color: #2f6b46; }
+.tp-focus-pill.tone-pink { background: #fbe6ef; color: #a34774; }
+.tp-focus-pill.tone-purple { background: #ece6fb; color: #5b3fae; }
+.tp-focus-pill.tone-teal { background: #dff3f1; color: #1f7a6c; }
+.tp-focus-pill.tone-brown { background: #efe3d6; color: #7a5230; }
+
+/* Icon avatar + name row -- same visual language as
+   .rec-program-avatar on the Recommendations page (same tone colors,
+   same emoji-by-keyword mapping via program_visual()), so a program
+   looks like the same program everywhere it appears in the app. */
+.tp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.tp-avatar {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+}
+
+.tp-avatar.tone-orange { background: #fdead4; }
+.tp-avatar.tone-blue { background: var(--blue-50); }
+.tp-avatar.tone-slate { background: #e7ebf1; }
+.tp-avatar.tone-green { background: #e3f2e7; }
+.tp-avatar.tone-pink { background: #fbe6ef; }
+.tp-avatar.tone-purple { background: #ece6fb; }
+.tp-avatar.tone-teal { background: #dff3f1; }
+.tp-avatar.tone-brown { background: #efe3d6; }
+
 .tp-name {
   font-family: var(--font-display);
   font-style: italic;
@@ -91,6 +177,7 @@
   font-weight: 560;
   color: var(--blue-900);
   margin: 0;
+  min-width: 0;
 }
 
 .tp-desc {
@@ -211,6 +298,15 @@
 .yr-filters-row2 {
   gap: 0.6rem;
   margin-top: 0.75rem;
+}
+
+/* Conditional "dates required" hint in the Add/Edit modal -- only shown
+   when Status is Active or Upcoming (toggled via JS, see the inline
+   script at the bottom of training_programs.php). */
+.tp-dates-hint {
+  margin: -0.5rem 0 0.85rem;
+  font-size: 0.78rem;
+  color: #a90f21;
 }
 
 @media (max-width: 640px) {

@@ -107,11 +107,42 @@
 
 .yr-table-scroll {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  /* FIX: the table has 9-11 columns and will always be wider than the
+     panel, which is fine -- overflow-x:auto already lets you scroll it.
+     The problem was that nothing *showed* it was scrollable, so extra
+     columns just looked cut off instead of "scroll for more". A visible
+     scrollbar (instead of the OS's default near-invisible one) makes
+     that obvious. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-400) var(--paper-50);
+}
+
+.yr-table-scroll::-webkit-scrollbar {
+  height: 10px;
+}
+
+.yr-table-scroll::-webkit-scrollbar-track {
+  background: var(--paper-50);
+}
+
+.yr-table-scroll::-webkit-scrollbar-thumb {
+  background: var(--ink-400);
+  border-radius: 6px;
+}
+
+.yr-table-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-500);
 }
 
 .yr-table {
   width: 100%;
-  border-collapse: collapse;
+  /* FIX: border-collapse:collapse is known to break position:sticky on
+     table cells inconsistently across browsers -- separate + zero
+     spacing looks identical for our bottom-border-only style but keeps
+     sticky columns rendering correctly. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 0.85rem;
 }
 
@@ -125,6 +156,7 @@
   padding: 0.9rem 1.1rem;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
+  background: var(--white);
 }
 
 .yr-table td {
@@ -139,6 +171,37 @@
 }
 
 .yr-table tbody tr:hover {
+  background: var(--paper-50);
+}
+
+/* FIX: pin Youth ID *and* Full Name together while scrolling
+   horizontally. Pinning only Youth ID left the name sliding out from
+   under it -- you'd scroll one column and be looking at a meaningless
+   fragment of someone's name with no way to tell whose row it was.
+   The fixed width on the first column makes its offset predictable so
+   the second column's `left` lines up exactly against it. */
+.yr-table th:first-child,
+.yr-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
+  background: var(--white);
+}
+
+.yr-table th:nth-child(2),
+.yr-table td:nth-child(2) {
+  position: sticky;
+  left: 140px;
+  z-index: 1;
+  background: var(--white);
+  box-shadow: 2px 0 4px rgba(16, 24, 43, 0.05);
+}
+
+.yr-table tbody tr:hover td:first-child,
+.yr-table tbody tr:hover td:nth-child(2) {
   background: var(--paper-50);
 }
 
@@ -216,34 +279,57 @@
 
 .yr-pagination {
   display: flex;
-  gap: 0.35rem;
+  justify-content: center;
   padding: 1rem 1.1rem;
   border-top: 1px solid var(--line);
+}
+
+/* The rounded capsule that holds the arrows + page numbers together. */
+.yr-pagination-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.3rem;
+  box-shadow: 0 2px 6px rgba(16, 24, 43, 0.05);
 }
 
 .yr-page-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  height: 30px;
-  padding: 0 0.5rem;
-  border-radius: 7px;
-  border: 1px solid var(--line);
+  min-width: 32px;
+  height: 32px;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  border: none;
   color: var(--ink-600);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.85rem;
+  font-weight: 700;
   text-decoration: none;
+  line-height: 1;
 }
 
 .yr-page-link.is-active {
-  background: var(--blue-700);
-  border-color: var(--blue-700);
+  background: var(--red-600);
   color: var(--white);
 }
 
-.yr-page-link:not(.is-active):hover {
+.yr-page-link:not(.is-active):not(.is-disabled):hover {
   background: var(--paper-50);
+}
+
+.yr-page-arrow {
+  color: var(--ink-500);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.yr-page-link.is-disabled {
+  opacity: 0.35;
+  pointer-events: none;
 }
 
 /* ---------- Add/Edit + Import modal, shared form styling ---------- */
@@ -319,6 +405,12 @@
   font-weight: 600;
   color: var(--ink-600);
   margin-bottom: 0.3rem;
+}
+
+.yr-program-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
 }
 
 .yr-form-row input,
