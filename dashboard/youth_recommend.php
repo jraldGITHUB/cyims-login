@@ -2167,24 +2167,62 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
   }
 })();
 
-// "Show more" under each program's participant list: reveals the next batch
-// (= the program's slot count) of recommended participants beyond the free slots.
+// "Show more" / "Show less" under each program's participant list.
+// Reveals the next batch (= the program's slot count) of recommended
+// participants beyond the free slots. Once everything is visible the same
+// button becomes "Show less" and folds the extra cards back up.
 document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   var list = document.getElementById(btn.getAttribute('data-show-more'));
   var batch = parseInt(btn.getAttribute('data-batch'), 10) || 10;
-  if (!list) { return; }
+  var label = btn.querySelector('[data-more-label]');
+  var chevron = btn.querySelector('svg');
+  if (!list || !label) { return; }
+
+  var extraCards = Array.prototype.slice.call(list.querySelectorAll('.rec-extra-card'));
+
   function hiddenCards() {
-    return Array.prototype.slice.call(list.querySelectorAll('.rec-extra-card')).filter(function (c) { return c.style.display === 'none'; });
+    return extraCards.filter(function (c) { return c.style.display === 'none'; });
   }
-  btn.addEventListener('click', function () {
-    hiddenCards().slice(0, batch).forEach(function (c) { c.style.display = ''; });
+
+  function updateButton() {
     var left = hiddenCards().length;
-    if (left === 0) { btn.hidden = true; return; }
-    btn.querySelector('[data-more-label]').textContent = 'Show ' + Math.min(batch, left) + ' more (' + left + ' remaining)';
+    if (left === 0) {
+      label.textContent = 'Show less';
+      btn.setAttribute('data-state', 'less');
+      if (chevron) { chevron.style.transform = 'rotate(180deg)'; }
+    } else {
+      label.textContent = 'Show ' + Math.min(batch, left) + ' more (' + left + ' remaining)';
+      btn.setAttribute('data-state', 'more');
+      if (chevron) { chevron.style.transform = ''; }
+    }
+  }
+
+  btn.addEventListener('click', function () {
     var panel = btn.closest('.rec-row-history-panel');
+
+    if (btn.getAttribute('data-state') === 'less') {
+      // Collapse: hide the extra cards again, and untick any that were
+      // selected so hidden people can't be invited by accident.
+      extraCards.forEach(function (c) {
+        c.style.display = 'none';
+        var box = c.querySelector('input.rec-bulk-check');
+        if (box && box.checked) {
+          box.checked = false;
+          box.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+      if (panel && panel.scrollIntoView) { panel.scrollIntoView({ block: 'nearest' }); }
+    } else {
+      hiddenCards().slice(0, batch).forEach(function (c) { c.style.display = ''; });
+    }
+
+    updateButton();
+
     var allBox = panel && panel.querySelector('[data-bulk-all]');
     if (allBox) { allBox.checked = false; }
   });
+
+  updateButton();
 });
 
 // Filter panel: a collapsible bar on small screens (collapsed by default so the
