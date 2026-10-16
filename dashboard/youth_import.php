@@ -11,16 +11,44 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 // would have every insert rejected regardless of this check).
 require_role(['focal_person']);
 
+// Big files make 2-3 Supabase calls per row; don't let PHP's default 30s limit cut the import off halfway.
+@set_time_limit(0);
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ' . BASE_URL . '/dashboard/youth_records.php');
     exit;
 }
+
+/*
+ * This importer follows the paper "PYAP Member Consolidated Data" sheet:
+ *   No. | Name | Gender | Age | Address | Religion | Civil Status |
+ *   Date of Birth | Father | Mother | Siblings | School Last Attended |
+ *   Skills | Work Experience | Membership in Orgs & Clubs | ISY | OSY
+ * plus three optional extras the paper sheet doesn't have:
+ *   Barangay | Mobile Number | Employment Status
+ */
+
+// Same fixed list/order as youth_reports.php and the Add/Edit form.
+const IMPORT_BARANGAYS = [
+    'Capihan', 'Crossing', 'Gango', 'Kiliog', 'Kinawe', 'Laturan', 'Maambong',
+    'Nangka', 'Palabucan', 'Poblacion', 'Pongol', 'San Jose', 'Santa Fe', 'Sil-ipon',
+];
 
 function import_fail(string $message): void
 {
     $_SESSION['flash_error'] = $message;
     header('Location: ' . BASE_URL . '/dashboard/youth_records.php?import=1');
     exit;
+}
+
+/** Excel on Windows often saves CSV as Windows-1252, not UTF-8. */
+function to_utf8(string $s): string
+{
+    if ($s === '' || mb_check_encoding($s, 'UTF-8')) {
+        return $s;
+    }
+    $o = @mb_convert_encoding($s, 'UTF-8', 'Windows-1252');
+    return is_string($o) ? $o : $s;
 }
 
 // Same normalization as youth_save.php, so a name typed in lowercase
@@ -32,6 +60,20 @@ function format_full_name(string $name): string
     return $name === '' ? $name : mb_convert_case($name, MB_CASE_TITLE, 'UTF-8');
 }
 
+/** The paper sheet writes "Lastname, First M." -- the system stores
+ * "First M. Lastname" (its last-name sorting and the initial login
+ * password both use the LAST word), so flip it. A name with no comma is
+ * assumed to already be in "First Last" order. */
+function paper_name_to_full(string $name): string
+{
+    $name = trim((string) preg_replace('/\s+/', ' ', $name));
+    if (strpos($name, ',') !== false) {
+        [$last, $rest] = array_map('trim', explode(',', $name, 2));
+        $name = ($last !== '' && $rest !== '') ? $rest . ' ' . $last : trim(str_replace(',', ' ', $name));
+    }
+    return format_full_name($name);
+}
+
 // Same convention as youth_save.php: initial login password is just the
 // last (space-separated) word of the formatted full name.
 function extract_last_name(string $formattedFullName): string
@@ -41,6 +83,73 @@ function extract_last_name(string $formattedFullName): string
         return $formattedFullName;
     }
     return (string) end($parts);
+}
+
+/** "N/A", "none", "-" etc. mean "nothing here" on the paper sheet. */
+function clean_na(string $v): string
+{
+    $t = mb_strtolower(trim($v), 'UTF-8');
+    return in_array($t, ['n/a', 'na', 'n.a.', 'none', 'nil', '-', '—', '--'], true) ? '' : trim($v);
+}
+
+/** True for a tick in an ISY/OSY box: ✓ ✔ √ / x yes 1 true. */
+function is_marked(string $v): bool
+{
+    $t = mb_strtolower(trim($v), 'UTF-8');
+    return in_array($t, ['✓', '✔', '√', '/', 'x', 'yes', 'y', '1', 'true', 'check', 'checked'], true);
+}
+
+/** Matches a barangay case/punctuation-insensitively ("silipon" = "Sil-ipon"). */
+function resolve_barangay(string $raw): ?string
+{
+    $key = static fn(string $s): string => (string) preg_replace('/[^a-z0-9]/', '', strtolower($s));
+    $k = $key($raw);
+    if ($k === '') {
+        return null;
+    }
+    foreach (IMPORT_BARANGAYS as $b) {
+        if ($key($b) === $k) {
+            return $b;
+        }
+    }
+    return null;
+}
+
+/** Paper dates are month-first: 1/29/2008, 07-11-2009. Returns Y-m-d,
+ * '' for blank, or null if it can't be read as a real date. */
+function parse_dob(string $raw): ?string
+{
+    $raw = trim($raw);
+    if ($raw === '') {
+        return '';
+    }
+    if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $raw, $m)) {
+        [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+    } elseif (preg_match('/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/', $raw, $m)) {
+        [$mo, $d, $y] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+        if ($y < 100) {
+            $y += $y <= 30 ? 2000 : 1900;
+        }
+        if ($mo > 12 && $d <= 12) { // typed day-first
+            [$mo, $d] = [$d, $mo];
+        }
+    } else {
+        return null;
+    }
+    return checkdate($mo, $d, $y) ? sprintf('%04d-%02d-%02d', $y, $mo, $d) : null;
+}
+
+function normalize_civil_status(string $raw): string
+{
+    $t = strtoupper(trim($raw));
+    return match ($t) {
+        '' => '',
+        'S', 'SINGLE' => 'Single',
+        'M', 'MARRIED' => 'Married',
+        'W', 'WIDOW', 'WIDOWED', 'WIDOWER' => 'Widowed',
+        'SEP', 'SEPARATED' => 'Separated',
+        default => ucfirst(strtolower(trim($raw))),
+    };
 }
 
 $submittedToken = $_POST['csrf_token'] ?? '';
@@ -58,20 +167,31 @@ if (strtolower((string) pathinfo($originalName, PATHINFO_EXTENSION)) !== 'csv') 
     import_fail('That doesn\'t look like a .csv file. If it\'s an Excel file, use File → Save As → CSV first, then upload the .csv.');
 }
 
+// Optional: a barangay picked on the upload form, used for rows whose
+// own Barangay cell is blank (the paper sheets are one barangay per page
+// and don't repeat it on every row).
+$defaultBarangay = resolve_barangay((string) ($_POST['barangay'] ?? ''));
+
 $handle = fopen($_FILES['csv_file']['tmp_name'], 'r');
 if ($handle === false) {
     import_fail('Could not read the uploaded file.');
 }
 
-$headerRow = fgetcsv($handle);
+$headerRow = fgetcsv($handle, 0, ',', '"', '');
 if ($headerRow === false) {
     fclose($handle);
     import_fail('The file appears to be empty.');
 }
 
-// Normalize headers so "Full Name", "full-name", " full_name " all match.
+// Strip the invisible UTF-8 marker Excel's "CSV UTF-8" adds to the first header.
+if (isset($headerRow[0])) {
+    $headerRow[0] = (string) preg_replace('/^\xEF\xBB\xBF/', '', (string) $headerRow[0]);
+}
+
+// Normalize headers so "Full Name", "Civil Status", "Membership in Orgs & Clubs"
+// all reduce to plain snake_case: full_name, civil_status, membership_in_orgs_clubs.
 $normalize = static function (string $s): string {
-    return strtolower(trim((string) preg_replace('/[\s\-]+/', '_', $s)));
+    return trim(strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', to_utf8($s))), '_');
 };
 
 $headerMap = []; // normalized header => column index
@@ -79,19 +199,32 @@ foreach ($headerRow as $i => $col) {
     $headerMap[$normalize((string) $col)] = $i;
 }
 
-// A few common aliases per column, so slightly different spreadsheet
-// headers still match instead of forcing an exact name.
+// Aliases per field: the paper sheet's own headings first, then the older
+// template names, so both kinds of file keep working.
 $columnAliases = [
-    'full_name' => ['full_name', 'name', 'fullname'],
-    'mobile_number' => ['mobile_number', 'mobile', 'mobile_no', 'phone', 'phone_number', 'contact_number', 'cellphone', 'cp_number'],
-    'barangay' => ['barangay'],
+    'full_name' => ['name', 'full_name', 'fullname'],
+    'sex' => ['gender', 'sex'],
     'age' => ['age'],
-    'sex' => ['sex', 'gender'],
+    'barangay' => ['barangay', 'brgy'],
+    'address' => ['address', 'purok', 'zone', 'purok_zone', 'purok_zone_street'],
+    'religion' => ['religion'],
+    'civil_status' => ['civil_status', 'civil'],
+    'date_of_birth' => ['date_of_birth', 'dob', 'birthdate', 'birth_date', 'birthday'],
+    'father_name' => ['father', 'father_name', 'fathers_name'],
+    'mother_name' => ['mother', 'mother_name', 'mothers_name'],
+    'siblings' => ['siblings'],
+    'school_last_attended' => ['school_last_attended', 'school', 'last_school'],
+    'skills' => ['skills', 'skillls'], // the printed sheet really spells it "SKILLLS"
+    'work_experience' => ['work_experience', 'work', 'experience'],
+    'membership_orgs' => ['membership_in_orgs_clubs', 'membership_in_orgs_and_clubs', 'membership_orgs', 'membership', 'orgs'],
+    'isy' => ['isy'],
+    'osy' => ['osy'],
     'category' => ['category', 'classification', 'isy_osy'],
     'employment_status' => ['employment_status', 'employment'],
-    'skills' => ['skills'],
+    'mobile_number' => ['mobile_number', 'mobile', 'mobile_no', 'phone', 'phone_number', 'contact_number', 'cellphone', 'cp_number'],
     'interests' => ['interests'],
 ];
+// Not imported: the "No." column (the system numbers records itself).
 
 $resolvedIndex = [];
 foreach ($columnAliases as $field => $aliases) {
@@ -103,9 +236,11 @@ foreach ($columnAliases as $field => $aliases) {
     }
 }
 
-if (!isset($resolvedIndex['full_name'], $resolvedIndex['age'], $resolvedIndex['sex'], $resolvedIndex['category'])) {
+$hasAgeSource = isset($resolvedIndex['age']) || isset($resolvedIndex['date_of_birth']);
+$hasCategorySource = isset($resolvedIndex['category']) || isset($resolvedIndex['isy']) || isset($resolvedIndex['osy']);
+if (!isset($resolvedIndex['full_name'], $resolvedIndex['sex']) || !$hasAgeSource || !$hasCategorySource) {
     fclose($handle);
-    import_fail('The file is missing required columns. It must include at least: full_name, age, sex, category. Download the template for the exact format.');
+    import_fail('The file is missing required columns. It must include: Name, Gender, Age (or Date of Birth), and ISY / OSY. Download the template for the exact format.');
 }
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
@@ -115,8 +250,10 @@ $actorId = $_SESSION['user']['id'] ?? null;
 $imported = 0;
 $skipped = [];
 $rowNum = 1; // the header row counts as row 1
+$consecutiveFailures = 0; // database rejections in a row -- used to stop a doomed import early
+$today = new DateTime('today');
 
-while (($row = fgetcsv($handle)) !== false) {
+while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
     $rowNum++;
 
     // Quietly ignore fully blank rows -- common at the end of exported sheets.
@@ -125,37 +262,85 @@ while (($row = fgetcsv($handle)) !== false) {
     }
 
     $get = static function (string $field) use ($row, $resolvedIndex): string {
-        return isset($resolvedIndex[$field]) ? trim((string) ($row[$resolvedIndex[$field]] ?? '')) : '';
+        return isset($resolvedIndex[$field]) ? trim(to_utf8((string) ($row[$resolvedIndex[$field]] ?? ''))) : '';
     };
 
-    $fullName = format_full_name($get('full_name'));
+    $fullName = paper_name_to_full($get('full_name'));
     $mobileNumber = $get('mobile_number');
-    $barangay = $get('barangay');
+
+    $barangayRaw = $get('barangay');
+    $barangay = $barangayRaw !== '' ? resolve_barangay($barangayRaw) : $defaultBarangay;
+
+    $sexRaw = $get('sex');
+    $sexKey = strtoupper($sexRaw);
+    $sex = in_array($sexKey, ['M', 'MALE'], true) ? 'Male' : (in_array($sexKey, ['F', 'FEMALE'], true) ? 'Female' : ucfirst(strtolower($sexRaw)));
+
+    $dobRaw = $get('date_of_birth');
+    $dob = parse_dob($dobRaw);
+
     $ageRaw = $get('age');
     $age = (int) $ageRaw;
-    $sexRaw = $get('sex');
-    $sex = ucfirst(strtolower($sexRaw));
+    if ($ageRaw === '' && $dob !== null && $dob !== '') {
+        $born = DateTime::createFromFormat('Y-m-d', $dob);
+        if ($born !== false) {
+            $age = (int) $born->diff($today)->y;
+            $ageRaw = (string) $age;
+        }
+    }
+
+    // Category: an explicit Category column wins; otherwise read the
+    // ISY / OSY tick boxes exactly like the paper sheet.
     $categoryRaw = $get('category');
-    $category = strtoupper($categoryRaw);
+    $isyMarked = is_marked($get('isy'));
+    $osyMarked = is_marked($get('osy'));
+    if ($categoryRaw !== '') {
+        $category = strtoupper($categoryRaw);
+        if ($category === 'GRADUATED') {
+            $category = 'Graduated'; // the Add Youth form allows this third value too
+        }
+    } elseif ($isyMarked && !$osyMarked) {
+        $category = 'ISY';
+    } elseif ($osyMarked && !$isyMarked) {
+        $category = 'OSY';
+    } else {
+        $category = '';
+    }
+
     $employmentRaw = $get('employment_status') !== '' ? $get('employment_status') : 'unemployed';
     $employmentStatus = ucfirst(strtolower($employmentRaw));
-    $skills = $get('skills');
-    $interests = $get('interests');
+
+    $address = clean_na($get('address'));
+    $religion = clean_na($get('religion'));
+    $civilStatus = normalize_civil_status(clean_na($get('civil_status')));
+    $father = clean_na($get('father_name'));
+    $mother = clean_na($get('mother_name'));
+    $siblings = clean_na($get('siblings'));
+    $school = clean_na($get('school_last_attended'));
+    $skills = clean_na($get('skills'));
+    $workExperience = clean_na($get('work_experience'));
+    $membership = clean_na($get('membership_orgs'));
+    $interests = clean_na($get('interests'));
 
     // These mirror youth_records' own CHECK constraints -- this is the
     // "only rows that match the table" filter. Anything that fails one
     // of these never reaches supabase_insert().
     $reason = null;
     if ($fullName === '') {
-        $reason = 'missing full name';
+        $reason = 'missing name';
     } elseif ($mobileNumber !== '' && !preg_match('/^09\d{9}$/', $mobileNumber)) {
         $reason = 'mobile number must be 11 digits starting with 09 (got "' . $mobileNumber . '")';
+    } elseif ($barangayRaw !== '' && $barangay === null) {
+        $reason = 'barangay "' . $barangayRaw . '" is not one of the 14 Libona barangays';
+    } elseif ($dob === null) {
+        $reason = 'date of birth "' . $dobRaw . '" is not a valid date (use month-day-year, e.g. 03-15-2007)';
     } elseif ($ageRaw === '' || $age < 15 || $age > 30) {
         $reason = 'age must be 15-30 (got "' . $ageRaw . '")';
     } elseif (!in_array($sex, ['Male', 'Female'], true)) {
-        $reason = 'sex must be Male or Female (got "' . $sexRaw . '")';
-    } elseif (!in_array($category, ['ISY', 'OSY'], true)) {
-        $reason = 'category must be ISY or OSY (got "' . $categoryRaw . '")';
+        $reason = 'gender must be M or F (got "' . $sexRaw . '")';
+    } elseif ($categoryRaw === '' && $isyMarked && $osyMarked) {
+        $reason = 'both ISY and OSY are ticked -- tick only one';
+    } elseif (!in_array($category, ['ISY', 'OSY', 'Graduated'], true)) {
+        $reason = $categoryRaw !== '' ? 'category must be ISY, OSY or Graduated (got "' . $categoryRaw . '")' : 'neither ISY nor OSY is ticked';
     } elseif (!in_array($employmentStatus, ['Employed', 'Unemployed'], true)) {
         $reason = 'employment status must be Employed or Unemployed (got "' . $employmentRaw . '")';
     }
@@ -168,18 +353,29 @@ while (($row = fgetcsv($handle)) !== false) {
     $result = supabase_insert($accessToken, 'youth_records', [
         'full_name' => $fullName,
         'mobile_number' => $mobileNumber !== '' ? $mobileNumber : null,
-        'barangay' => $barangay !== '' ? $barangay : null,
+        'barangay' => $barangay,
+        'address' => $address !== '' ? $address : null,
         'age' => $age,
         'sex' => $sex,
         'category' => $category,
         'employment_status' => $employmentStatus,
+        'religion' => $religion !== '' ? $religion : null,
+        'civil_status' => $civilStatus !== '' ? $civilStatus : null,
+        'date_of_birth' => ($dob !== null && $dob !== '') ? $dob : null,
+        'father_name' => $father !== '' ? $father : null,
+        'mother_name' => $mother !== '' ? $mother : null,
+        'siblings' => $siblings !== '' ? $siblings : null,
+        'school_last_attended' => $school !== '' ? $school : null,
         'skills' => $skills !== '' ? $skills : null,
+        'work_experience' => $workExperience !== '' ? $workExperience : null,
+        'membership_orgs' => $membership !== '' ? $membership : null,
         'interests' => $interests !== '' ? $interests : null,
         'created_by' => $actorId,
     ]);
 
     if ($result['ok']) {
         $imported++;
+        $consecutiveFailures = 0;
 
         // Every imported row with a mobile number gets a login account
         // too, same as the manual Add Youth form. Failure here doesn't
@@ -195,7 +391,20 @@ while (($row = fgetcsv($handle)) !== false) {
             }
         }
     } else {
-        $skipped[] = "Row {$rowNum} ({$fullName}): " . ($result['error'] ?? 'the database rejected this row');
+        $dbError = (string) ($result['error'] ?? 'the database rejected this row');
+        $skipped[] = "Row {$rowNum} ({$fullName}): " . $dbError;
+        $consecutiveFailures++;
+
+        // An expired login (401) or rate limit (429) will fail every remaining
+        // row too -- stop now instead of hammering the server with thousands
+        // of doomed requests. 10 rejections in a row stops it for any reason.
+        $fatal = preg_match('/401|jwt|expired|unauthori[sz]ed|429|too many|rate limit/i', $dbError) === 1;
+        if ($fatal || $consecutiveFailures >= 10) {
+            $skipped[] = 'Import stopped at row ' . $rowNum . ($fatal
+                ? ' because the login expired or the server is limiting requests. Log out, log back in, and re-import only the rows after this one.'
+                : ' because 10 rows in a row were rejected. Fix the cause (see the errors above) and re-import the remaining rows.');
+            break;
+        }
     }
 
     // Guard against an accidentally enormous file locking up the request.

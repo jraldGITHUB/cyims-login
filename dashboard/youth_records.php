@@ -232,7 +232,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </div>
       <?php endif; ?>
 
-      <?php if ($flashError && !$showModal): ?>
+      <?php if ($flashError && !$showModal && !$showImportModal): ?>
         <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
           <p style="margin:0; font-size:0.85rem; color:#a90f21;"><?= htmlspecialchars($flashError) ?></p>
         </div>
@@ -544,10 +544,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
     <?php endif; ?>
 
     <p style="font-size:0.82rem; color:var(--ink-500); margin:0 0 1rem;">
-      Upload a <strong>.csv</strong> file. Each row is checked against the same rules as the Add
-      Youth form — required fields, age 15–30, valid sex/classification/employment values — before
-      it's saved. Any row that doesn't match is skipped and listed for you afterward, nothing else
-      is silently dropped.
+      Upload a <strong>.csv</strong> file laid out like the paper <em>PYAP Member Consolidated Data</em>
+      sheet (Name, Gender, Age, Religion, Civil Status, Date of Birth, Father, Mother, Siblings,
+      School Last Attended, Skills, Work Experience, Membership, ISY / OSY). Each row is checked
+      against the same rules as the Add Youth form — required fields, age 15–30, valid gender and
+      classification — before it's saved. Any row that doesn't match is skipped and listed for you
+      afterward; nothing is silently dropped.
       If your file is an Excel <code>.xlsx</code>, save it as CSV first
       (<em>File → Save As → CSV</em>).
     </p>
@@ -558,6 +560,21 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
     <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_import.php" enctype="multipart/form-data" class="yr-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+
+      <div class="yr-form-row">
+        <label>Barangay
+          <select name="barangay" id="import-barangay">
+            <option value="">Use the Barangay column in the file</option>
+            <?php foreach (LIBONA_BARANGAYS as $b): ?>
+              <option value="<?= htmlspecialchars($b) ?>"><?= htmlspecialchars($b) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </label>
+        <p style="margin:0.35rem 0 0; font-size:0.75rem; color:var(--ink-500);">
+          The paper sheets are one barangay per page, so pick it here to apply it to every row whose
+          own Barangay cell is blank.
+        </p>
+      </div>
 
       <div class="yr-form-row">
         <label>CSV file
