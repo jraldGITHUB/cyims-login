@@ -45,6 +45,12 @@ $maxAgeRaw = trim((string) ($_POST['max_age'] ?? ''));
 $educationRequirement = trim((string) ($_POST['education_requirement'] ?? ''));
 $focusSkill = trim((string) ($_POST['focus_skill'] ?? ''));
 
+// NEW: daily time + map pin
+$startTime = trim((string) ($_POST['start_time'] ?? ''));
+$endTime = trim((string) ($_POST['end_time'] ?? ''));
+$latRaw = trim((string) ($_POST['latitude'] ?? ''));
+$lngRaw = trim((string) ($_POST['longitude'] ?? ''));
+
 if ($name === '') {
     tp_fail('Program name is required.', $oldInput, $programId);
 }
@@ -61,6 +67,37 @@ if ($minAgeRaw !== '' && $maxAgeRaw !== '' && (int) $maxAgeRaw < (int) $minAgeRa
     tp_fail('Max age can\'t be less than min age.', $oldInput, $programId);
 }
 
+// NEW: validate time (HH:MM) and the map pin
+$isValidTime = static fn(string $t): bool => (bool) preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t);
+if ($startTime !== '' && !$isValidTime($startTime)) {
+    tp_fail('Start time is not valid.', $oldInput, $programId);
+}
+if ($endTime !== '' && !$isValidTime($endTime)) {
+    tp_fail('End time is not valid.', $oldInput, $programId);
+}
+if ($startTime !== '' && $endTime !== '' && $endTime <= $startTime) {
+    tp_fail('End time must be later than the start time.', $oldInput, $programId);
+}
+
+$latitude = null;
+$longitude = null;
+if ($latRaw !== '' && $lngRaw !== '' && is_numeric($latRaw) && is_numeric($lngRaw)) {
+    $latCandidate = (float) $latRaw;
+    $lngCandidate = (float) $lngRaw;
+    if ($latCandidate >= -90 && $latCandidate <= 90 && $lngCandidate >= -180 && $lngCandidate <= 180) {
+        $latitude = $latCandidate;
+        $longitude = $lngCandidate;
+    }
+}
+
+// Inactive = no schedule: don't keep a time or pin for it.
+if ($status === 'Inactive') {
+    $startTime = '';
+    $endTime = '';
+    $latitude = null;
+    $longitude = null;
+}
+
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 
 $payload = [
@@ -70,7 +107,11 @@ $payload = [
     'slots' => $slots,
     'start_date' => $startDate !== '' ? $startDate : null,
     'end_date' => $endDate !== '' ? $endDate : null,
+    'start_time' => $startTime !== '' ? $startTime : null,
+    'end_time' => $endTime !== '' ? $endTime : null,
     'location' => $location !== '' ? $location : null,
+    'latitude' => $latitude,
+    'longitude' => $longitude,
     'min_age' => $minAgeRaw !== '' ? (int) $minAgeRaw : null,
     'max_age' => $maxAgeRaw !== '' ? (int) $maxAgeRaw : null,
     'education_requirement' => $educationRequirement !== '' ? $educationRequirement : null,

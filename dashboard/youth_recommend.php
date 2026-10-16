@@ -8,10 +8,11 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 // Read-only for both roles as far as youth_records/training_programs go
-// -- this only writes to recommendation_log (an audit trail), never to
+// -- this only writes to recommendation_pair_verdicts (the AI verdict cache)
+// and recommendation_analysis_runs (the History of each analysis), never to
 // the actual records. The focal person's "Invite" button posts to
 // training_invitation_send.php, which creates an INVITATION the youth
-// answers from their own dashboard -- nothing here enrolls anyone.
+// answers from their own dashboard 
 require_role(['focal_person', 'head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
@@ -170,38 +171,51 @@ function gemini_generate(string $prompt): array
  * every saved verdict's fingerprint, so a new version makes the next analysis
  * re-judge everything with the new rules instead of reusing old verdicts.
  */
-const REC_PROMPT_VERSION = 'pair-v1';
+const REC_PROMPT_VERSION = 'skill-v3';
 
-/** Pairings scored per Gemini call (keeps each answer small and reliable). */
-const REC_PAIRS_PER_CALL = 40;
+/** Judgments scored per Gemini call (keeps each answer small and reliable). */
+const REC_PAIRS_PER_CALL = 80;
 
 /** A verdict below this match % means "no genuine connection" and is never recommended. */
 const REC_MIN_MATCH_PERCENT = 15;
 
+/** Seconds one request may spend on the AI (kept under typical 60s web-server timeouts). */
+const REC_AI_TIME_BUDGET = 45;
+
 /**
- * Fingerprint of everything an AI verdict for one (program, youth) pairing
- * depends on. If none of it changed, the saved verdict is still valid and is
- * reused -- which is what makes repeated analyses give identical results. Name,
- * age, sex and barangay are deliberately NOT included: they are never sent to
- * the AI and don't affect the verdict.
+ * Splits a youth's skills + interests into individual normalized skills
+ * ("Cooking, Sewing" -> cooking, sewing). The AI judges each SKILL against
+ * each program once, and every youth who lists that skill reuses the answer --
+ * so cost grows with the number of DISTINCT skills in the municipality, not
+ * with the number of youth.
+ *
+ * @return string[]
  */
-function pair_fingerprint(array $youth, string $programName): string
+function skill_tokens(array $youth): array
+{
+    $out = [];
+    foreach (['skills', 'interests'] as $field) {
+        $raw = (string) ($youth[$field] ?? '');
+        foreach (preg_split('/[,;\/\n\r|&]+|\band\b/i', $raw) ?: [] as $t) {
+            $t = strtolower(trim((string) preg_replace('/\s+/', ' ', $t), " \t.-–—:"));
+            if ($t === '' || strlen($t) < 2 || in_array($t, ['n/a', 'na', 'none', 'nil', '-'], true)) {
+                continue;
+            }
+            $out[mb_substr($t, 0, 80)] = true;
+        }
+    }
+    return array_map('strval', array_keys($out));
+}
+
+/**
+ * Fingerprint of everything an AI verdict for one (program, single skill)
+ * judgment depends on. If none of it changed, the saved verdict is reused --
+ * which is what makes repeated analyses identical and fast.
+ */
+function token_fingerprint(string $programName, string $token): string
 {
     $norm = static fn($v): string => strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $v)));
-    $completed = $youth['completed_programs'] ?? [];
-    $completedList = is_array($completed) ? array_map($norm, $completed) : [$norm($completed)];
-    sort($completedList);
-
-    return md5(implode("\x1f", [
-        REC_PROMPT_VERSION,
-        GEMINI_MODEL,
-        $norm($programName),
-        $norm($youth['skills'] ?? ''),
-        $norm($youth['interests'] ?? ''),
-        $norm($youth['category'] ?? ''),
-        $norm($youth['employment_status'] ?? ''),
-        implode(';', $completedList),
-    ]));
+    return md5(implode("\x1f", [REC_PROMPT_VERSION, GEMINI_MODEL, $norm($programName), $norm($token)]));
 }
 
 /** Cleans one AI answer into the exact shape that is saved and later verified. */
@@ -232,11 +246,12 @@ function normalize_verdict(array $entry): array
 }
 
 /**
- * The prompt for one batch of numbered pairings. The AI is asked for a verdict on
+ * The prompt for one batch of numbered judgments. The AI is asked for a verdict on
  * EVERY numbered entry (0 = no genuine connection) instead of "pick and rank the
- * best N" -- scoring each fixed pairing on its own is far more repeatable than a
- * free choice of which matches to include. Names, ages, sex and barangay are NOT
- * sent: they play no part in judging skills-to-program fit.
+ * best N" -- scoring each fixed entry on its own is far more repeatable than a
+ * free choice of which matches to include. Only the program and the skill are
+ * sent: names, ages, sex, barangay, category and employment play no part in
+ * judging skills-to-program fit.
  *
  * @param string[] $lines
  */
@@ -268,8 +283,7 @@ function build_pair_prompt(array $lines): string
         . "- match_percent: 70-100 for a direct, obvious match; 40-69 for a solid but partial fit (e.g. a closely "
         . "adjacent skill); 15-39 only for a real, minor connection you can explain in one sentence; 0 when there "
         . "is no genuine connection. Use 0 rather than a low score you cannot justify.\n"
-        . "- Category (OSY/ISY/Graduated) and employment status are context only; they never create a match by "
-        . "themselves.\n\n"
+        . "\n"
         . "ENTRIES:\n" . implode("\n", $lines) . "\n\n"
         . "Return a JSON array with EXACTLY one object per entry, in the same order. Each object has exactly these keys:\n"
         . "\"i\" (the entry number in square brackets),\n"
@@ -277,8 +291,6 @@ function build_pair_prompt(array $lines): string
         . "\"matched_skills\" (exact substrings copied verbatim from THAT entry's skills text that support the match; "
         . "include conceptually related skills even if the words differ; empty array if none),\n"
         . "\"matched_interests\" (exact substrings copied verbatim from THAT entry's interests text; empty array if none),\n"
-        . "\"category_relevant\" (true only if the OSY/ISY/Graduated classification meaningfully affects the fit),\n"
-        . "\"employment_relevant\" (true only if employment status meaningfully affects the fit),\n"
         . "\"explanation\" (ONE sentence for a caseworker explaining the connection, e.g. 'Cooking skills are directly "
         . "applicable to bread and pastry production.'; an empty string when match_percent is 0).\n"
         . "CRITICAL: matched_skills and matched_interests must be exact substrings literally present in that entry's "
@@ -286,10 +298,10 @@ function build_pair_prompt(array $lines): string
 }
 
 /**
- * Gets an AI verdict for every pairing in $batch. If the answer comes back
+ * Gets an AI verdict for every judgment in $batch. If the answer comes back
  * missing some entries, asks once more for just those. Returns whatever verdicts
  * were obtained (so completed work can still be saved) and ok=false if any
- * pairing is still without one.
+ * entry is still without one.
  *
  * @param array<int, array{program: array, youth: array}> $batch
  * @return array{ok: bool, verdicts: array<int, array>, error: ?string}  verdicts are keyed by $batch index
@@ -308,16 +320,12 @@ function analyze_pair_batch(array $batch): array
             $entryToBatchIdx[$entryNo] = $batchIdx;
             $program = $batch[$batchIdx]['program'];
             $youth = $batch[$batchIdx]['youth'];
-            $completed = $youth['completed_programs'] ?? [];
             $lines[] = sprintf(
-                '[%d] program: %s | category: %s | employment: %s | skills: %s | interests: %s | completed programs: %s',
+                '[%d] program: %s | skills: %s | interests: %s',
                 $entryNo,
                 $program['name'],
-                ($youth['category'] ?? '') !== '' ? $youth['category'] : 'unknown',
-                ($youth['employment_status'] ?? '') !== '' ? $youth['employment_status'] : 'unknown',
                 ($youth['skills'] ?? '') !== '' ? $youth['skills'] : 'none',
-                ($youth['interests'] ?? '') !== '' ? $youth['interests'] : 'none',
-                (is_array($completed) && !empty($completed)) ? implode('; ', $completed) : 'none'
+                ($youth['interests'] ?? '') !== '' ? $youth['interests'] : 'none'
             );
         }
 
@@ -423,12 +431,10 @@ function keyword_overlap_from_words(array $programWords, string $combinedText): 
 /**
  * Free, instant, deterministic keyword-overlap score between a program
  * name and a block of youth text (skills + interests). This is what
- * powers the "Recommended Programs" demand list AND the pre-filter for
- * the "Analyze Recommended Programs" AI call -- running Gemini against
- * every youth x every program combo would not scale past a handful of
- * records, so this narrows things down first, for free, before anything
- * gets sent to the model. Returns a plain integer count of overlapping
- * meaningful words.
+ * powers the "Recommended Programs" demand list AND the sort hint for
+ * the "Analyze Recommended Programs" AI call (which judgments to ask
+ * about first). Returns a plain integer count of overlapping meaningful
+ * words.
  *
  * Kept as-is for any single-shot callers; the hot loops below call
  * program_keywords() + keyword_overlap_from_words() directly instead so
@@ -580,6 +586,25 @@ function priority_tier(string $category, bool $isUnemployed): array
     return ['rank' => $rank, 'label' => $tiers[$category][$isUnemployed ? 0 : 1]];
 }
 
+/**
+ * Highest match % a candidate may DISPLAY, by priority tier (rank from
+ * priority_tier(): 0 = Very High ... 5 = Minimal, 99 = Unranked).
+ * Applied AFTER the AI verdict, so it never changes what is sent to Gemini,
+ * what is cached, or which candidates are considered. Edit the numbers freely.
+ */
+function priority_percent_cap(int $rank): int
+{
+    $caps = [
+        0 => 100, // OSY + Unemployed       (Very High)
+        1 => 95,  // OSY + Employed         (High)
+        2 => 90,  // ISY + Unemployed       (Moderate)
+        3 => 85,  // ISY + Employed         (Low)
+        4 => 80,  // Graduated + Unemployed (Very Low)
+        5 => 75,  // Graduated + Employed   (Minimal)
+    ];
+    return $caps[$rank] ?? 75; // Unranked / data gap: same as the lowest tier
+}
+
 /** Small helper for building pagination/sort/filter links on the demand list. */
 function rec_query_string(array $params): string
 {
@@ -648,7 +673,7 @@ if (isset($_SESSION['rec_flash_error'])) {
 // "Invitation pending" instead of an Invite button that would just bounce
 // off the one-pending-invite-per-youth rule.
 [$youthListRaw, $programsListRaw, $historyRaw, $statsRaw, $invRaw, $enrollRaw] = supabase_request_multi([
-    ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id&order=full_name.asc&limit=1000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id&order=full_name.asc,id.asc&limit=1000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/training_programs?select=id,name,status,slots,start_date&order=name.asc', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/youth_training_history?select=youth_id,completed_programs,dropped_programs,ongoing_programs', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'POST', 'path' => '/rest/v1/rpc/get_dashboard_stats', 'headers' => ['Authorization: Bearer ' . $accessToken], 'body' => []],
@@ -660,6 +685,23 @@ $youthListResult = supabase_select_shape($youthListRaw);
 $youthList = $youthListResult['rows'];
 if (!$youthListResult['ok']) {
     $connectionError = $youthListResult['error'];
+}
+
+// PostgREST returns at most 1000 rows per request -- keep fetching pages until everyone is loaded.
+if ($youthListResult['ok'] && count($youthList) >= 1000) {
+    for ($offset = 1000; $offset < 20000; $offset += 1000) {
+        $more = supabase_select(
+            $accessToken, 'youth_records',
+            'select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id&order=full_name.asc,id.asc&limit=1000&offset=' . $offset
+        );
+        if (!($more['ok'] ?? false) || empty($more['rows'])) {
+            break;
+        }
+        $youthList = array_merge($youthList, $more['rows']);
+        if (count($more['rows']) < 1000) {
+            break;
+        }
+    }
 }
 
 $programsListResult = supabase_select_shape($programsListRaw);
@@ -714,10 +756,7 @@ foreach ($enrollResult['rows'] ?? [] as $enrRow) {
     }
 }
 
-// Training history, merged into $youthList by id. This comes from the
-// summary view in sql/certifications_and_training_history.sql --
-// pre-aggregated server-side so this is one lightweight call, not N+1
-// queries per youth. (Fetched in the concurrent batch above.)
+
 $historyResult = supabase_select_shape($historyRaw);
 
 $historyById = [];
@@ -851,6 +890,13 @@ usort($programRanking, static fn($a, $b) => $b['qualified_count'] <=> $a['qualif
 // over the whole dataset and returns the strongest youth-program matches
 // overall.
 //
+// HOW IT SCALES: the AI judges each distinct SKILL against each program (not
+// each youth), and the answers are saved in recommendation_pair_verdicts. Every
+// youth who lists that skill reuses the saved answer, so EVERY youth with a
+// related skill is recommended, and the cost depends on how many different
+// skills exist -- not on how many youth there are. Youth with no skills or
+// interests, or none related to a program, are not listed for that program.
+//
 // NOTHING IN THIS BLOCK IS TOUCHED BY THE "VIEW DETAILS" CHANGE FURTHER
 // DOWN -- View Details only reads $recommendations after it's built here;
 // it never changes how it's computed.
@@ -862,60 +908,49 @@ if ($runAnalysis) {
     } elseif (empty($programsList)) {
         $connectionError = 'No training programs exist yet to match against.';
     } else {
-        // ---- 1. Candidate pairings (fully deterministic) ----
-        // For each program, the 10 youth whose skills/interests share the most
-        // words with it (a SORT HINT only, not a gate: a "cooking" youth scores 0
-        // for "Food Processing" but still reaches the AI if there's room in the
-        // top 10). Ties are broken by name then id, so the same data always yields
-        // the same pairings in the same order. Youth with neither skills nor
-        // interests are skipped (nothing to judge), and so is anyone who already
-        // DECLINED that program's invitation.
+        // ---- 1. Distinct (program, skill) judgments ----
+        $youthTokens = [];   // youth id => [skill, ...]
+        $tokenOwner = [];    // skill => first youth who has it (stored with the saved verdict)
+        foreach ($youthList as $y) {
+            $toks = skill_tokens($y);
+            if (empty($toks)) {
+                continue;    // no skills or interests: nothing to match
+            }
+            $youthTokens[(string) $y['id']] = $toks;
+            foreach ($toks as $t) {
+                if (!isset($tokenOwner[$t])) {
+                    $tokenOwner[$t] = $y['id'];
+                }
+            }
+        }
         $pairs = [];
         foreach ($programsList as $p) {
-            $scored = [];
-            $programWords = program_keywords($p['name']); // parsed once per program, not once per youth
-            foreach ($youthList as $y) {
-                if (($inviteStateByProgram[(string) $p['id']][(string) $y['id']] ?? '') === 'declined') {
-                    continue;
-                }
-                if (trim((string) ($y['skills'] ?? '')) === '' && trim((string) ($y['interests'] ?? '')) === '') {
-                    continue;
-                }
-                $combined = ($y['skills'] ?? '') . ' ' . ($y['interests'] ?? '');
-                $scored[] = ['youth' => $y, 'score' => keyword_overlap_from_words($programWords, $combined)];
-            }
-            usort($scored, static function ($a, $b) {
-                if ($a['score'] !== $b['score']) {
-                    return $b['score'] <=> $a['score'];
-                }
-                $byName = strcasecmp((string) ($a['youth']['full_name'] ?? ''), (string) ($b['youth']['full_name'] ?? ''));
-                return $byName !== 0 ? $byName : strcmp((string) $a['youth']['id'], (string) $b['youth']['id']);
-            });
-            foreach (array_slice($scored, 0, 10) as $s) {
+            $pw = program_keywords($p['name']);
+            foreach ($tokenOwner as $token => $ownerId) {
+                $token = (string) $token;
+                $fp = token_fingerprint((string) $p['name'], $token);
                 $pairs[] = [
                     'program' => $p,
-                    'youth' => $s['youth'],
-                    'key' => '',
+                    'youth' => ['skills' => $token, 'interests' => ''],   // what the AI is shown
+                    'youth_id' => $ownerId,
+                    'fp' => $fp,
+                    'key' => $p['id'] . '|' . $fp,
+                    'score' => keyword_overlap_from_words($pw, $token),
                 ];
             }
         }
-        foreach ($pairs as $idx => $pair) {
-            $fp = pair_fingerprint($pair['youth'], (string) $pair['program']['name']);
-            $pairs[$idx]['fp'] = $fp;
-            $pairs[$idx]['key'] = $pair['program']['id'] . '|' . $pair['youth']['id'] . '|' . $fp;
-        }
 
         // ---- 2. Reuse saved verdicts ----
-        // A pairing whose inputs haven't changed already has a verdict from an
-        // earlier analysis (recommendation_pair_verdicts). Reusing it is what makes
-        // repeated analyses identical -- and fast, and gentle on the AI quota.
+        // A judgment whose inputs haven't changed already has a verdict from an
+        // earlier analysis. Reusing it is what makes repeated analyses identical
+        // -- and fast, and gentle on the AI quota.
         $verdicts = [];        // key => normalized verdict
         $cacheReadable = true;
         $fingerprints = array_values(array_unique(array_column($pairs, 'fp')));
-        foreach (array_chunk($fingerprints, 80) as $fpChunk) {
+        foreach (array_chunk($fingerprints, 100) as $fpChunk) {
             $cacheRes = supabase_select(
                 $accessToken, 'recommendation_pair_verdicts',
-                'select=program_id,youth_id,fingerprint,verdict&fingerprint=in.(' . implode(',', $fpChunk) . ')'
+                'select=program_id,fingerprint,verdict&fingerprint=in.(' . implode(',', $fpChunk) . ')'
             );
             if (!($cacheRes['ok'] ?? false)) {
                 $cacheReadable = false;
@@ -923,28 +958,39 @@ if ($runAnalysis) {
             }
             foreach ($cacheRes['rows'] as $cacheRow) {
                 if (is_array($cacheRow['verdict'] ?? null)) {
-                    $verdicts[$cacheRow['program_id'] . '|' . $cacheRow['youth_id'] . '|' . $cacheRow['fingerprint']] = normalize_verdict($cacheRow['verdict']);
+                    $verdicts[$cacheRow['program_id'] . '|' . $cacheRow['fingerprint']] = normalize_verdict($cacheRow['verdict']);
                 }
             }
         }
 
-        // ---- 3. Ask the AI only about pairings that have no saved verdict ----
+        // ---- 3. Ask the AI only about judgments with no saved verdict ----
         $todo = [];
         foreach ($pairs as $pair) {
             if (!isset($verdicts[$pair['key']])) {
                 $todo[] = $pair;
             }
         }
+        // Likeliest matches first, so a time-limited run still covers the important ones.
+        usort($todo, static function ($a, $b) {
+            return $a['score'] !== $b['score'] ? $b['score'] <=> $a['score'] : strcmp($a['key'], $b['key']);
+        });
+
         $newCacheRows = [];
         $aiError = null;
+        $unjudged = 0;
+        $aiDeadline = microtime(true) + REC_AI_TIME_BUDGET;
         foreach (array_chunk($todo, REC_PAIRS_PER_CALL) as $batch) {
+            if (microtime(true) > $aiDeadline) {
+                $unjudged += count($batch);
+                continue;
+            }
             $got = analyze_pair_batch($batch);
             foreach ($got['verdicts'] as $batchIdx => $verdict) {
                 $pair = $batch[$batchIdx];
                 $verdicts[$pair['key']] = $verdict;
                 $newCacheRows[] = [
                     'program_id' => $pair['program']['id'],
-                    'youth_id' => $pair['youth']['id'],
+                    'youth_id' => $pair['youth_id'],
                     'fingerprint' => $pair['fp'],
                     'verdict' => $verdict,
                     'model' => GEMINI_MODEL,
@@ -959,13 +1005,11 @@ if ($runAnalysis) {
         // Save what was learned -- even on a partial failure, so retrying is quick
         // and gives the same answers for everything already judged.
         $cacheWritable = true;
-        if (!empty($newCacheRows)) {
-            foreach (array_chunk($newCacheRows, 100) as $rowsChunk) {
-                $saveRes = supabase_insert($accessToken, 'recommendation_pair_verdicts', $rowsChunk);
-                if (!($saveRes['ok'] ?? false)) {
-                    $cacheWritable = false;
-                    break;
-                }
+        foreach (array_chunk($newCacheRows, 100) as $rowsChunk) {
+            $saveRes = supabase_insert($accessToken, 'recommendation_pair_verdicts', $rowsChunk);
+            if (!($saveRes['ok'] ?? false)) {
+                $cacheWritable = false;
+                break;
             }
         }
         if (!$cacheReadable || !$cacheWritable) {
@@ -973,110 +1017,115 @@ if ($runAnalysis) {
             $_SESSION['flash_error'] = 'Analysis results are not being saved, so running Analyze again may give different matches. Run sql/recommendation_verdict_cache.sql in Supabase to fix this.';
         }
 
+        // Out of time but still making progress: carry straight on in a fresh request
+        // (the loading screen stays up) instead of making the user click again.
+        if ($aiError === null && $unjudged > 0 && !empty($newCacheRows) && $cacheWritable && $cacheReadable) {
+            header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?run=1');
+            exit;
+        }
+
         if ($aiError !== null) {
             $connectionError = $aiError;
+        } elseif ($unjudged > 0) {
+            $connectionError = 'Analysis could not finish because results are not being saved. Run sql/recommendation_verdict_cache.sql in Supabase, then click Analyze again.';
         } else {
-            // ---- 4. Turn verdicts into recommendations (verified against the real record) ----
+            // ---- 4. Recommend every youth who has at least one skill with a verified genuine match ----
             $recommendations = [];
-            foreach ($pairs as $pair) {
-                $entry = $verdicts[$pair['key']] ?? null;
-                if ($entry === null) {
-                    continue;
-                }
-                $baseMatchPercent = (int) $entry['match_percent'];
-                if ($baseMatchPercent < REC_MIN_MATCH_PERCENT) {
-                    continue;   // the AI found no genuine connection
-                }
-
-                $y = $pair['youth'];
-                $programName = (string) $pair['program']['name'];
-                $skillsText = (string) ($y['skills'] ?? '');
-                $interestsText = (string) ($y['interests'] ?? '');
-
-                // Cross-check every claim against the real record before trusting
-                // it. Unverifiable claims are dropped and can never appear in the
-                // fallback sentence either.
-                $verifiedFacts = [];
-                $verifiedSkillOrInterest = false;
-                foreach ($entry['matched_skills'] as $claim) {
-                    if ($skillsText !== '' && stripos($skillsText, $claim) !== false) {
-                        $verifiedFacts[] = 'the listed skill "' . $claim . '"';
-                        $verifiedSkillOrInterest = true;
+            foreach ($programsList as $p) {
+                $pid = (string) $p['id'];
+                $programName = (string) $p['name'];
+                foreach ($youthList as $y) {
+                    $yid = (string) $y['id'];
+                    if (!isset($youthTokens[$yid])) {
+                        continue;
                     }
-                }
-                foreach ($entry['matched_interests'] as $claim) {
-                    if ($interestsText !== '' && stripos($interestsText, $claim) !== false) {
-                        $verifiedFacts[] = 'a stated interest in "' . $claim . '"';
-                        $verifiedSkillOrInterest = true;
+                    if (($inviteStateByProgram[$pid][$yid] ?? '') === 'declined') {
+                        continue;
                     }
+
+                    // Best verified skill for this program.
+                    $bestPercent = 0;
+                    $bestToken = '';
+                    $bestExplanation = '';
+                    foreach ($youthTokens[$yid] as $token) {
+                        $entry = $verdicts[$pid . '|' . token_fingerprint($programName, $token)] ?? null;
+                        if ($entry === null || (int) $entry['match_percent'] < REC_MIN_MATCH_PERCENT) {
+                            continue;
+                        }
+                        // Cross-check the AI's claim against the real skill text.
+                        $claimed = false;
+                        foreach (array_merge($entry['matched_skills'], $entry['matched_interests']) as $claim) {
+                            if (stripos($token, $claim) !== false) {
+                                $claimed = true;
+                                break;
+                            }
+                        }
+                        if (!$claimed) {
+                            continue;   // the AI's claim isn't in the real skill text: ignore it
+                        }
+                        if ((int) $entry['match_percent'] > $bestPercent) {
+                            $bestPercent = (int) $entry['match_percent'];
+                            $bestToken = $token;
+                            $bestExplanation = $entry['explanation'];
+                        }
+                    }
+                    if ($bestPercent === 0) {
+                        continue;   // no related skill: not listed
+                    }
+
+                    $baseMatchPercent = $bestPercent;
+                    $explanation = $bestExplanation !== '' ? $bestExplanation : 'Matched on the listed skill "' . $bestToken . '".';
+                    $skillsText = (string) ($y['skills'] ?? '');
+                    $employmentStatus = (string) ($y['employment_status'] ?? '');
+                    // "Not employed" (anything other than exactly "Employed" --
+                    // Unemployed, Underemployed, Student, etc.) is prioritized below,
+                    // regardless of OSY/ISY classification.
+                    $isUnemployed = strcasecmp(trim($employmentStatus), 'Employed') !== 0;
+                    $isOsy = ($y['category'] ?? '') === 'OSY';
+                    $category = (string) ($y['category'] ?? '');
+
+                    // Six-tier priority (see priority_tier() above). Computed first now
+                    // because it also sets the display cap below.
+                    $tier = priority_tier($category, $isUnemployed);
+
+                    // Deterministic priority boost on top of the AI's semantic score:
+                    // +10 for OSY, +5 for not-currently-employed, stacking for youth who
+                    // are both, so priority candidates consistently rank and score higher.
+                    $priorityBoost = ($isOsy ? 10 : 0) + ($isUnemployed ? 5 : 0);
+                    $matchPercent = min(100, $baseMatchPercent + $priorityBoost);
+                    if ($priorityBoost > 0) {
+                        $boostReason = $isOsy && $isUnemployed ? 'OSY + unemployed status' : ($isOsy ? 'OSY status' : 'unemployed status');
+                        $explanation .= ' (Priority-boosted +' . $priorityBoost . '% for ' . $boostReason . '.)';
+                    }
+
+                    // Lower priority tiers can't display above their cap, however strong
+                    // the skills match. The tier tie-break below still orders equal scores.
+                    $tierCap = priority_percent_cap($tier['rank']);
+                    if ($matchPercent > $tierCap) {
+                        $matchPercent = $tierCap;
+                        $explanation .= ' (Capped at ' . $tierCap . '% for ' . $tier['label'] . ' priority.)';
+                    }
+
+                    $recommendations[] = [
+                        'label' => $y['full_name'],
+                        'program' => $programName,
+                        'meta' => (int) $y['age'] . ' yrs · ' . ($y['sex'] ?? '—') . ' · ' . ($y['barangay'] ?? '—') . ' · ' . ($employmentStatus !== '' ? $employmentStatus : '—'),
+                        'match_percent' => $matchPercent,
+                        'base_match_percent' => $baseMatchPercent,
+                        'explanation' => $explanation,
+                        'initials' => initials($y['full_name']),
+                        'is_osy' => $isOsy,
+                        'is_unemployed' => $isUnemployed,
+                        'category' => $category,
+                        'priority_rank' => $tier['rank'],
+                        'priority_label' => $tier['label'],
+                        'skills' => $skillsText,
+                        'age' => (int) $y['age'],
+                        'barangay' => $y['barangay'] ?? '—',
+                        'employment_status' => $employmentStatus !== '' ? $employmentStatus : '—',
+                        'youth_id' => $y['id'],
+                    ];
                 }
-
-                // Require a genuine, verified skill or interest connection --
-                // OSY category or employment status alone are not a skills match
-                // and shouldn't get someone recommended. Semantic matches still
-                // count (e.g. "cooking" for a food processing program), as long as
-                // the claimed skill/interest is really present, verbatim, in that
-                // youth's own record.
-                if (!$verifiedSkillOrInterest) {
-                    continue;
-                }
-
-                if ($entry['category_relevant']) {
-                    $verifiedFacts[] = 'their ' . ($y['category'] ?? '') . ' classification';
-                }
-                if ($entry['employment_relevant']) {
-                    $verifiedFacts[] = 'their employment status (' . ($y['employment_status'] ?? '') . ')';
-                }
-
-                // The model writes the "why this match" sentence; a fallback is
-                // assembled from verified facts only if it left it blank.
-                $explanation = $entry['explanation'];
-                if ($explanation === '') {
-                    $explanation = 'Matched on ' . implode(', ', $verifiedFacts) . '.';
-                }
-
-                $employmentStatus = (string) ($y['employment_status'] ?? '');
-                // "Not employed" (anything other than exactly "Employed" --
-                // Unemployed, Underemployed, Student, etc.) is prioritized below,
-                // regardless of OSY/ISY classification.
-                $isUnemployed = strcasecmp(trim($employmentStatus), 'Employed') !== 0;
-                $isOsy = ($y['category'] ?? '') === 'OSY';
-                $category = (string) ($y['category'] ?? '');
-
-                // Deterministic priority boost on top of the AI's semantic score:
-                // +10 for OSY, +5 for not-currently-employed, stacking for youth who
-                // are both, so priority candidates consistently rank and score higher.
-                $priorityBoost = ($isOsy ? 10 : 0) + ($isUnemployed ? 5 : 0);
-                $matchPercent = min(100, $baseMatchPercent + $priorityBoost);
-                if ($priorityBoost > 0) {
-                    $boostReason = $isOsy && $isUnemployed ? 'OSY + unemployed status' : ($isOsy ? 'OSY status' : 'unemployed status');
-                    $explanation .= ' (Priority-boosted +' . $priorityBoost . '% for ' . $boostReason . '.)';
-                }
-
-                // Six-tier priority (see priority_tier() above) -- breaks ties when
-                // two candidates land on the same match_percent, and is shown on
-                // each card so staff can see WHY one outranks another.
-                $tier = priority_tier($category, $isUnemployed);
-
-                $recommendations[] = [
-                    'label' => $y['full_name'],
-                    'program' => $programName,
-                    'meta' => (int) $y['age'] . ' yrs · ' . ($y['sex'] ?? '—') . ' · ' . ($y['barangay'] ?? '—') . ' · ' . ($employmentStatus !== '' ? $employmentStatus : '—'),
-                    'match_percent' => $matchPercent,
-                    'base_match_percent' => $baseMatchPercent,
-                    'explanation' => $explanation,
-                    'initials' => initials($y['full_name']),
-                    'is_osy' => $isOsy,
-                    'is_unemployed' => $isUnemployed,
-                    'category' => $category,
-                    'priority_rank' => $tier['rank'],
-                    'priority_label' => $tier['label'],
-                    'skills' => $skillsText,
-                    'age' => (int) $y['age'],
-                    'barangay' => $y['barangay'] ?? '—',
-                    'employment_status' => $employmentStatus !== '' ? $employmentStatus : '—',
-                    'youth_id' => $y['id'],
-                ];
             }
 
             // Rank by match_percent, then the six-tier priority table, then name and
@@ -1093,17 +1142,9 @@ if ($runAnalysis) {
                 return $byName !== 0 ? $byName : strcasecmp((string) $a['program'], (string) $b['program']);
             });
 
-            // Audit trail: ONE batched insert instead of one HTTP round trip per row.
-            if (!empty($recommendations)) {
-                $logRows = [];
-                foreach ($recommendations as $rec) {
-                    $logRows[] = [
-                        'mode' => 'all_data', 'youth_id' => $rec['youth_id'], 'program_name' => $rec['program'],
-                        'match_percent' => $rec['match_percent'], 'created_by' => $userId,
-                    ];
-                }
-                supabase_insert($accessToken, 'recommendation_log', $logRows);
-            }
+            // (The separate recommendation_log audit insert that used to be here was
+            // removed: the analysis is saved to recommendation_analysis_runs just below,
+            // and the youth dashboard now reads its matches from that table.)
         }
     }
 }
@@ -1120,8 +1161,7 @@ if ($recommendations !== null) {
     // Failure here doesn't block anything -- this run's results still
     // show on THIS page load either way (from $recommendations already
     // in memory); it just wouldn't be saved to History if the insert
-    // failed. Same "don't block on this" philosophy the audit-log insert
-    // above already uses.
+    // failed.
     supabase_insert($accessToken, 'recommendation_analysis_runs', [[
         'created_by' => $userId,
         'recommendations' => json_encode($recommendations),
@@ -1195,6 +1235,42 @@ if ($runAnalysis) {
     $redirectQuery = $recommendationsHistoryRunId !== null ? '?history_run=' . urlencode((string) $recommendationsHistoryRunId) : '';
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . $redirectQuery);
     exit;
+}
+
+// ---- Leave out youth who are already in a DIFFERENT program ----
+// A youth who is enrolled in (ongoing) or has completed any program is not
+// recommended for another one -- they stay listed only under the program they
+// are actually in (shown there with the "Enrolled" tag). Dropped enrollments
+// don't count. Done here, at display time, rather than when the analysis runs:
+// the saved History keeps the full AI-verified list, and what's shown always
+// reflects who is enrolled TODAY (enrollments change after an analysis ran).
+// Because the demand counts, the age chart and the pie chart below are all built
+// from $recommendations, they automatically follow this filter too.
+$excludedElsewhereByProgram = [];   // program name => how many youth were hidden for it
+if ($recommendations !== null) {
+    $programIdByName = [];
+    foreach ($programsList as $p) {
+        if (!isset($programIdByName[(string) $p['name']])) {
+            $programIdByName[(string) $p['name']] = (string) $p['id'];
+        }
+    }
+    $enrolledProgramsByYouth = [];  // youth id => [program id => true]
+    foreach ($enrolledByProgram as $enrPid => $enrYouthSet) {
+        foreach ($enrYouthSet as $enrYid => $_unused) {
+            $enrolledProgramsByYouth[(string) $enrYid][(string) $enrPid] = true;
+        }
+    }
+    $recommendations = array_values(array_filter($recommendations, static function ($rec) use ($programIdByName, $enrolledProgramsByYouth, &$excludedElsewhereByProgram): bool {
+        $recPid = $programIdByName[(string) ($rec['program'] ?? '')] ?? null;
+        foreach ($enrolledProgramsByYouth[(string) ($rec['youth_id'] ?? '')] ?? [] as $enrolledPid => $_unused) {
+            if ($recPid === null || (string) $enrolledPid !== $recPid) {
+                $name = (string) ($rec['program'] ?? '');
+                $excludedElsewhereByProgram[$name] = ($excludedElsewhereByProgram[$name] ?? 0) + 1;
+                return false;
+            }
+        }
+        return true;
+    }));
 }
 
 // ---- Distinct-youth counts per program, from the verified $recommendations ----
@@ -1613,7 +1689,8 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               // One entry per recommended candidate, with what can be done with them.
               // A candidate is "actionable" when they're neither enrolled nor holding a
               // pending invitation. The list shows the top-ranked actionable candidates
-              // that fit the FREE slots; the rest fold behind "See more".
+              // that fit the FREE slots; the rest fold behind "Show more", which reveals
+              // them one batch (= this program's slot count) at a time.
               $rowCards = [];
               $rowThresholdIdx = null;
               $rowInvitableCount = 0;   // can be invited right now (checkbox shown)
@@ -1657,6 +1734,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                   }
               }
               $rowHiddenCount = $rowThresholdIdx !== null ? count($rowCards) - $rowThresholdIdx : 0;
+              $rowMoreBatch = $rowSlotsTotal > 0 ? $rowSlotsTotal : 10;   // each "Show more" reveals one program's worth of slots
               $rowTopN = $rowSlotsLeft === null ? $rowTopEligible : min($rowSlotsLeft, $rowTopEligible);
               $rowExtraPanelId = 'rec-extra-panel-' . $rowPid;
               $rowBulkFormId = 'bulk-form-' . $rowPid;
@@ -1741,7 +1819,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               <?php else: ?>
                 <div class="rec-history-panel" style="margin-top:0; background:var(--white);">
                   <p class="panel-sub" style="margin:0 0 0.75rem;">
-                    <?= count($rowDetailRecs) ?> recommended participant<?= count($rowDetailRecs) === 1 ? '' : 's' ?>, ranked strongest match first<?php if ($rowSlotsLeft !== null): ?> &middot; <?= $rowSlotsLeft ?> free slot<?= $rowSlotsLeft === 1 ? '' : 's' ?> (enrolled and pending invitations already counted)<?php endif; ?>.
+                    <?= count($rowDetailRecs) ?> recommended participant<?= count($rowDetailRecs) === 1 ? '' : 's' ?>, ranked strongest match first<?php if ($rowSlotsLeft !== null): ?> &middot; <?= $rowSlotsLeft ?> free slot<?= $rowSlotsLeft === 1 ? '' : 's' ?> (enrolled and pending invitations already counted)<?php endif; ?><?php $exN = (int) ($excludedElsewhereByProgram[$row['name']] ?? 0); if ($exN > 0): ?> &middot; <?= $exN ?> more hidden because they are already enrolled in or completed another program<?php endif; ?>.
                   </p>
 
                   <?php if ($isFocal): ?>
@@ -1784,13 +1862,10 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                   <?php foreach ($rowCards as $di => $card): ?>
                     <?php $rec = $card['rec']; ?>
                     <?php if ($rowThresholdIdx !== null && $di === $rowThresholdIdx): ?>
-                      <button type="button" class="rec-history-btn-sm rec-see-more-btn" data-toggle-panel="<?= htmlspecialchars($rowExtraPanelId) ?>" aria-expanded="false">
-                        See <?= (int) $rowHiddenCount ?> more beyond this program's <?= (int) $rowSlotsLeft ?> free slot<?= $rowSlotsLeft === 1 ? '' : 's' ?>
-                        <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 5 5-5"/></svg>
-                      </button>
-                      <div id="<?= htmlspecialchars($rowExtraPanelId) ?>" hidden>
+                      <div id="<?= htmlspecialchars($rowExtraPanelId) ?>" class="rec-extra-list">
                     <?php endif; ?>
-                    <div class="rec-result-card<?= $card['enrolled'] ? ' is-enrolled' : '' ?>" style="<?= $di === count($rowCards) - 1 ? 'margin-bottom:0;' : '' ?>">
+                    <?php $cardIsExtra = $rowThresholdIdx !== null && $di >= $rowThresholdIdx; ?>
+                    <div class="rec-result-card<?= $card['enrolled'] ? ' is-enrolled' : '' ?><?= $cardIsExtra ? ' rec-extra-card' : '' ?>" style="<?= $di === count($rowCards) - 1 ? 'margin-bottom:0;' : '' ?><?= $cardIsExtra ? 'display:none;' : '' ?>">
                       <div class="rec-result-head">
                         <?php if ($isFocal && $card['can_invite']): ?>
                           <input type="checkbox" class="rec-bulk-check" name="youth_ids[]" value="<?= htmlspecialchars((string) $rec['youth_id']) ?>"
@@ -1871,6 +1946,10 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                   <?php endforeach; ?>
                   <?php if ($rowThresholdIdx !== null): ?>
                     </div> <!-- close #<?= htmlspecialchars($rowExtraPanelId) ?> -->
+                    <button type="button" class="rec-history-btn-sm rec-see-more-btn" data-show-more="<?= htmlspecialchars($rowExtraPanelId) ?>" data-batch="<?= (int) $rowMoreBatch ?>">
+                      <span data-more-label>Show <?= min((int) $rowMoreBatch, (int) $rowHiddenCount) ?> more (<?= (int) $rowHiddenCount ?> remaining)</span>
+                      <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 5 5-5"/></svg>
+                    </button>
                   <?php endif; ?>
                 </div>
               <?php endif; ?>
@@ -1897,7 +1976,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
          "View Details" dropdown above -- no separate summary needed. -->
     <?php if ($recommendations !== null && empty($recommendations)): ?>
       <div class="section-heading" style="margin-top:1.75rem;"><h2>AI-verified recommendations</h2></div>
-      <div class="panel" style="margin-bottom:1.5rem;"><div class="empty-state"><p>No strong matches found. Try adding more youth records with skills and interests filled in.</p></div></div>
+      <div class="panel" style="margin-bottom:1.5rem;"><div class="empty-state"><p>No strong matches found. Try adding more youth records with skills and interests filled in. (Youth who are already enrolled in or completed another program are not listed.)</p></div></div>
     <?php endif; ?>
 
   </div>
@@ -2014,6 +2093,8 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
 // the cards' own single-invite forms don't end up nested inside another form.
 // "Invite top N" ticks the first N eligible boxes (those that are invitable
 // and haven't declined) and submits; the server re-checks everything.
+// "Select all invitable" only ticks the cards currently visible (cards still
+// folded behind "Show more" are skipped).
 (function () {
   function boxesFor(formId) {
     return Array.prototype.slice.call(document.querySelectorAll('input.rec-bulk-check[form="' + formId + '"]'));
@@ -2034,8 +2115,8 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       if (countEl) { countEl.textContent = n + ' selected'; }
       if (submitBtn) { submitBtn.disabled = locked || n === 0; }
       if (allBox) {
-        var all = boxesFor(bar.id);
-        allBox.checked = all.length > 0 && n === all.length;
+        var visible = boxesFor(bar.id).filter(function (c) { return c.offsetParent !== null; });
+        allBox.checked = visible.length > 0 && visible.every(function (c) { return c.checked; });
       }
     }
 
@@ -2046,7 +2127,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     });
     if (allBox) {
       allBox.addEventListener('change', function () {
-        boxesFor(bar.id).forEach(function (c) { c.checked = allBox.checked; });
+        boxesFor(bar.id).forEach(function (c) { if (c.offsetParent !== null) { c.checked = allBox.checked; } });
         refresh();
       });
     }
@@ -2085,6 +2166,64 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
     }
   }
 })();
+
+// "Show more" / "Show less" under each program's participant list.
+// Reveals the next batch (= the program's slot count) of recommended
+// participants beyond the free slots. Once everything is visible the same
+// button becomes "Show less" and folds the extra cards back up.
+document.querySelectorAll('[data-show-more]').forEach(function (btn) {
+  var list = document.getElementById(btn.getAttribute('data-show-more'));
+  var batch = parseInt(btn.getAttribute('data-batch'), 10) || 10;
+  var label = btn.querySelector('[data-more-label]');
+  var chevron = btn.querySelector('svg');
+  if (!list || !label) { return; }
+
+  var extraCards = Array.prototype.slice.call(list.querySelectorAll('.rec-extra-card'));
+
+  function hiddenCards() {
+    return extraCards.filter(function (c) { return c.style.display === 'none'; });
+  }
+
+  function updateButton() {
+    var left = hiddenCards().length;
+    if (left === 0) {
+      label.textContent = 'Show less';
+      btn.setAttribute('data-state', 'less');
+      if (chevron) { chevron.style.transform = 'rotate(180deg)'; }
+    } else {
+      label.textContent = 'Show ' + Math.min(batch, left) + ' more (' + left + ' remaining)';
+      btn.setAttribute('data-state', 'more');
+      if (chevron) { chevron.style.transform = ''; }
+    }
+  }
+
+  btn.addEventListener('click', function () {
+    var panel = btn.closest('.rec-row-history-panel');
+
+    if (btn.getAttribute('data-state') === 'less') {
+      // Collapse: hide the extra cards again, and untick any that were
+      // selected so hidden people can't be invited by accident.
+      extraCards.forEach(function (c) {
+        c.style.display = 'none';
+        var box = c.querySelector('input.rec-bulk-check');
+        if (box && box.checked) {
+          box.checked = false;
+          box.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+      if (panel && panel.scrollIntoView) { panel.scrollIntoView({ block: 'nearest' }); }
+    } else {
+      hiddenCards().slice(0, batch).forEach(function (c) { c.style.display = ''; });
+    }
+
+    updateButton();
+
+    var allBox = panel && panel.querySelector('[data-bulk-all]');
+    if (allBox) { allBox.checked = false; }
+  });
+
+  updateButton();
+});
 
 // Filter panel: a collapsible bar on small screens (collapsed by default so the
 // list comes first), a normal always-open panel on desktop.

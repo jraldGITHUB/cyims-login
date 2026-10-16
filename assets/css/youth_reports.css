@@ -329,7 +329,18 @@
   .rpt-head {
     flex-direction: column;
     align-items: stretch;
+
   }
+  .rpt-actions select.yr-btn {
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  cursor: pointer;
+  padding-right: 1.6rem;
+}
+
+.rpt-actions {
+  flex-wrap: wrap;
+}
 
   .rpt-actions {
     width: 100%;

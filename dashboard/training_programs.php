@@ -29,9 +29,10 @@ $filterStatus = trim((string) ($_GET['status'] ?? ''));
 
 $connectionError = null;
 
+// NEW: start_time, end_time, latitude, longitude
 $allResult = supabase_select(
     $accessToken, 'training_programs',
-    'select=id,name,description,status,slots,start_date,end_date,location,focus_skill&order=start_date.asc'
+    'select=id,name,description,status,slots,start_date,end_date,start_time,end_time,location,latitude,longitude,focus_skill&order=start_date.asc'
 );
 $allPrograms = $allResult['rows'];
 if (!$allResult['ok']) {
@@ -39,33 +40,11 @@ if (!$allResult['ok']) {
 }
 
 // ---- Auto-manage program status by date ----
-// Two background corrections, run once per page load before anything
-// renders, so the grid always reflects today's true lifecycle state
-// without staff needing to remember to flip the dropdown by hand:
-//
-//   1. Auto-activate: once a program's start_date has arrived and it's
-//      still sitting as Upcoming (and its end_date, if any, hasn't
-//      passed yet), flip it to Active. This was the missing half of
-//      this logic -- without it, an Upcoming program jumped straight to
-//      Completed the moment its end_date passed, never having shown as
-//      Active while it was actually running, which is also why staff
-//      had no clear "it's running, go enroll people" signal.
-//      Inactive is intentionally NOT included here: Inactive now means
-//      "no schedule at all" (the Add/Edit form below no longer lets an
-//      Inactive program carry a start_date/end_date), so an Inactive
-//      program simply never has the dates needed to match this
-//      condition in the first place -- it's structurally excluded
-//      rather than needing an explicit status check.
-//   2. Auto-complete: once a program's end_date has passed, flip it to
-//      Completed -- unchanged from before. Still skips Inactive and
-//      Completed; same belt-and-suspenders reasoning.
-//
-// Both write back to Supabase immediately and also update $allPrograms
-// in memory so this same render shows the corrected status without a
-// reload. Failures on either step are silently skipped on purpose --
-// this is a background correction of a cosmetic status field, not
-// something that should block the whole page or surface an error
-// banner over what's still perfectly viewable data.
+// 1. Auto-activate: Upcoming + start_date reached (+ end_date not passed) -> Active.
+//    Inactive programs have no dates, so they are structurally excluded.
+// 2. Auto-complete: end_date passed -> Completed (skips Inactive/Completed).
+// Failures are silently skipped: this is a background correction of a
+// cosmetic status field and must never block the page.
 if ($allResult['ok']) {
     $today = date('Y-m-d');
     foreach ($allPrograms as &$p) {
@@ -126,22 +105,15 @@ $showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldIn
 $modalTitle = $editId !== '' ? 'Edit training program' : 'Add training program';
 $formValues = $oldInput ?? $editRecord ?? [
     'name' => '', 'description' => '', 'status' => 'Upcoming', 'slots' => '', 'start_date' => '',
-    'end_date' => '', 'location' => '', 'focus_skill' => '',
+    'end_date' => '', 'start_time' => '', 'end_time' => '', 'location' => '',
+    'latitude' => '', 'longitude' => '', 'focus_skill' => '',
 ];
 
 $statusColors = ['Upcoming' => 'gold', 'Active' => 'blue', 'Completed' => 'green', 'Inactive' => 'gray'];
 
 /**
- * Purely cosmetic icon + color pairing for a program's avatar square,
- * picked deterministically from keywords in the program's own name so
- * the same program always renders the same way. Never used for matching
- * or scoring -- display only.
- *
- * Kept identical to program_visual() in dashboard/youth_recommend.php on
- * purpose -- the same program should show the same icon and color no
- * matter which page it's viewed from. If you add a keyword here, add it
- * there too (or better: pull this into a shared include both pages
- * require, so the two copies can't drift apart).
+ * Cosmetic icon + color pairing for a program's avatar square.
+ * Keep identical to program_visual() in dashboard/youth_recommend.php.
  */
 function program_visual(string $name): array
 {
@@ -230,18 +202,8 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     <?php foreach ($filtered as $p): ?>
       <?php
         $summary = $summaryByName[$p['name']] ?? null;
-        // Two different questions, two different columns -- conflating
-        // them into one $enrolled variable was a mistake I made fixing
-        // the capacity bar last time:
-        //   - active_enrolled (ongoing + completed) answers "how full
-        //     is this program RIGHT NOW" -- used for the capacity bar,
-        //     since a drop should free up a slot.
-        //   - total_enrolled (lifetime, drops included) answers "has
-        //     anyone EVER engaged with this program" -- used for the
-        //     Implemented badge. A program where everyone dropped was
-        //     still implemented; it just didn't go well. Using
-        //     active_enrolled here would wrongly flip it back to "Not
-        //     yet implemented" the moment the last active participant drops.
+        // active_enrolled -> capacity bar (a drop frees a slot).
+        // total_enrolled  -> Implemented badge (anyone ever engaged).
         $enrolled = $summary['active_enrolled'] ?? 0;
         $everEnrolled = $summary['total_enrolled'] ?? 0;
         $slots = (int) $p['slots'];
@@ -250,6 +212,19 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         $statusKey = strtolower($p['status'] ?? '');
         $statusColor = $statusColors[$p['status']] ?? 'gray';
         $visual = program_visual($p['name']);
+
+        // NEW: time label + map link for the card
+        $timeLabel = '';
+        if (!empty($p['start_time'])) {
+            $timeLabel = date('g:i A', (int) strtotime($p['start_time']));
+            if (!empty($p['end_time'])) {
+                $timeLabel .= ' – ' . date('g:i A', (int) strtotime($p['end_time']));
+            }
+        }
+        $hasPin = ($p['latitude'] ?? null) !== null && ($p['longitude'] ?? null) !== null;
+        $mapUrl = $hasPin
+            ? 'https://www.google.com/maps/search/?api=1&query=' . urlencode($p['latitude'] . ',' . $p['longitude'])
+            : '';
       ?>
       <div class="tp-card tp-status-<?= htmlspecialchars($statusKey) ?>">
         <div class="tp-card-top">
@@ -300,10 +275,22 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
               <span><span class="tp-meta-label">Duration</span><span class="tp-meta-value"><?= htmlspecialchars(date('M j, Y', (int) strtotime($p['start_date']))) ?><?= !empty($p['end_date']) ? ' – ' . htmlspecialchars(date('M j, Y', (int) strtotime($p['end_date']))) : '' ?></span></span>
             </div>
           <?php endif; ?>
+          <?php if ($timeLabel !== ''): ?>
+            <div class="tp-meta-item">
+              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4.2l2.8 1.8"/></svg></span>
+              <span><span class="tp-meta-label">Time</span><span class="tp-meta-value"><?= htmlspecialchars($timeLabel) ?></span></span>
+            </div>
+          <?php endif; ?>
           <?php if (!empty($p['location'])): ?>
             <div class="tp-meta-item">
               <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg></span>
-              <span><span class="tp-meta-label">Location</span><span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span></span>
+              <span>
+                <span class="tp-meta-label">Location</span>
+                <span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span>
+                <?php if ($mapUrl !== ''): ?>
+                  <a class="tp-map-link" href="<?= htmlspecialchars($mapUrl) ?>" target="_blank" rel="noopener">View on map</a>
+                <?php endif; ?>
+              </span>
             </div>
           <?php endif; ?>
         </div>
@@ -321,6 +308,10 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     <?php endforeach; ?>
   </div>
 <?php endif; ?>
+
+<!-- Leaflet (OpenStreetMap) -- free, no API key -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
 <!-- Add / Edit modal -->
 <div class="yr-modal-backdrop <?= $showModal ? 'is-open' : '' ?>">
@@ -352,9 +343,32 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         <label>Start date<input type="date" name="start_date" id="tp-start-date" value="<?= htmlspecialchars((string) ($formValues['start_date'] ?? '')) ?>"></label>
         <label>End date<input type="date" name="end_date" id="tp-end-date" value="<?= htmlspecialchars((string) ($formValues['end_date'] ?? '')) ?>"></label>
       </div>
+
+      <!-- NEW: daily time -->
+      <div class="yr-form-row yr-form-grid">
+        <label>Start time<input type="time" name="start_time" id="tp-start-time" value="<?= htmlspecialchars(substr((string) ($formValues['start_time'] ?? ''), 0, 5)) ?>"></label>
+        <label>End time<input type="time" name="end_time" id="tp-end-time" value="<?= htmlspecialchars(substr((string) ($formValues['end_time'] ?? ''), 0, 5)) ?>"></label>
+      </div>
       <p class="tp-dates-hint" id="tp-dates-hint" hidden></p>
 
-      <div class="yr-form-row"><label>Location<input type="text" name="location" value="<?= htmlspecialchars((string) ($formValues['location'] ?? '')) ?>"></label></div>
+      <!-- NEW: venue name + map picker -->
+      <div class="yr-form-row">
+        <label>Location
+          <input type="text" name="location" id="tp-location" placeholder="e.g. Libona Gymnasium" value="<?= htmlspecialchars((string) ($formValues['location'] ?? '')) ?>">
+        </label>
+      </div>
+      <div class="yr-form-row" id="tp-map-row">
+        <label>Pin the venue on the map</label>
+        <div class="tp-map-search">
+          <input type="text" id="tp-map-q" placeholder="Search a place, then adjust the pin…">
+          <button type="button" class="yr-btn yr-btn-outline" id="tp-map-go">Search</button>
+          <button type="button" class="yr-btn yr-btn-outline" id="tp-map-clear">Clear pin</button>
+        </div>
+        <div id="tp-map" class="tp-map" style="height:260px; min-height:220px; width:100%; border:1px solid #dcdfe6; border-radius:8px; isolation:isolate;"></div>
+        <p class="tp-map-hint" id="tp-map-hint">Click the map or drag the pin to set the exact spot.</p>
+        <input type="hidden" name="latitude" id="tp-lat" value="<?= htmlspecialchars((string) ($formValues['latitude'] ?? '')) ?>">
+        <input type="hidden" name="longitude" id="tp-lng" value="<?= htmlspecialchars((string) ($formValues['longitude'] ?? '')) ?>">
+      </div>
 
       <div class="yr-form-row"><label>Focus skill tag<input type="text" name="focus_skill" placeholder="e.g. Electrical Wiring" value="<?= htmlspecialchars((string) ($formValues['focus_skill'] ?? '')) ?>"></label></div>
 
@@ -367,21 +381,15 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 </div>
 
 <script>
-// Active/Upcoming programs need a start and end date -- Completed keeps
-// them as an optional historical record. Inactive now means "no schedule
-// at all": the inputs are disabled (so a disabled field isn't submitted
-// with the form, same as the server seeing no start_date/end_date) and
-// cleared, rather than letting an Inactive program carry dates that the
-// date-based auto-activate/auto-complete logic in training_programs.php
-// would otherwise act on. This is UX-side only, enforced with the
-// browser's own required/disabled behavior before the form ever submits
-// -- the real, authoritative check still belongs in
-// training_program_save.php server-side, which should likewise ignore/
-// clear start_date and end_date whenever status is Inactive.
+// Status -> date/time rules. Active/Upcoming need dates; Inactive means no
+// schedule at all (dates, times and map pin are disabled and cleared).
+// UX only -- training_program_save.php must enforce the same server-side.
 (function () {
   var statusSelect = document.getElementById('tp-status-select');
   var startInput = document.getElementById('tp-start-date');
   var endInput = document.getElementById('tp-end-date');
+  var startTime = document.getElementById('tp-start-time');
+  var endTime = document.getElementById('tp-end-time');
   var hint = document.getElementById('tp-dates-hint');
   if (!statusSelect || !startInput || !endInput) { return; }
 
@@ -393,12 +401,11 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     startInput.required = needsDates;
     endInput.required = needsDates;
 
-    startInput.disabled = isInactive;
-    endInput.disabled = isInactive;
-    if (isInactive) {
-      startInput.value = '';
-      endInput.value = '';
-    }
+    [startInput, endInput, startTime, endTime].forEach(function (el) {
+      if (!el) { return; }
+      el.disabled = isInactive;
+      if (isInactive) { el.value = ''; }
+    });
 
     if (hint) {
       if (isInactive) {
@@ -417,6 +424,92 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 
   statusSelect.addEventListener('change', syncDatesForStatus);
   syncDatesForStatus();
+})();
+</script>
+
+<script>
+// Map picker (Leaflet + OpenStreetMap). Only initialised when the modal is open.
+(function () {
+  var backdrop = document.querySelector('.yr-modal-backdrop');
+  if (!backdrop || !backdrop.classList.contains('is-open')) { return; }
+  var mapEl = document.getElementById('tp-map');
+  var hint = document.getElementById('tp-map-hint');
+  if (typeof L === 'undefined') {
+    if (hint) { hint.textContent = 'Map could not load (check your internet connection). You can still save without a pin.'; }
+    return;
+  }
+
+  var latIn = document.getElementById('tp-lat');
+  var lngIn = document.getElementById('tp-lng');
+  var hasPin = latIn.value !== '' && lngIn.value !== '' && !isNaN(parseFloat(latIn.value)) && !isNaN(parseFloat(lngIn.value));
+  var LIBONA = [8.3269, 124.7458];
+  var start = hasPin ? [parseFloat(latIn.value), parseFloat(lngIn.value)] : LIBONA;
+
+  var map = L.map(mapEl).setView(start, hasPin ? 17 : 13);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  var marker = null;
+  function setPin(lat, lng) {
+    latIn.value = lat.toFixed(6);
+    lngIn.value = lng.toFixed(6);
+    if (!marker) {
+      marker = L.marker([lat, lng], { draggable: true }).addTo(map);
+      marker.on('dragend', function () {
+        var p = marker.getLatLng();
+        setPin(p.lat, p.lng);
+      });
+    } else {
+      marker.setLatLng([lat, lng]);
+    }
+    hint.textContent = 'Pin set: ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
+  }
+  function clearPin() {
+    if (marker) { map.removeLayer(marker); marker = null; }
+    latIn.value = '';
+    lngIn.value = '';
+    hint.textContent = 'Pin cleared. Click the map to set a new one.';
+  }
+
+  if (hasPin) { setPin(start[0], start[1]); }
+  map.on('click', function (e) { setPin(e.latlng.lat, e.latlng.lng); });
+
+  // The modal was just revealed, so Leaflet must re-measure its size.
+  setTimeout(function () { map.invalidateSize(); }, 250);
+
+  function search() {
+    var q = document.getElementById('tp-map-q').value.trim();
+    if (!q) { return; }
+    hint.textContent = 'Searching…';
+    fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ph&q=' + encodeURIComponent(q + ' Libona Bukidnon'))
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res.length) { hint.textContent = 'No result. Click the map to place the pin manually.'; return; }
+        var lat = parseFloat(res[0].lat), lng = parseFloat(res[0].lon);
+        map.setView([lat, lng], 17);
+        setPin(lat, lng);
+      })
+      .catch(function () { hint.textContent = 'Search unavailable. Click the map instead.'; });
+  }
+
+  document.getElementById('tp-map-go').addEventListener('click', search);
+  document.getElementById('tp-map-clear').addEventListener('click', clearPin);
+  document.getElementById('tp-map-q').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); search(); }
+  });
+
+  // Inactive programs have no schedule, so hide the map picker for them.
+  var statusSelect = document.getElementById('tp-status-select');
+  var row = document.getElementById('tp-map-row');
+  function syncMapVisibility() {
+    var inactive = statusSelect.value === 'Inactive';
+    row.style.display = inactive ? 'none' : '';
+    if (inactive) { clearPin(); } else { setTimeout(function () { map.invalidateSize(); }, 50); }
+  }
+  statusSelect.addEventListener('change', syncMapVisibility);
+  syncMapVisibility();
 })();
 </script>
 

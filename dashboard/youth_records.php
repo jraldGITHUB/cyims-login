@@ -84,7 +84,7 @@ $connectionError = null;
 $allResult = supabase_select(
     $accessToken,
     'youth_records',
-    'select=id,full_name,sex,age,barangay,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category,employment_status,mobile_number,created_at&order=created_at.asc'
+    'select=id,full_name,sex,age,barangay,address,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category,employment_status,mobile_number,created_at&order=created_at.asc'
 );
 $allRecords = $allResult['rows'];
 if (!$allResult['ok']) {
@@ -107,7 +107,7 @@ sort($barangayOptions);
 // ---- Filter + search in PHP ----
 $filtered = array_values(array_filter($allRecords, static function (array $r) use ($search, $filterBarangay, $filterCategory, $filterEmployment): bool {
     if ($search !== '') {
-        $haystack = strtolower(($r['full_name'] ?? '') . ' ' . ($r['barangay'] ?? '') . ' ' . ($r['display_id'] ?? ''));
+        $haystack = strtolower(($r['full_name'] ?? '') . ' ' . ($r['barangay'] ?? '') . ' ' . ($r['address'] ?? '') . ' ' . ($r['display_id'] ?? ''));
         if (strpos($haystack, strtolower($search)) === false) {
             return false;
         }
@@ -186,7 +186,7 @@ $modalTitle = $editId !== '' ? 'Edit youth record' : 'Add youth record';
 // Values to prefill the form with: failed-submit input takes priority,
 // then an existing record being edited, then blank defaults.
 $formValues = $oldInput ?? $editRecord ?? [
-    'full_name' => '', 'sex' => '', 'age' => '', 'barangay' => '',
+    'full_name' => '', 'sex' => '', 'age' => '', 'barangay' => '', 'address' => '',
     'religion' => '', 'civil_status' => '', 'date_of_birth' => '',
     'father_name' => '', 'mother_name' => '', 'siblings' => '',
     'school_last_attended' => '', 'skills' => '', 'work_experience' => '', 'membership_orgs' => '',
@@ -232,7 +232,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </div>
       <?php endif; ?>
 
-      <?php if ($flashError && !$showModal): ?>
+      <?php if ($flashError && !$showModal && !$showImportModal): ?>
         <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
           <p style="margin:0; font-size:0.85rem; color:#a90f21;"><?= htmlspecialchars($flashError) ?></p>
         </div>
@@ -241,7 +241,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="panel yr-filters-panel">
         <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
           <div class="yr-filters-row1">
-            <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, or barangay…" class="yr-search">
+            <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, address, or barangay…" class="yr-search">
 
             <div class="yr-filters-actions">
               <?php if ($isFocal): ?>
@@ -297,6 +297,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                   <th>Gender</th>
                   <th>Age</th>
                   <th>Barangay</th>
+                  <th>Address</th>
                   <th>Religion</th>
                   <th>Civil Status</th>
                   <th>Date of Birth</th>
@@ -322,6 +323,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                     <td><?= htmlspecialchars($r['sex'] !== null && $r['sex'] !== '' ? $r['sex'] : '—') ?></td>
                     <td><?= (int) $r['age'] ?> yrs</td>
                     <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
+                    <td><?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?></td>
                     <td><?= htmlspecialchars($r['religion'] !== null && $r['religion'] !== '' ? $r['religion'] : '—') ?></td>
                     <td><?= htmlspecialchars($r['civil_status'] !== null && $r['civil_status'] !== '' ? $r['civil_status'] : '—') ?></td>
                     <td><?= htmlspecialchars(!empty($r['date_of_birth']) ? date('M j, Y', (int) strtotime((string) $r['date_of_birth'])) : '—') ?></td>
@@ -429,7 +431,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </label>
       </div>
 
-      <div class="yr-form-row">
+      <div class="yr-form-row yr-form-grid">
         <label>Barangay
           <select name="barangay" required>
             <option value="">Select…</option>
@@ -437,6 +439,9 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
               <option value="<?= htmlspecialchars($b) ?>" <?= ($formValues['barangay'] ?? '') === $b ? 'selected' : '' ?>><?= htmlspecialchars($b) ?></option>
             <?php endforeach; ?>
           </select>
+        </label>
+        <label>Address
+          <input type="text" name="address" placeholder="e.g. Zone 3, Purok 2" value="<?= htmlspecialchars((string) ($formValues['address'] ?? '')) ?>">
         </label>
       </div>
 
@@ -544,12 +549,14 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
     <?php endif; ?>
 
     <p style="font-size:0.82rem; color:var(--ink-500); margin:0 0 1rem;">
-      Upload a <strong>.csv</strong> file. Each row is checked against the same rules as the Add
-      Youth form — required fields, age 15–30, valid sex/classification/employment values — before
-      it's saved. Any row that doesn't match is skipped and listed for you afterward, nothing else
-      is silently dropped.
+      Upload a <strong>.csv</strong> file laid out like the paper <em>PYAP Member Consolidated Data</em>
+      sheet (Name, Gender, Age, Address, Religion, Civil Status, Date of Birth, Father, Mother, Siblings,
+      School Last Attended, Skills, Work Experience, Membership, ISY / OSY). Each row is checked
+      against the same rules as the Add Youth form — required fields, age 15–30, valid gender and
+      classification — before it's saved. Any row that doesn't match is skipped and listed for you
+      afterward; nothing is silently dropped. A single import is limited to <strong>500 records</strong>.
       If your file is an Excel <code>.xlsx</code>, save it as CSV first
-      (<em>File → Save As → CSV</em>).
+      (<em>File → Save As → CSV UTF-8</em>).
     </p>
 
     <p style="margin:0 0 1.1rem;">
@@ -558,6 +565,21 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
     <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_import.php" enctype="multipart/form-data" class="yr-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+
+      <div class="yr-form-row">
+        <label>Barangay
+          <select name="barangay" id="import-barangay">
+            <option value="">Use the Barangay column in the file</option>
+            <?php foreach (LIBONA_BARANGAYS as $b): ?>
+              <option value="<?= htmlspecialchars($b) ?>"><?= htmlspecialchars($b) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </label>
+        <p style="margin:0.35rem 0 0; font-size:0.75rem; color:var(--ink-500);">
+          The paper sheets are one barangay per page, so pick it here to apply it to every row whose
+          own Barangay cell is blank.
+        </p>
+      </div>
 
       <div class="yr-form-row">
         <label>CSV file
