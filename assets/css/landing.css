@@ -4,8 +4,6 @@
    Youth buttons/cards use the violet youth theme (#5b3df5); staff stays blue. */
 
 .landing-body {
-  /* Reuse auth.css's tokens so this page matches the sign-in pages;
-     the fallbacks only apply if a token is missing. */
   --blue: var(--blue-700, #0038a8);
   --blue-dark: var(--blue-800, #0a2470);
   --navy: var(--blue-900, #0b2a63);
@@ -221,22 +219,64 @@ html { scroll-behavior: smooth; }
 .landing-footer p { max-width: 80ch; margin: 0 auto; font-size: 0.8rem; line-height: 1.6; }
 
 /* ===== RESPONSIVE ===== */
-@media (max-width: 860px) {
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+/* No "stuck" hover lift after a tap on touch screens */
+@media (hover: none) {
+  .entry-card:hover, .landing-btn:hover, .landing-topbar-link:hover { transform: none; }
+}
+
+@media (max-width: 900px) {
   .why-grid { grid-template-columns: 1fr; }
   .landing-brand-text .system { display: none; }
 }
+
 @media (max-width: 640px) {
-  .entry-grid { grid-template-columns: 1fr; }
-  .landing-topbar-inner { padding: 0.6rem 1rem; }
+  .entry-grid { grid-template-columns: 1fr; gap: 1rem; }
+
+  /* Top bar: smaller brand, 44px-tall buttons */
+  .landing-topbar-inner { padding: 0.5rem 1rem; gap: 0.6rem; }
+  .landing-brand { gap: 0.55rem; }
+  .landing-brand img { width: 36px; height: 36px; }
   .landing-brand-text .office { display: none; }
-  .landing-topbar-link { padding: 0.5rem 0.8rem; font-size: 0.8rem; }
-  .landing-hero { min-height: 0; }
-  .landing-hero::before { background-position: 70% top; }
-  .landing-hero::after { background: linear-gradient(180deg, rgba(7, 26, 82, 0.94) 0%, rgba(7, 26, 82, 0.88) 100%); }
-  .landing-hero-inner { padding: 2.5rem 1.1rem 2.75rem; }
-  .landing-hero .lede { font-size: 0.96rem; }
-  .landing-cta .landing-btn { flex: 1 1 100%; }
-  .landing-section { padding: 2.75rem 1.1rem 0.5rem; }
+  .landing-brand-text .school {
+  font-size: 0.78rem; line-height: 1.2;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  line-clamp: 2;
+  overflow: hidden;
+}
+  .landing-topbar-link {
+    min-height: 44px; display: inline-flex; align-items: center;
+    padding: 0 0.85rem; font-size: 0.8rem;
+  }
+  .entry-section { scroll-margin-top: 64px; }
+
+  /* Hero: skip the banner on phones (saves data; it was ~95% covered anyway).
+     Delete the next two rules if you'd rather keep the image. */
+  .landing-hero { min-height: 0; background: linear-gradient(180deg, #0b2a63 0%, #071a52 100%); }
+  .landing-hero::before, .landing-hero::after { display: none; }
+
+  .landing-hero-inner { padding: 2.25rem 1.1rem 2.5rem; }
+  .landing-hero h1 { font-size: clamp(1.75rem, 8vw, 2.1rem); max-width: none; }
+  .landing-hero .lede { font-size: 0.95rem; line-height: 1.65; max-width: none; margin-bottom: 1.5rem; }
+  .landing-cta .landing-btn { flex: 1 1 100%; min-height: 48px; }
+
+  /* Sections and cards */
+  .landing-section { padding: 2.5rem 1.1rem 0.5rem; }
+  .landing-section-head { margin-bottom: 1.4rem; }
+  .entry-card, .why-card { padding: 1.3rem; }
+  .entry-card p { margin-bottom: 1.2rem; }
+  .entry-card .landing-btn { width: 100%; min-height: 48px; }
+
+  .landing-footer {
+    margin-top: 2.5rem;
+    padding: 1.4rem 1.1rem calc(1.4rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Small phones: drop the " sign in" suffix on the top-bar buttons */
+@media (max-width: 480px) {
+  .landing-topbar-link .long { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

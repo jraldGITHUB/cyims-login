@@ -46,6 +46,29 @@ if (!function_exists('yr_last_name')) {
     }
 }
 
+// DUPLICATE CHECK helper: turns a name into a comparable form (lowercase,
+// punctuation removed, repeated spaces collapsed) so "Juan  Dela-Cruz" and
+// "juan dela cruz" count as the same name. The JavaScript in the Add/Edit
+// modal below uses the exact same rule.
+if (!function_exists('yr_normalize_name')) {
+    function yr_normalize_name(string $name): string
+    {
+        $name = mb_strtolower($name);
+        $name = (string) preg_replace('/[^\p{L}\p{N}\s]/u', '', $name);
+        $name = (string) preg_replace('/\s+/u', ' ', $name);
+        return trim($name);
+    }
+}
+
+// DUPLICATE CHECK helper: keeps only the digits of a mobile number so
+// "0917-123-4567" and "09171234567" compare as equal.
+if (!function_exists('yr_normalize_mobile')) {
+    function yr_normalize_mobile(string $mobile): string
+    {
+        return (string) preg_replace('/\D+/', '', $mobile);
+    }
+}
+
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userName = $_SESSION['user']['name'] ?? 'Staff';
 $userRole = $_SESSION['user']['role'] ?? 'focal_person';
@@ -73,8 +96,13 @@ $search = trim((string) ($_GET['search'] ?? ''));
 $filterBarangay = trim((string) ($_GET['barangay'] ?? ''));
 $filterCategory = trim((string) ($_GET['category'] ?? ''));
 $filterEmployment = trim((string) ($_GET['employment_status'] ?? ''));
+$filterDup = (string) ($_GET['duplicates'] ?? '') === '1';   // "Possible duplicates only"
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 10;
+
+// True when ANY filter is on (used for the Clear button, the empty-state
+// message, and keeping filters when opening the Add/Import modals).
+$hasActiveFilter = $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' || $filterDup;
 
 // ---- Load every record once. Fine at municipal scale (hundreds of
 // rows); if this ever grows into the tens of thousands, swap this for
@@ -98,6 +126,61 @@ foreach ($allRecords as $i => &$row) {
 }
 unset($row);
 
+// ---- DUPLICATE DETECTION (across ALL records, before any filtering) ----
+// A record is flagged as a "possible duplicate" when another record has:
+//   1. the same name AND the same date of birth, or
+//   2. the same mobile number, or
+//   3. the same name AND the same barangay, when neither has a date of birth.
+// It only FLAGS them -- nothing is deleted or blocked. Staff decide.
+$dupByNameDob = [];
+$dupByMobile = [];
+$dupByNameBrgy = [];
+foreach ($allRecords as $r) {
+    $rid = (string) $r['id'];
+    $nm = yr_normalize_name((string) ($r['full_name'] ?? ''));
+    $dob = trim((string) ($r['date_of_birth'] ?? ''));
+    $mob = yr_normalize_mobile((string) ($r['mobile_number'] ?? ''));
+    $brg = mb_strtolower(trim((string) ($r['barangay'] ?? '')));
+    if ($nm !== '' && $dob !== '') {
+        $dupByNameDob[$nm . '|' . $dob][] = $rid;
+    }
+    if ($mob !== '') {
+        $dupByMobile[$mob][] = $rid;
+    }
+    if ($nm !== '' && $dob === '' && $brg !== '') {
+        $dupByNameBrgy[$nm . '|' . $brg][] = $rid;
+    }
+}
+
+$displayIdById = [];
+foreach ($allRecords as $r) {
+    $displayIdById[(string) $r['id']] = (string) $r['display_id'];
+}
+
+// $dupInfo[recordId] = ['reasons' => [text => true], 'with' => [displayId => true]]
+$dupInfo = [];
+$markDuplicateGroups = static function (array $groups, string $reason) use (&$dupInfo, $displayIdById): void {
+    // Any group holding 2+ records is a set of duplicates of each other.
+    foreach ($groups as $ids) {
+        if (count($ids) < 2) {
+            continue;
+        }
+        foreach ($ids as $id) {
+            foreach ($ids as $other) {
+                if ($other === $id) {
+                    continue;
+                }
+                $dupInfo[$id]['reasons'][$reason] = true;
+                $dupInfo[$id]['with'][$displayIdById[$other] ?? $other] = true;
+            }
+        }
+    }
+};
+$markDuplicateGroups($dupByNameDob, 'same name and date of birth');
+$markDuplicateGroups($dupByMobile, 'same mobile number');
+$markDuplicateGroups($dupByNameBrgy, 'same name and barangay');
+$dupCount = count($dupInfo);
+
 $barangayOptions = array_values(array_unique(array_filter(array_map(
     static fn(array $r): string => (string) ($r['barangay'] ?? ''),
     $allRecords
@@ -105,7 +188,10 @@ $barangayOptions = array_values(array_unique(array_filter(array_map(
 sort($barangayOptions);
 
 // ---- Filter + search in PHP ----
-$filtered = array_values(array_filter($allRecords, static function (array $r) use ($search, $filterBarangay, $filterCategory, $filterEmployment): bool {
+$filtered = array_values(array_filter($allRecords, static function (array $r) use ($search, $filterBarangay, $filterCategory, $filterEmployment, $filterDup, $dupInfo): bool {
+    if ($filterDup && !isset($dupInfo[(string) $r['id']])) {
+        return false;
+    }
     if ($search !== '') {
         $haystack = strtolower(($r['full_name'] ?? '') . ' ' . ($r['barangay'] ?? '') . ' ' . ($r['address'] ?? '') . ' ' . ($r['display_id'] ?? ''));
         if (strpos($haystack, strtolower($search)) === false) {
@@ -193,6 +279,24 @@ $formValues = $oldInput ?? $editRecord ?? [
     'category' => '', 'employment_status' => 'Unemployed', 'mobile_number' => '',
 ];
 
+// Minimal record list for the live duplicate warning in the Add/Edit modal.
+// Only built when the modal is actually open, so normal page loads don't
+// carry it.
+$dupCheckData = [];
+if ($showModal) {
+    foreach ($allRecords as $r) {
+        $dupCheckData[] = [
+            'id' => (string) $r['id'],
+            'display_id' => (string) $r['display_id'],
+            'name' => (string) ($r['full_name'] ?? ''),
+            'n' => yr_normalize_name((string) ($r['full_name'] ?? '')),
+            'dob' => trim((string) ($r['date_of_birth'] ?? '')),
+            'mob' => yr_normalize_mobile((string) ($r['mobile_number'] ?? '')),
+            'brg' => mb_strtolower(trim((string) ($r['barangay'] ?? ''))),
+        ];
+    }
+}
+
 function qs(array $overrides = []): string
 {
     $params = array_merge($_GET, $overrides);
@@ -238,6 +342,16 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </div>
       <?php endif; ?>
 
+      <?php if ($dupCount > 0 && !$filterDup): ?>
+        <!-- Duplicate notice: shown whenever the data contains possible duplicates. -->
+        <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
+          <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
+            <strong><?= (int) $dupCount ?> record<?= $dupCount === 1 ? '' : 's' ?> may be duplicates.</strong>
+            <a href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?duplicates=1" style="font-weight:700; color:var(--blue-700);">Review them</a>
+          </p>
+        </div>
+      <?php endif; ?>
+
       <div class="panel yr-filters-panel">
         <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
           <div class="yr-filters-row1">
@@ -245,8 +359,8 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
             <div class="yr-filters-actions">
               <?php if ($isFocal): ?>
-                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
-                <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
+                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
+                <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
               <?php endif; ?>
             </div>
           </div>
@@ -272,8 +386,13 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
               <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
             </select>
 
+            <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.82rem; color:var(--ink-600);">
+              <input type="checkbox" name="duplicates" value="1" <?= $filterDup ? 'checked' : '' ?>>
+              Possible duplicates only<?= $dupCount > 0 ? ' (' . (int) $dupCount . ')' : '' ?>
+            </label>
+
             <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
-            <?php if ($search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== ''): ?>
+            <?php if ($hasActiveFilter): ?>
               <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
             <?php endif; ?>
           </div>
@@ -283,7 +402,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="panel yr-table-panel">
         <?php if (empty($pageRecords)): ?>
           <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">
-            <?= $totalFound === 0 && $search === '' && $filterBarangay === '' && $filterCategory === '' && $filterEmployment === ''
+            <?= $totalFound === 0 && !$hasActiveFilter
                 ? ($isFocal ? 'No youth records yet. Click "+ Add Youth" to encode the first one.' : 'No youth records yet.')
                 : 'No records match your search or filters.' ?>
           </p>
@@ -319,7 +438,16 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                 <?php foreach ($pageRecords as $r): ?>
                   <tr>
                     <td class="yr-id"><?= htmlspecialchars($r['display_id']) ?></td>
-                    <td><span class="yr-name"><?= htmlspecialchars($r['full_name']) ?></span></td>
+                    <td>
+                      <span class="yr-name"><?= htmlspecialchars($r['full_name']) ?></span>
+                      <?php if (isset($dupInfo[(string) $r['id']])): ?>
+                        <?php
+                          $dupRow = $dupInfo[(string) $r['id']];
+                          $dupTitle = 'Matches ' . implode(', ', array_keys($dupRow['with'])) . ' (' . implode('; ', array_keys($dupRow['reasons'])) . ')';
+                        ?>
+                        <span class="pill gold" style="margin-left:0.4rem;" title="<?= htmlspecialchars($dupTitle) ?>">Possible duplicate</span>
+                      <?php endif; ?>
+                    </td>
                     <td><?= htmlspecialchars($r['sex'] !== null && $r['sex'] !== '' ? $r['sex'] : '—') ?></td>
                     <td><?= (int) $r['age'] ?> yrs</td>
                     <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
@@ -528,6 +656,10 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </label>
       </div>
 
+      <!-- Live duplicate warning: filled in by the script at the bottom of
+           this file while the person types. Hidden until a match is found. -->
+      <div id="yr-dup-warning" hidden style="margin:0 0 1rem; padding:0.7rem 0.85rem; border:1px solid #f3dfa8; background:#fff9e0; border-radius:8px; font-size:0.8rem; color:#8a6d00;"></div>
+
       <div class="yr-modal-actions">
         <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs() ?>">Cancel</a>
         <button type="submit" class="yr-btn yr-btn-primary"><?= $editId !== '' ? 'Save changes' : 'Add youth' ?></button>
@@ -550,13 +682,62 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
     <p style="font-size:0.82rem; color:var(--ink-500); margin:0 0 1rem;">
       Upload a <strong>.csv</strong> file laid out like the paper <em>PYAP Member Consolidated Data</em>
-      sheet (Name, Gender, Age, Address, Religion, Civil Status, Date of Birth, Father, Mother, Siblings,
-      School Last Attended, Skills, Work Experience, Membership, ISY / OSY). Each row is checked
+      sheet (see the template table below). Each row is checked
       against the same rules as the Add Youth form — required fields, age 15–30, valid gender and
       classification — before it's saved. Any row that doesn't match is skipped and listed for you
       afterward; nothing is silently dropped. A single import is limited to <strong>500 records</strong>.
       If your file is an Excel <code>.xlsx</code>, save it as CSV first
       (<em>File → Save As → CSV UTF-8</em>).
+    </p>
+
+    <?php
+      // Template preview shown in the Import modal: [column heading, kind]
+      // kind: 'req' = required, 'opt' = optional (on the paper sheet), 'extra' = optional extra not on the paper sheet.
+      $importTemplateCols = [
+          ['Name', 'req'], ['Gender', 'req'], ['Age', 'req'], ['Address', 'opt'], ['Religion', 'opt'],
+          ['Civil Status', 'opt'], ['Date of Birth', 'opt'], ['Father', 'opt'], ['Mother', 'opt'],
+          ['Siblings', 'opt'], ['School Last Attended', 'opt'], ['Skills', 'opt'], ['Work Experience', 'opt'],
+          ['Membership', 'opt'], ['ISY', 'req'], ['OSY', 'req'],
+          ['Barangay', 'extra'], ['Mobile Number', 'extra'], ['Employment Status', 'extra'],
+      ];
+      // Two example rows (display only -- the downloadable template is the real file).
+      $importTemplateRows = [
+          ['Cruz, Juan D.', 'M', '19', 'Purok 2', 'Roman Catholic', 'S', '03-15-2007', 'Pedro Cruz', 'Maria Cruz', 'Ana, Leo', 'Libona NHS', 'Cooking, Sewing', 'Store helper', 'SK Council', '', '✓', 'Poblacion', '09171234567', 'Unemployed'],
+          ['Reyes, Ana B.', 'F', '17', 'Zone 3', 'Roman Catholic', 'S', '08-02-2009', 'Jose Reyes', 'Luz Reyes', '', 'Libona NHS', 'Dressmaking', '', '', '✓', '', 'Crossing', '', 'Unemployed'],
+      ];
+      $importKindStyle = [
+          'req' => 'background:#e8eefc; color:#0038a8;',
+          'opt' => 'background:#f3f5f8; color:#5b6472;',
+          'extra' => 'background:#fff9e0; color:#8a6d00;',
+      ];
+    ?>
+    <p style="font-size:0.78rem; font-weight:700; color:var(--ink-700, #2b3340); margin:0 0 0.4rem;">Template preview <span style="font-weight:400; color:var(--ink-500);">(scroll sideways to see every column)</span></p>
+    <div style="overflow-x:auto; border:1px solid var(--line); border-radius:8px; margin:0 0 0.5rem;">
+      <table style="border-collapse:collapse; font-size:0.7rem; width:max-content; min-width:100%;">
+        <thead>
+          <tr>
+            <?php foreach ($importTemplateCols as [$colName, $colKind]): ?>
+              <th style="padding:0.4rem 0.55rem; text-align:left; white-space:nowrap; border-bottom:1px solid var(--line); border-right:1px solid var(--line); <?= $importKindStyle[$colKind] ?>">
+                <?= htmlspecialchars($colName) ?><?= $colKind === 'req' ? ' *' : '' ?>
+              </th>
+            <?php endforeach; ?>
+          </tr>
+        </thead>
+        <tbody>
+          <?php foreach ($importTemplateRows as $sampleRow): ?>
+            <tr>
+              <?php foreach ($sampleRow as $cell): ?>
+                <td style="padding:0.35rem 0.55rem; white-space:nowrap; border-bottom:1px solid var(--line); border-right:1px solid var(--line); color:var(--ink-600, #4a5361);"><?= $cell !== '' ? htmlspecialchars($cell) : '<span style="color:#b6bcc6;">—</span>' ?></td>
+              <?php endforeach; ?>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin:0 0 1rem; font-size:0.72rem; color:var(--ink-500); display:flex; flex-wrap:wrap; gap:0.35rem 0.9rem;">
+      <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#e8eefc; border:1px solid #c5d3f5; border-radius:2px; vertical-align:-1px;"></span> * Required (Age can be replaced by Date of Birth; tick ISY or OSY)</span>
+      <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#f3f5f8; border:1px solid #dde1e8; border-radius:2px; vertical-align:-1px;"></span> Optional</span>
+      <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#fff9e0; border:1px solid #f3dfa8; border-radius:2px; vertical-align:-1px;"></span> Extra columns not on the paper sheet</span>
     </p>
 
     <p style="margin:0 0 1.1rem;">
@@ -594,6 +775,104 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
     </form>
   </div>
 </div>
+
+<?php if ($showModal): ?>
+<script>
+// Live duplicate check for the Add/Edit modal. While the person types, it
+// compares the form against every existing record using the same rules as
+// the table flags (same name + date of birth, same mobile number, or same
+// name + barangay when no date of birth is given). It only WARNS: on save
+// the person is asked to confirm, so a real namesake can still be added.
+(function () {
+  var existing = <?= json_encode($dupCheckData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+  var form = document.querySelector('#yr-modal-backdrop form.yr-form');
+  var box = document.getElementById('yr-dup-warning');
+  if (!form || !box) { return; }
+
+  var editingId = form.querySelector('[name="record_id"]').value;
+  var nameEl = form.querySelector('[name="full_name"]');
+  var dobEl = form.querySelector('[name="date_of_birth"]');
+  var mobEl = form.querySelector('[name="mobile_number"]');
+  var brgEl = form.querySelector('[name="barangay"]');
+
+  // Same cleanup rule as yr_normalize_name() in PHP.
+  function normName(s) {
+    return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
+  }
+  // Same cleanup rule as yr_normalize_mobile() in PHP.
+  function normMobile(s) {
+    return String(s || '').replace(/\D+/g, '');
+  }
+
+  // Returns every existing record (other than the one being edited) that
+  // looks like the person currently typed into the form, with the reason.
+  function findMatches() {
+    var n = normName(nameEl.value);
+    var dob = dobEl.value.trim();
+    var mob = normMobile(mobEl.value);
+    var brg = brgEl.value.trim().toLowerCase();
+    var out = [];
+    existing.forEach(function (r) {
+      if (r.id === editingId) { return; }
+      var reasons = [];
+      if (n !== '' && dob !== '' && r.n === n && r.dob === dob) { reasons.push('same name and date of birth'); }
+      if (mob !== '' && r.mob === mob) { reasons.push('same mobile number'); }
+      if (n !== '' && dob === '' && r.dob === '' && brg !== '' && r.n === n && r.brg === brg) { reasons.push('same name and barangay'); }
+      if (reasons.length) { out.push({ rec: r, reasons: reasons }); }
+    });
+    return out;
+  }
+
+  // Shows or hides the yellow warning box under the form, listing each match.
+  function render() {
+    var matches = findMatches();
+    box.textContent = '';
+    if (!matches.length) { box.hidden = true; return matches; }
+    var title = document.createElement('strong');
+    title.textContent = 'Possible duplicate' + (matches.length === 1 ? '' : 's') + ' found:';
+    box.appendChild(title);
+    var list = document.createElement('ul');
+    list.style.cssText = 'margin:0.35rem 0 0; padding-left:1.1rem;';
+    matches.forEach(function (m) {
+      var li = document.createElement('li');
+      li.textContent = m.rec.name + ' (' + m.rec.display_id + ') \u2014 ' + m.reasons.join(', ');
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+    box.hidden = false;
+    return matches;
+  }
+
+  [nameEl, dobEl, mobEl, brgEl].forEach(function (el) {
+    if (!el) { return; }
+    el.addEventListener('input', render);
+    el.addEventListener('change', render);
+  });
+
+  // On save: if there are matches, ask the person to confirm first.
+  form.addEventListener('submit', function (e) {
+    var matches = render();
+    if (matches.length) {
+      if (!window.confirm('This looks like a duplicate of ' + matches[0].rec.name + ' (' + matches[0].rec.display_id + '). Save anyway?')) {
+        e.preventDefault();
+        return;
+      }
+      // Tell the server the person confirmed, so youth_save.php lets it through.
+      var flag = form.querySelector('[name="confirm_duplicate"]');
+      if (!flag) {
+        flag = document.createElement('input');
+        flag.type = 'hidden';
+        flag.name = 'confirm_duplicate';
+        form.appendChild(flag);
+      }
+      flag.value = '1';
+    }
+  });
+
+  render();
+})();
+</script>
+<?php endif; ?>
 
 </body>
 </html>
