@@ -21,7 +21,8 @@ $base = htmlspecialchars(BASE_URL);
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b2a63">
 <title>Youth Livelihood Training Matching System · MSWDO Libona</title>
 <meta name="description" content="Find and get matched to livelihood and skills training programs offered by the Municipal Social Welfare and Development Office of Libona.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -45,8 +46,8 @@ $base = htmlspecialchars(BASE_URL);
       </span>
     </div>
     <nav class="landing-topbar-links" aria-label="Sign in">
-      <a class="landing-topbar-link is-youth" href="<?= $base ?>/youth_login.php">Youth sign in</a>
-      <a class="landing-topbar-link is-staff" href="<?= $base ?>/login.php">Staff sign in</a>
+      <a class="landing-topbar-link is-youth" href="<?= $base ?>/youth_login.php">Youth<span class="long"> sign in</span></a>
+      <a class="landing-topbar-link is-staff" href="<?= $base ?>/login.php">Staff<span class="long"> sign in</span></a>
     </nav>
   </div>
 </header>

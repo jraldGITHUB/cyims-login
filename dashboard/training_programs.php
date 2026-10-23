@@ -82,6 +82,8 @@ foreach ($summaryResult['rows'] ?? [] as $row) {
 }
 
 $filtered = array_values(array_filter($allPrograms, static function (array $p) use ($search, $filterStatus): bool {
+    // Inline function: keeps a program only if it matches the search text
+    // (name, description, location or focus skill) and the chosen status.
     if ($search !== '') {
         $haystack = strtolower(($p['name'] ?? '') . ' ' . ($p['description'] ?? '') . ' ' . ($p['location'] ?? '') . ' ' . ($p['focus_skill'] ?? ''));
         if (strpos($haystack, strtolower($search)) === false) {
@@ -112,6 +114,9 @@ $formValues = $oldInput ?? $editRecord ?? [
 $statusColors = ['Upcoming' => 'gold', 'Active' => 'blue', 'Completed' => 'green', 'Inactive' => 'gray'];
 
 /**
+ * FUNCTION SUMMARY: Picks an emoji icon and a color tone for a program's avatar
+ * square by looking for keywords (cook, weld, farm...) in the program name.
+ *
  * Cosmetic icon + color pairing for a program's avatar square.
  * Keep identical to program_visual() in dashboard/youth_recommend.php.
  */
@@ -138,6 +143,11 @@ function program_visual(string $name): array
     return ['🎓', 'tone-blue'];
 }
 
+/**
+ * FUNCTION SUMMARY: Builds a safe "?search=...&status=..." query string from the
+ * current URL parameters (minus add/edit and empty values), with optional
+ * overrides. Used so links keep the current search and status filter.
+ */
 function qs(array $overrides = []): string
 {
     $params = array_merge($_GET, $overrides);
@@ -172,6 +182,8 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
       <div class="tp-search-wrap">
         <svg class="tp-search-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M17 17l-4-4"/></svg>
         <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search programs…" class="yr-search tp-search-input">
+        <!-- Search button: submits the same form, so the chosen status filter is kept. -->
+        <button type="submit" class="yr-btn yr-btn-primary tp-search-btn">Search</button>
       </div>
       <?php if ($isFocal): ?>
         <div class="yr-filters-actions">
@@ -381,6 +393,9 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 </div>
 
 <script>
+// FUNCTION SUMMARY (status -> date rules): changes the Add/Edit form depending
+// on the chosen status. Active/Upcoming make start/end dates required; Inactive
+// disables and clears all dates and times and shows an info message.
 // Status -> date/time rules. Active/Upcoming need dates; Inactive means no
 // schedule at all (dates, times and map pin are disabled and cleared).
 // UX only -- training_program_save.php must enforce the same server-side.
@@ -393,6 +408,8 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
   var hint = document.getElementById('tp-dates-hint');
   if (!statusSelect || !startInput || !endInput) { return; }
 
+  // Applies the date/time rules for the currently selected status
+  // (required flags, disabled/cleared fields, and the hint message).
   function syncDatesForStatus() {
     var status = statusSelect.value;
     var needsDates = status === 'Active' || status === 'Upcoming';
@@ -401,6 +418,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     startInput.required = needsDates;
     endInput.required = needsDates;
 
+    // For each date/time field: disable and clear it when the program is Inactive.
     [startInput, endInput, startTime, endTime].forEach(function (el) {
       if (!el) { return; }
       el.disabled = isInactive;
@@ -428,6 +446,9 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 </script>
 
 <script>
+// FUNCTION SUMMARY (map picker): sets up the Leaflet / OpenStreetMap map in the
+// Add/Edit modal so staff can search a place, click the map or drag the pin to
+// set the program's venue coordinates. Only runs when the modal is open.
 // Map picker (Leaflet + OpenStreetMap). Only initialised when the modal is open.
 (function () {
   var backdrop = document.querySelector('.yr-modal-backdrop');
@@ -452,11 +473,14 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
   }).addTo(map);
 
   var marker = null;
+  // Places (or moves) the pin at the given coordinates, saves them into the
+  // hidden latitude/longitude fields, and makes the pin draggable.
   function setPin(lat, lng) {
     latIn.value = lat.toFixed(6);
     lngIn.value = lng.toFixed(6);
     if (!marker) {
       marker = L.marker([lat, lng], { draggable: true }).addTo(map);
+      // When the pin is dropped after dragging, save its new position.
       marker.on('dragend', function () {
         var p = marker.getLatLng();
         setPin(p.lat, p.lng);
@@ -466,6 +490,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     }
     hint.textContent = 'Pin set: ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
   }
+  // Removes the pin from the map and empties the hidden latitude/longitude fields.
   function clearPin() {
     if (marker) { map.removeLayer(marker); marker = null; }
     latIn.value = '';
@@ -474,11 +499,14 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
   }
 
   if (hasPin) { setPin(start[0], start[1]); }
+  // Clicking anywhere on the map drops the pin there.
   map.on('click', function (e) { setPin(e.latlng.lat, e.latlng.lng); });
 
   // The modal was just revealed, so Leaflet must re-measure its size.
   setTimeout(function () { map.invalidateSize(); }, 250);
 
+  // Looks up the typed place name on OpenStreetMap (Nominatim, limited to the
+  // Philippines / Libona, Bukidnon), then moves the map and pin to the first result.
   function search() {
     var q = document.getElementById('tp-map-q').value.trim();
     if (!q) { return; }
@@ -496,6 +524,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 
   document.getElementById('tp-map-go').addEventListener('click', search);
   document.getElementById('tp-map-clear').addEventListener('click', clearPin);
+  // Pressing Enter in the map search box runs the search instead of submitting the form.
   document.getElementById('tp-map-q').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); search(); }
   });
@@ -503,6 +532,8 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
   // Inactive programs have no schedule, so hide the map picker for them.
   var statusSelect = document.getElementById('tp-status-select');
   var row = document.getElementById('tp-map-row');
+  // Hides the map row (and clears the pin) for Inactive programs; otherwise
+  // shows it and re-measures the map so it renders correctly.
   function syncMapVisibility() {
     var inactive = statusSelect.value === 'Inactive';
     row.style.display = inactive ? 'none' : '';

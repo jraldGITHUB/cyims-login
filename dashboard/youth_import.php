@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/../includes/youth_duplicates.php';
 
 // Importing is Focal Person work, same as add/edit/delete -- see
 // sql/youth_records_focal_only_policy.sql. This check is defense in
@@ -30,6 +31,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
  * NOTE: Importing only saves youth records. It does NOT create login
  * accounts (no @youth.mswdo.local emails). Accounts are created
  * individually through the Add Youth form.
+ *
+ * DUPLICATES: a row that looks like an existing record (or like an
+ * earlier row in the same file) is SKIPPED and listed in the "Rows
+ * skipped" message. Rules: same name + date of birth, same mobile
+ * number, or same name + barangay when there is no date of birth.
+ * See includes/youth_duplicates.php.
  */
 
 // Same fixed list/order as youth_reports.php and the Add/Edit form.
@@ -244,9 +251,28 @@ $accessToken = $_SESSION['user']['access_token'] ?? '';
 $actorName = $_SESSION['user']['name'] ?? 'A staff member';
 $actorId = $_SESSION['user']['id'] ?? null;
 
+// ---- Duplicate detection setup ----
+// Load every existing record once and index it. Each row that gets imported
+// is added to the same index, so a duplicate WITHIN the file is caught too.
+// An import is bulk and hard to undo, so unlike the single Add/Edit form this
+// does NOT skip the check on failure: it retries once, and if the existing
+// records still can't be loaded, the import stops before saving anything.
+$dupFetch = youth_dup_fetch_all($accessToken);
+if (!$dupFetch['ok']) {
+    sleep(1);
+    $dupFetch = youth_dup_fetch_all($accessToken);   // one retry
+}
+if (!$dupFetch['ok']) {
+    fclose($handle);
+    import_fail('The import was stopped before saving anything because existing records could not be loaded to check for duplicates (' . $dupFetch['error'] . '). Please try again.');
+}
+$dupIndex = youth_dup_build_index($dupFetch['rows']);
+$dupCheckNote = '';
+
 $imported = 0;
 $dataRows = 0; // non-blank data rows seen so far, checked against IMPORT_MAX_ROWS
 $skipped = [];
+$duplicateSkipped = 0; // rows left out of the import because they duplicate an existing record or an earlier row
 $rowNum = 1; // the header row counts as row 1
 $consecutiveFailures = 0; // database rejections in a row -- used to stop a doomed import early
 $today = new DateTime('today');
@@ -357,6 +383,23 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
         continue;
     }
 
+    // Duplicate check: skip the row if it looks like an existing record or
+    // like a row already imported earlier in this same file.
+    $dobForDup = ($dob !== null && $dob !== '') ? $dob : '';
+    if ($dupIndex !== null) {
+        $dupHits = youth_dup_find($dupIndex, [
+            'full_name' => $fullName,
+            'date_of_birth' => $dobForDup,
+            'mobile_number' => $mobileNumber,
+            'barangay' => (string) $barangay,
+        ]);
+        if (!empty($dupHits)) {
+            $duplicateSkipped++;
+            $skipped[] = "Row {$rowNum} ({$fullName}): DUPLICATE, not included in the import -- matches " . youth_dup_describe($dupHits);
+            continue;
+        }
+    }
+
     $result = supabase_insert($accessToken, 'youth_records', [
         'full_name' => $fullName,
         'mobile_number' => $mobileNumber !== '' ? $mobileNumber : null,
@@ -383,6 +426,17 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
     if ($result['ok']) {
         $imported++;
         $consecutiveFailures = 0;
+
+        // Remember this row so a later duplicate in the same file is caught.
+        if ($dupIndex !== null) {
+            youth_dup_add($dupIndex, [
+                'id' => (string) ($result['row']['id'] ?? ''),
+                'full_name' => $fullName,
+                'date_of_birth' => $dobForDup,
+                'mobile_number' => $mobileNumber,
+                'barangay' => (string) $barangay,
+            ]);
+        }
 
         // Imports only save the youth record. No login account is created
         // here; accounts are made individually via the Add Youth form.
@@ -416,7 +470,9 @@ if ($imported > 0) {
 }
 
 $_SESSION['flash_success'] = $imported . ' record' . ($imported === 1 ? '' : 's') . ' imported.'
-    . (!empty($skipped) ? ' ' . count($skipped) . ' row' . (count($skipped) === 1 ? '' : 's') . ' skipped -- see details below.' : '');
+    . (!empty($skipped) ? ' ' . count($skipped) . ' row' . (count($skipped) === 1 ? '' : 's') . ' skipped -- see details below.' : '')
+    . ($duplicateSkipped > 0 ? ' Note: ' . $duplicateSkipped . ' duplicate name' . ($duplicateSkipped === 1 ? ' was' : 's were') . ' not included in the import.' : '')
+    . $dupCheckNote;
 
 if (!empty($skipped)) {
     $_SESSION['import_skipped'] = $skipped;

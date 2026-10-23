@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/../includes/youth_duplicates.php';
 
 // Adding and editing youth records is Focal Person work; the Head has
 // view-only access to this module. See sql/youth_records_focal_only_policy.sql
@@ -84,6 +85,10 @@ $category = (string) ($_POST['category'] ?? '');
 $employmentStatus = (string) ($_POST['employment_status'] ?? 'Unemployed');
 $mobileNumber = trim((string) ($_POST['mobile_number'] ?? ''));
 
+// Set to "1" by the Add/Edit form's JavaScript after the person clicked
+// "OK" on the "looks like a duplicate -- save anyway?" prompt.
+$confirmDuplicate = (string) ($_POST['confirm_duplicate'] ?? '') === '1';
+
 $oldInput = $_POST;
 
 // ---- Validate. These mirror the CHECK constraints on youth_records
@@ -115,6 +120,35 @@ if ($dateOfBirth !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateOfBirth)) {
 }
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
+
+// ---- Duplicate check (server side) ----
+// Compares this record to every existing one using the shared rules in
+// includes/youth_duplicates.php. If it looks like a duplicate and the person
+// hasn't confirmed yet, send them back to the form with a message. When
+// editing, the record itself is ignored. If the existing records can't be
+// loaded, the check is skipped so a temporary hiccup never blocks saving.
+if (!$confirmDuplicate) {
+    $dupFetch = youth_dup_fetch_all($accessToken);
+    if ($dupFetch['ok']) {
+        $dupHits = youth_dup_find(
+            youth_dup_build_index($dupFetch['rows']),
+            [
+                'full_name' => $fullName,
+                'date_of_birth' => $dateOfBirth,
+                'mobile_number' => $mobileNumber,
+                'barangay' => $barangay,
+            ],
+            $isEdit ? $recordId : null
+        );
+        if (!empty($dupHits)) {
+            back_with_error(
+                'Possible duplicate: ' . youth_dup_describe($dupHits) . '. If this is a different person, click save again and choose "OK" to save anyway.',
+                $oldInput,
+                $recordId
+            );
+        }
+    }
+}
 
 $payload = [
     'full_name' => $fullName,
