@@ -509,12 +509,12 @@ youth_header('My Dashboard', $displayName);
 </script>
 
 <script>
-// "Get directions": ask the browser for the youth's location (the browser shows
-// its own "Allow location" prompt), then open Google Maps with that as the
-// starting point. The location is only used to build the Maps link in the
-// browser -- it is never sent to our server or saved. If location isn't
-// available, is blocked, or the page isn't HTTPS, the link just opens Google
-// Maps normally (Maps then asks for the starting point itself).
+// "Get directions": ask the browser for the youth's location first (the browser
+// shows its own "Allow location" prompt on this page), then open Google Maps
+// with that as the starting point. The location is only used to build the Maps
+// link in the browser -- it is never sent to our server or saved. If location
+// isn't available, is blocked, or the page isn't HTTPS, the link just opens
+// Google Maps normally (Maps then asks for the starting point itself).
 (function () {
   document.querySelectorAll('a.yd-loc-btn[data-geo]').forEach(function (btn) {
     var label = btn.querySelector('.yd-loc-btn-text');
@@ -527,13 +527,16 @@ youth_header('My Dashboard', $displayName);
       if (label) { label.textContent = original; }
     }
 
+    function openMaps(finalUrl) {
+      // Try a new tab; if the browser blocks it (common on mobile after an
+      // async permission prompt), fall back to opening in the same tab.
+      var tab = window.open(finalUrl, '_blank', 'noopener,noreferrer');
+      if (!tab) { window.location.href = finalUrl; }
+      done();
+    }
+
     btn.addEventListener('click', function (e) {
       if (!navigator.geolocation || !window.isSecureContext) { return; } // normal link
-      // Open the tab right now, inside the tap, so pop-up blockers allow it;
-      // it is pointed at Google Maps once the location answer comes back.
-      var tab = window.open('', '_blank');
-      if (!tab) { return; }                                              // blocked: normal link
-      try { tab.opener = null; } catch (err) {}
       e.preventDefault();
 
       btn.style.opacity = '0.7';
@@ -544,14 +547,12 @@ youth_header('My Dashboard', $displayName);
       var url = btn.href;
       navigator.geolocation.getCurrentPosition(
         function (pos) {
-          tab.location.href = url + '&origin=' + encodeURIComponent(pos.coords.latitude + ',' + pos.coords.longitude);
-          done();
+          openMaps(url + '&origin=' + encodeURIComponent(pos.coords.latitude + ',' + pos.coords.longitude));
         },
         function () {
-          tab.location.href = url; // denied / unavailable / timed out
-          done();
+          openMaps(url); // denied / unavailable / timed out
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
       );
     });
   });

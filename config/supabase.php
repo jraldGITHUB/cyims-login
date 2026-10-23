@@ -30,4 +30,3 @@ define('SUPABASE_ANON_KEY', getenv('SUPABASE_ANON_KEY') ?: 'sb_publishable_9qcsD
 define('SUPABASE_SERVICE_ROLE_KEY', getenv('SUPABASE_SERVICE_ROLE_KEY') ?: 'sb_secret_Yk4g_fMc7knxV5whNzVLeA_7umaCcQo');   
 
 
- 

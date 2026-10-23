@@ -106,28 +106,25 @@ foreach ($allYouth as $y) {
 }
 
 // ---- Recommended participants for THIS program ----
-// Pulled from recommendation_log -- the persisted audit trail every
-// "Analyze Recommended Programs" run writes to (see youth_recommend.php)
-// -- NOT from PHP session data. This is deliberate: it means this table
-// is populated correctly whether staff arrived here by clicking "Invite"
-// on the Recommendations page, or navigated here directly without ever
-// touching that page in this session. recommendation_log stores the
-// program by NAME, not id (see sql/certifications_and_training_history.sql),
-// so this is scoped the same way.
-//
-// A youth can appear multiple times here across different analysis runs
-// -- collapse to their single BEST match_percent seen, same "best result
-// wins" idea youth_dashboard.php already uses for its own read of this
-// same table.
-$recLogResult = supabase_select(
-    $accessToken, 'recommendation_log',
-    'select=youth_id,match_percent&program_name=eq.' . urlencode($program['name'])
-);
-if (!$recLogResult['ok'] && $connectionError === null) {
-    $connectionError = $recLogResult['error'];
+// Read from the saved analyses (recommendation_analysis_runs) through
+// get_program_recommended_youth() (8_program_recommendations.sql) -- NOT
+// from PHP session data. This means the table is populated correctly
+// whether staff arrived here by clicking "Invite" on the Recommendations
+// page, or navigated here directly. The function returns each youth's
+// single BEST match_percent for this program across all saved analyses
+// (programs are matched by NAME, as the analyses store the name).
+[$recRaw] = supabase_request_multi([[
+    'method' => 'POST',
+    'path' => '/rest/v1/rpc/get_program_recommended_youth',
+    'headers' => ['Authorization: Bearer ' . $accessToken, 'Content-Type: application/json'],
+    'body' => ['p_program_name' => (string) $program['name']],
+]]);
+$recResult = supabase_select_shape($recRaw);
+if (!($recResult['ok'] ?? false) && $connectionError === null) {
+    $connectionError = $recResult['error'] ?? 'Could not load the recommended participants.';
 }
 $bestMatchByYouth = [];
-foreach ($recLogResult['rows'] ?? [] as $row) {
+foreach ($recResult['rows'] ?? [] as $row) {
     $yid = $row['youth_id'];
     $pct = (int) $row['match_percent'];
     if (!isset($bestMatchByYouth[$yid]) || $pct > $bestMatchByYouth[$yid]) {
@@ -185,6 +182,46 @@ $statusColors = ['ongoing' => 'blue', 'completed' => 'green', 'dropped' => 'gold
 // before they even click.
 $programCanEnroll = in_array($program['status'] ?? '', ['Active', 'Upcoming'], true);
 
+// ---- "Do we have enough recommended candidates?" ----
+// Free slots = total - enrolled/completed - pending invitations. Recommended
+// candidates who can actually be invited = not already invited, haven't
+// declined, and have an account. If there are fewer of those than free
+// slots, the "All Youth" backup list below shows a "Need N more" hint.
+$programSlots = (int) $program['slots'];
+$freeSlots = $programSlots > 0 ? max(0, $programSlots - count($joinedYouthIds) - count($pendingInviteIds)) : 0;
+$recommendedInvitable = 0;
+foreach ($recommendedYouth as $ry) {
+    $rid = (string) $ry['id'];
+    if (isset($pendingInviteIds[$rid]) || isset($declinedInviteIds[$rid]) || !isset($accountYouthIds[$rid])) {
+        continue;
+    }
+    $recommendedInvitable++;
+}
+$backupShortfall = ($programCanEnroll && $programSlots > 0) ? max(0, $freeSlots - $recommendedInvitable) : 0;
+// The backup list stays collapsed unless the person is searching in it.
+$backupOpen = $search !== '';
+
+// ---- Numbers for the capacity strip at the top ----
+$enrolledCount = count($joinedYouthIds);       // ongoing + completed (a dropped youth frees a slot)
+$pendingCount = count($pendingInviteIds);
+$declinedCount = count($declinedInviteIds);
+$enrolledPct = $programSlots > 0 ? min(100, (int) round($enrolledCount / $programSlots * 100)) : 0;
+$pendingPct = $programSlots > 0 ? min(100 - $enrolledPct, (int) round($pendingCount / $programSlots * 100)) : 0;
+$statusPillColor = ['Active' => 'blue', 'Completed' => 'green', 'Upcoming' => 'gold'][$program['status'] ?? ''] ?? 'gray';
+
+/** Two-letter initials for the small avatar circles. */
+function tpp_initials(string $name): string
+{
+    $parts = array_values(array_filter(preg_split('/\s+/', trim($name)) ?: []));
+    if (count($parts) === 0) {
+        return '?';
+    }
+    if (count($parts) === 1) {
+        return strtoupper(substr($parts[0], 0, 2));
+    }
+    return strtoupper(substr($parts[0], 0, 1) . substr($parts[count($parts) - 1], 0, 1));
+}
+
 /**
  * Renders the action cell for one candidate row (used by both the
  * Recommended Participants and All Youth tables, so the invite UI is
@@ -198,8 +235,12 @@ $programCanEnroll = in_array($program['status'] ?? '', ['Active', 'Upcoming'], t
  * Declined), never a button or form. Sending and cancelling are Focal
  * Person only -- training_invitation_send.php enforces that server-side
  * with require_role(['focal_person']); this just keeps the UI honest.
+ *
+ * $anchor (optional) is appended to the redirect so the page comes back
+ * to the same spot -- used by the collapsed "All Youth" list so it stays
+ * open after sending an invitation from it.
  */
-$renderInviteCell = static function (string $youthId) use ($isFocal, $accountYouthIds, $pendingInviteIds, $declinedInviteIds, $programId, $csrfToken, $programCanEnroll): void {
+$renderInviteCell = static function (string $youthId, string $anchor = '') use ($isFocal, $accountYouthIds, $pendingInviteIds, $declinedInviteIds, $programId, $csrfToken, $programCanEnroll): void {
     if (!$isFocal) {
         if (isset($pendingInviteIds[$youthId])) {
             echo '<span class="pill gold" title="Waiting for the youth to accept or decline">Invited</span>';
@@ -214,7 +255,7 @@ $renderInviteCell = static function (string $youthId) use ($isFocal, $accountYou
     }
 
     $action = htmlspecialchars(BASE_URL) . '/dashboard/training_invitation_send.php';
-    $redirectTo = htmlspecialchars((string) ($_SERVER['REQUEST_URI'] ?? ''));
+    $redirectTo = htmlspecialchars((string) ($_SERVER['REQUEST_URI'] ?? '') . ($anchor !== '' ? '#' . $anchor : ''));
     $csrf = htmlspecialchars($csrfToken);
     $pid = htmlspecialchars($programId);
     $yid = htmlspecialchars($youthId);
@@ -285,14 +326,46 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   </div>
 <?php endif; ?>
 
+<!-- ===== CAPACITY STRIP: how full is this program, at a glance ===== -->
+<section class="tpp-summary" aria-label="Program capacity">
+  <div class="tpp-summary-head">
+    <span class="pill <?= $statusPillColor ?>"><?= htmlspecialchars((string) ($program['status'] ?? '')) ?></span>
+    <?php if (!empty($program['start_date'])): ?>
+      <span class="tpp-summary-dates">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="1.5"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg>
+        <?= htmlspecialchars(date('M j, Y', (int) strtotime((string) $program['start_date']))) ?><?= !empty($program['end_date']) ? ' &ndash; ' . htmlspecialchars(date('M j, Y', (int) strtotime((string) $program['end_date']))) : '' ?>
+      </span>
+    <?php endif; ?>
+  </div>
+
+  <?php if ($programSlots > 0): ?>
+    <p class="tpp-cap-line"><strong class="tpp-cap-num"><?= (int) $enrolledCount ?></strong><span class="tpp-cap-of"> of <?= $programSlots ?> slots taken</span></p>
+    <div class="tpp-cap-bar" role="img" aria-label="<?= (int) $enrolledCount ?> enrolled, <?= (int) $pendingCount ?> invited, <?= (int) $freeSlots ?> open of <?= $programSlots ?> slots">
+      <span class="tpp-seg is-enrolled" style="width:<?= $enrolledPct ?>%"></span><span class="tpp-seg is-invited" style="width:<?= $pendingPct ?>%"></span>
+    </div>
+  <?php else: ?>
+    <p class="tpp-cap-line"><strong class="tpp-cap-num"><?= (int) $enrolledCount ?></strong><span class="tpp-cap-of"> enrolled &mdash; no slot limit set</span></p>
+  <?php endif; ?>
+
+  <ul class="tpp-legend">
+    <li><span class="tpp-dot is-enrolled"></span>Enrolled <strong><?= (int) $enrolledCount ?></strong></li>
+    <li><span class="tpp-dot is-invited"></span>Invited, waiting <strong><?= (int) $pendingCount ?></strong></li>
+    <?php if ($programSlots > 0): ?><li><span class="tpp-dot is-open"></span>Open <strong><?= (int) $freeSlots ?></strong></li><?php endif; ?>
+    <?php if ($declinedCount > 0): ?><li class="is-muted">Declined <strong><?= (int) $declinedCount ?></strong></li><?php endif; ?>
+  </ul>
+</section>
+
 <div class="panel yr-table-panel" style="margin-bottom:1.5rem;">
-  <p class="panel-title"><?= htmlspecialchars($program['name']) ?> &mdash; <?= count($enrollments) ?> / <?= (int) $program['slots'] ?> enrolled</p>
+  <p class="panel-title">Enrolled participants <span class="tpp-count"><?= (int) $enrolledCount ?></span></p>
 
   <?php if (empty($enrollments)): ?>
-    <div class="empty-state"><p>No one is enrolled in this program yet. <?= $isFocal ? 'Invite a participant below &mdash; they\'ll appear here once they accept.' : '' ?></p></div>
+    <div class="tpp-empty">
+      <svg width="26" height="26" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="6.5" r="2.6"/><path d="M2.3 16c0-2.7 2.1-4.7 4.7-4.7s4.7 2 4.7 4.7"/><circle cx="14.5" cy="7" r="1.9"/><path d="M12.6 11.9c1.9.4 3.2 1.9 3.2 4.1"/></svg>
+      <p>No one has joined yet.<?= $isFocal ? ' Send invitations below &mdash; youth appear here once they accept.' : '' ?></p>
+    </div>
   <?php else: ?>
     <div class="yr-table-scroll">
-      <table class="yr-table">
+      <table class="yr-table tpp-table">
         <thead>
           <tr>
             <th>Full Name</th>
@@ -306,10 +379,10 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
           <?php foreach ($enrollments as $e): ?>
             <?php $y = $youthById[$e['youth_id']] ?? null; ?>
             <tr>
-              <td><span class="yr-name"><?= htmlspecialchars($y['full_name'] ?? '(deleted youth record)') ?></span></td>
-              <td><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
-              <td><?php if ($y): ?><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span><?php else: ?>—<?php endif; ?></td>
-              <td>
+              <td class="tpp-cell-name"><span class="tpp-person"><span class="tpp-avatar" aria-hidden="true"><?= htmlspecialchars(tpp_initials((string) ($y['full_name'] ?? '?'))) ?></span><span class="yr-name"><?= htmlspecialchars($y['full_name'] ?? '(deleted youth record)') ?></span></span></td>
+              <td data-label="Barangay"><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
+              <td data-label="Classification"><?php if ($y): ?><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span><?php else: ?>—<?php endif; ?></td>
+              <td data-label="Status">
                 <?php if ($isFocal): ?>
                   <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_save.php" style="display:flex; gap:0.4rem; align-items:center;">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
@@ -327,7 +400,7 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
                 <?php endif; ?>
               </td>
               <?php if ($isFocal): ?>
-              <td class="yr-actions">
+              <td class="yr-actions tpp-cell-action">
                 <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participant_delete.php" onsubmit="return confirm('Remove <?= htmlspecialchars(addslashes($y['full_name'] ?? 'this participant')) ?> from this program?');" style="display:inline;">
                   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                   <input type="hidden" name="enrollment_id" value="<?= htmlspecialchars($e['id']) ?>">
@@ -354,11 +427,11 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   </div>
 <?php endif; ?>
 
-<!-- ===== RECOMMENDED PARTICIPANTS (from recommendation_log, shown first) ===== -->
+<!-- ===== RECOMMENDED PARTICIPANTS (from the saved analyses, shown first) ===== -->
 <div class="panel tpp-recommended-panel" style="margin-bottom:1.5rem;">
   <p class="panel-title">
     <svg class="tpp-panel-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2l1.4 4.2L16 8l-4.6 1.8L10 14l-1.4-4.2L4 8l4.6-1.8z"/></svg>
-    Recommended Participants
+    Recommended Participants <span class="tpp-count"><?= count($recommendedYouth) ?></span>
   </p>
   <?php if ($isFocal): ?>
     <p class="panel-sub">AI-matched candidates for this program from your latest analyses, not yet enrolled. Send an invitation &mdash; they can accept or decline it from their own dashboard. Only youth with an account can be invited.</p>
@@ -367,20 +440,24 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   <?php endif; ?>
 
   <?php if (empty($recommendedYouth)): ?>
-    <p style="font-size:0.85rem; color:var(--ink-500);">No AI-recommended candidates for this program yet. Run <strong>Analyze Recommended Programs</strong> on the Recommendations page to find good-fit candidates.</p>
+    <div class="tpp-empty">
+      <svg width="26" height="26" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2l1.4 4.2L16 8l-4.6 1.8L10 14l-1.4-4.2L4 8l4.6-1.8z"/></svg>
+      <p>No recommended candidates for this program yet.</p>
+      <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_recommend.php">Run an analysis</a>
+    </div>
   <?php else: ?>
     <div class="yr-table-scroll">
-      <table class="yr-table">
+      <table class="yr-table tpp-table">
         <thead><tr><th>Full Name</th><th>Barangay</th><th>Classification</th><th>Skills</th><th class="tpp-match-col">Match</th><th><?= $isFocal ? '' : 'Invitation' ?></th></tr></thead>
         <tbody>
           <?php foreach ($recommendedYouth as $y): ?>
             <tr>
-              <td><span class="yr-name"><?= htmlspecialchars($y['full_name']) ?></span></td>
-              <td><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
-              <td><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span></td>
-              <td class="yr-skills"><?= htmlspecialchars($y['skills'] !== null && $y['skills'] !== '' ? $y['skills'] : '—') ?></td>
-              <td class="tpp-match-col"><span class="tpp-match-badge"><?= (int) $y['match_percent'] ?>%</span></td>
-              <td><?php $renderInviteCell((string) $y['id']); ?></td>
+              <td class="tpp-cell-name"><span class="tpp-person"><span class="tpp-avatar" aria-hidden="true"><?= htmlspecialchars(tpp_initials((string) $y['full_name'])) ?></span><span class="yr-name"><?= htmlspecialchars($y['full_name']) ?></span></span></td>
+              <td data-label="Barangay"><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
+              <td data-label="Classification"><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span></td>
+              <td class="yr-skills" data-label="Skills"><?= htmlspecialchars($y['skills'] !== null && $y['skills'] !== '' ? $y['skills'] : '—') ?></td>
+              <td class="tpp-match-col" data-label="Match"><span class="tpp-match"><span class="tpp-match-badge"><?= (int) $y['match_percent'] ?>%</span><span class="tpp-match-bar" role="presentation"><span style="width:<?= max(0, min(100, (int) $y['match_percent'])) ?>%"></span></span></span></td>
+              <td class="tpp-cell-action" data-label="Invitation"><?php $renderInviteCell((string) $y['id']); ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>
@@ -390,41 +467,81 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
 </div>
 
 <?php if ($isFocal): ?>
-<!-- ===== ALL YOUTH (everyone else -- excludes anyone already shown above) ===== -->
-<div class="panel">
-  <p class="panel-title">All Youth</p>
-  <p class="panel-sub">Everyone else not already enrolled or recommended above.</p>
+<!-- ===== ALL YOUTH -- backup list, collapsed by default ===== -->
+<div class="panel tpp-backup-panel" id="all-youth-panel">
+  <button type="button" class="tpp-backup-toggle" id="all-youth-toggle" aria-expanded="<?= $backupOpen ? 'true' : 'false' ?>" aria-controls="all-youth-body">
+    <span class="tpp-backup-text">
+      <span class="tpp-backup-title">All Youth</span>
+      <span class="tpp-backup-sub">Backup list &mdash; use it if there aren't enough recommended participants.</span>
+    </span>
+    <span class="tpp-backup-right">
+      <?php if ($backupShortfall > 0): ?>
+        <span class="tpp-backup-need" title="<?= (int) $freeSlots ?> free slot<?= $freeSlots === 1 ? '' : 's' ?>, <?= (int) $recommendedInvitable ?> recommended candidate<?= $recommendedInvitable === 1 ? '' : 's' ?> left to invite">Need <?= (int) $backupShortfall ?> more</span>
+      <?php endif; ?>
+      <svg class="tpp-backup-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>
+    </span>
+  </button>
 
-  <form method="get" style="margin-bottom:1rem; display:flex; gap:0.5rem;">
-    <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
-    <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name…" class="yr-search" style="flex:1;">
-    <button type="submit" class="yr-btn yr-btn-outline">Search</button>
-  </form>
+  <div class="tpp-backup-body" id="all-youth-body" <?= $backupOpen ? '' : 'hidden' ?>>
+    <p class="panel-sub" style="margin-top:0;">Everyone else not already enrolled or recommended above.</p>
 
-  <?php if (empty($availableYouth)): ?>
-    <p style="font-size:0.85rem; color:var(--ink-500);"><?= empty($allYouth) ? 'No youth records exist yet.' : 'No matching youth found (or everyone matching your search is already enrolled or recommended above).' ?></p>
-  <?php else: ?>
-    <div class="yr-table-scroll">
-      <table class="yr-table">
-        <thead><tr><th>Full Name</th><th>Barangay</th><th>Classification</th><th>Skills</th><th></th></tr></thead>
-        <tbody>
-          <?php foreach (array_slice($availableYouth, 0, 50) as $y): ?>
-            <tr>
-              <td><span class="yr-name"><?= htmlspecialchars($y['full_name']) ?></span></td>
-              <td><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
-              <td><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span></td>
-              <td class="yr-skills"><?= htmlspecialchars($y['skills'] !== null && $y['skills'] !== '' ? $y['skills'] : '—') ?></td>
-              <td><?php $renderInviteCell((string) $y['id']); ?></td>
-            </tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
-    </div>
-    <?php if (count($availableYouth) > 50): ?>
-      <p class="build-note" style="margin-top:0.75rem;">Showing the first 50 matches. Use search above to narrow it down.</p>
+    <form method="get" action="#all-youth-panel" style="margin-bottom:1rem; display:flex; gap:0.5rem;">
+      <input type="hidden" name="program_id" value="<?= htmlspecialchars($programId) ?>">
+      <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name…" class="yr-search" style="flex:1;">
+      <button type="submit" class="yr-btn yr-btn-outline">Search</button>
+    </form>
+
+    <?php if (empty($availableYouth)): ?>
+      <p style="font-size:0.85rem; color:var(--ink-500);"><?= empty($allYouth) ? 'No youth records exist yet.' : 'No matching youth found (or everyone matching your search is already enrolled or recommended above).' ?></p>
+    <?php else: ?>
+      <div class="yr-table-scroll">
+        <table class="yr-table tpp-table">
+          <thead><tr><th>Full Name</th><th>Barangay</th><th>Classification</th><th>Skills</th><th></th></tr></thead>
+          <tbody>
+            <?php foreach (array_slice($availableYouth, 0, 50) as $y): ?>
+              <tr>
+                <td class="tpp-cell-name"><span class="tpp-person"><span class="tpp-avatar" aria-hidden="true"><?= htmlspecialchars(tpp_initials((string) $y['full_name'])) ?></span><span class="yr-name"><?= htmlspecialchars($y['full_name']) ?></span></span></td>
+                <td data-label="Barangay"><?= htmlspecialchars($y['barangay'] ?? '—') ?></td>
+                <td data-label="Classification"><span class="pill <?= $y['category'] === 'ISY' ? 'green' : 'gold' ?>"><?= htmlspecialchars($y['category']) ?></span></td>
+                <td class="yr-skills" data-label="Skills"><?= htmlspecialchars($y['skills'] !== null && $y['skills'] !== '' ? $y['skills'] : '—') ?></td>
+                <td class="tpp-cell-action" data-label="Invitation"><?php $renderInviteCell((string) $y['id'], 'all-youth-panel'); ?></td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+      <?php if (count($availableYouth) > 50): ?>
+        <p class="build-note" style="margin-top:0.75rem;">Showing the first 50 matches. Use search above to narrow it down.</p>
+      <?php endif; ?>
     <?php endif; ?>
-  <?php endif; ?>
+  </div>
 </div>
+
+<script>
+// "All Youth" backup list: collapsed by default. Opens on click, when the
+// person is searching, and again after sending/cancelling an invitation from
+// inside it (the redirect comes back with #all-youth-panel).
+(function () {
+  var toggle = document.getElementById('all-youth-toggle');
+  var body = document.getElementById('all-youth-body');
+  if (!toggle || !body) { return; }
+
+  function setOpen(open) {
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    body.hidden = !open;
+  }
+
+  toggle.addEventListener('click', function () {
+    setOpen(toggle.getAttribute('aria-expanded') !== 'true');
+  });
+
+  if (window.location.hash === '#all-youth-panel') {
+    setOpen(true);
+    var panel = document.getElementById('all-youth-panel');
+    if (panel && panel.scrollIntoView) { panel.scrollIntoView({ block: 'start' }); }
+  }
+})();
+</script>
 <?php endif; ?>
 
 <?php dashboard_footer(); ?>

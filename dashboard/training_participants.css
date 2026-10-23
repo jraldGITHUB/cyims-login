@@ -4,11 +4,17 @@
   training_programs.css (see the extraStyles array in that page's
   dashboard_header() call), not a replacement for it -- everything
   reused from elsewhere (.panel, .yr-table, .yr-btn, .pill, .yr-icon-btn)
-  stays as-is. This only covers the elements on this page that had
-  inline-style overrides instead of a real class, plus the new
-  Recommended Participants table added to connect this page to the
-  Recommendations page's AI matching.
+  stays as-is.
+
+  Sections:
+    1. Existing controls (status select, invite button, tooltip)
+    2. Capacity strip (the one big design moment on this page)
+    3. People rows: avatar, match bar, counts, empty states
+    4. "All Youth" backup dropdown
+    5. Phones: tables become stacked cards
 */
+
+/* ==================== 1. EXISTING CONTROLS ==================== */
 
 .tpp-status-select {
   font-family: var(--font-body);
@@ -28,12 +34,8 @@
   box-shadow: 0 0 0 3px rgba(0, 56, 168, 0.16);
 }
 
-/* Same green "invite" treatment as .rec-enroll-btn on the
-   Recommendations page (youth_recommend.css) -- inviting a youth is
-   the same action in both places, so it should look like the same
-   action in both places, not a different color depending on which
-   page you happen to be inviting from. (Class name kept as
-   .tpp-enroll-btn so nothing else that references it breaks.) */
+/* Same green "invite" treatment as .rec-enroll-btn on the Recommendations
+   page -- inviting a youth is the same action in both places. */
 .tpp-enroll-btn {
   display: inline-flex;
   align-items: center;
@@ -53,6 +55,11 @@
 .tpp-enroll-btn:hover {
   background: var(--green-600);
   color: var(--white);
+}
+
+.tpp-enroll-btn:focus-visible {
+  outline: 3px solid rgba(0, 56, 168, 0.25);
+  outline-offset: 2px;
 }
 
 .tpp-enroll-btn:disabled {
@@ -93,10 +100,8 @@
   color: #a90f21;
 }
 
-/* Same CSS-driven tooltip fix as .rec-enroll-tip on the Recommendations
-   page -- a disabled <button> doesn't reliably fire a native title
-   tooltip on hover in most browsers, so the "why can't I invite" message
-   is attached to a wrapping span instead. */
+/* A disabled <button> doesn't reliably fire a native title tooltip, so the
+   "why can't I invite" message is attached to a wrapping span instead. */
 .tpp-enroll-tip {
   position: relative;
   display: inline-block;
@@ -133,22 +138,214 @@
   transform: translateY(0);
 }
 
-/* Match-percent badge in the Recommended Participants table -- same
-   display-font italic treatment as .rec-match-percent on the
-   Recommendations page, just sized down to fit inline in a table cell. */
+/* ==================== 2. CAPACITY STRIP ==================== */
+/* One look at the top of the page answers "how many slots are left to fill?".
+   Blue = enrolled, gold = invited and waiting, empty track = open. */
+
+.tpp-summary {
+  margin-bottom: 1.5rem;
+  padding: 1.25rem 1.4rem 1.2rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--blue-700);
+  border-radius: var(--radius-md);
+}
+
+.tpp-summary-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.9rem;
+  margin-bottom: 0.9rem;
+}
+
+.tpp-summary-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-500);
+}
+
+.tpp-cap-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 0.7rem;
+}
+
+.tpp-cap-num {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 2.6rem;
+  line-height: 1;
+  color: var(--blue-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.tpp-cap-of {
+  font-size: 1rem;
+  color: var(--ink-500);
+}
+
+.tpp-cap-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--paper-50);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+
+.tpp-seg {
+  display: block;
+  height: 100%;
+  transform-origin: left center;
+  animation: tpp-fill 0.7s ease-out both;
+}
+
+.tpp-seg.is-enrolled { background: var(--blue-700); }
+.tpp-seg.is-invited { background: #fcd116; }
+
+@keyframes tpp-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.tpp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  margin: 0.8rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+  color: var(--ink-500);
+}
+
+.tpp-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.tpp-legend strong {
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.tpp-legend .is-muted { color: var(--ink-400, var(--ink-500)); }
+
+.tpp-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tpp-dot.is-enrolled { background: var(--blue-700); }
+.tpp-dot.is-invited { background: #fcd116; }
+.tpp-dot.is-open {
+  background: var(--paper-50);
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+
+/* ==================== 3. PEOPLE ROWS ==================== */
+
+/* Title-to-table spacing on the enrolled panel (shared .yr-table-panel base
+   styling isn't edited here, so this is a page-scoped override). */
+.yr-table-panel > .panel-title {
+  margin-bottom: 0.85rem;
+}
+
+.yr-table-panel .yr-table-scroll {
+  margin-top: 0;
+}
+
+/* Small count next to a panel title */
+.tpp-count {
+  display: inline-block;
+  margin-left: 0.45rem;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: var(--paper-50);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-500);
+  font-family: var(--font-body);
+  font-style: normal;
+  font-size: 0.74rem;
+  font-weight: 700;
+  vertical-align: 2px;
+}
+
+/* Avatar + name */
+.tpp-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.tpp-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--blue-50, #e8efff);
+  color: var(--blue-700);
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+/* Match: percent with a small bar under it */
+.tpp-match-col {
+  width: 110px;
+  text-align: center;
+}
+
+.tpp-match {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 64px;
+}
+
 .tpp-match-badge {
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: 1rem;
+  line-height: 1;
   color: var(--blue-900);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-/* Recommended Participants panel -- icon next to the title, and a bit
-   more breathing room above the table than the default panel/table
-   spacing gives on its own. */
+.tpp-match-bar {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--paper-50);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+
+.tpp-match-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue-700);
+}
+
+/* Recommended Participants panel */
 .tpp-recommended-panel .panel-title {
   display: flex;
   align-items: center;
@@ -164,22 +361,203 @@
   margin-top: 0.85rem;
 }
 
-/* Same tightened title-to-table spacing on the main enrolled-participants
-   panel at the top of the page -- I don't have the shared .yr-table-panel
-   base styling this page inherits, so this is a page-scoped override
-   rather than a guess at editing that shared file directly. */
-.yr-table-panel > .panel-title {
-  margin-bottom: 0.85rem;
-}
-
-.yr-table-panel .yr-table-scroll {
-  margin-top: 0;
-}
-
-/* Match column -- fixed, centered, so it doesn't inherit the wide,
-   flexible width .yr-skills uses for long free-text skill lists right
-   next to it. */
-.tpp-match-col {
-  width: 90px;
+/* Empty states: say what's missing and what to do next */
+.tpp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 1.6rem 1rem 1.3rem;
   text-align: center;
+  color: var(--ink-500);
+}
+
+.tpp-empty svg { color: var(--ink-400, var(--ink-500)); }
+
+.tpp-empty p {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+/* ==================== 4. ALL YOUTH BACKUP DROPDOWN ==================== */
+/* Dashed outline marks it as the secondary, fallback list. */
+
+.tpp-backup-panel {
+  border-style: dashed;
+}
+
+.tpp-backup-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  font-family: var(--font-body);
+  color: inherit;
+  cursor: pointer;
+}
+
+.tpp-backup-toggle:focus-visible {
+  outline: 3px solid rgba(0, 56, 168, 0.25);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.tpp-backup-text { min-width: 0; }
+
+.tpp-backup-title {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--blue-900);
+}
+
+.tpp-backup-sub {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--ink-500);
+}
+
+.tpp-backup-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.tpp-backup-need {
+  padding: 0.22rem 0.65rem;
+  border: 1px solid #f3dfa8;
+  border-radius: 20px;
+  background: #fff9e0;
+  color: #8a6d00;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tpp-backup-chevron {
+  color: var(--ink-500);
+  transition: transform 0.2s ease;
+}
+
+.tpp-backup-toggle[aria-expanded="true"] .tpp-backup-chevron {
+  transform: rotate(180deg);
+}
+
+.tpp-backup-body {
+  margin-top: 1.1rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--line);
+}
+
+.tpp-backup-body[hidden] { display: none; }
+
+/* ==================== 5. PHONES ==================== */
+/* Tables turn into stacked cards: the name on top, then one labelled line
+   per detail, with the action at the bottom. */
+
+@media screen and (max-width: 720px) {
+  .tpp-summary { padding: 1.1rem 1rem; }
+  .tpp-cap-num { font-size: 2.2rem; }
+
+  .yr-table.tpp-table,
+  .yr-table.tpp-table tbody,
+  .yr-table.tpp-table tr,
+  .yr-table.tpp-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .yr-table.tpp-table thead { display: none; }
+
+  .yr-table.tpp-table tr {
+    margin-bottom: 0.8rem;
+    padding: 0.85rem 0.95rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--white);
+  }
+
+  .yr-table.tpp-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.4rem 0;
+    border: none;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+
+  .yr-table.tpp-table td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--ink-500);
+    text-align: left;
+  }
+
+  /* name row: no label, full width, a divider underneath */
+  .yr-table.tpp-table td.tpp-cell-name {
+    justify-content: flex-start;
+    padding-bottom: 0.65rem;
+    margin-bottom: 0.25rem;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+  }
+
+  .yr-table.tpp-table td.tpp-cell-name::before { display: none; }
+
+  /* skills can be long: label above, text below */
+  .yr-table.tpp-table td.yr-skills {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    text-align: left;
+  }
+
+  .yr-table.tpp-table td.tpp-match-col {
+    width: 100%;
+    text-align: right;
+  }
+
+  .tpp-match { flex-direction: row; align-items: center; gap: 0.6rem; min-width: 0; }
+  .tpp-match-bar { width: 70px; }
+
+  /* action row: label hidden, button fills the width */
+  .yr-table.tpp-table td.tpp-cell-action {
+    justify-content: flex-start;
+    margin-top: 0.3rem;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--line);
+    text-align: left;
+  }
+
+  .yr-table.tpp-table td.tpp-cell-action::before { display: none; }
+
+  .yr-table.tpp-table td.tpp-cell-action .tpp-invite-wrap { width: 100%; }
+  .yr-table.tpp-table td.tpp-cell-action .tpp-enroll-btn { justify-content: center; }
+  .yr-table.tpp-table td.tpp-cell-action .tpp-enroll-tip { flex: 1; }
+  .yr-table.tpp-table td.tpp-cell-action .tpp-enroll-tip .tpp-enroll-btn { width: 100%; }
+
+  .tpp-enroll-tip::after { white-space: normal; width: max-content; max-width: 70vw; }
+
+  .tpp-backup-toggle { align-items: flex-start; }
+  .tpp-backup-right { flex-direction: column-reverse; align-items: flex-end; gap: 0.4rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tpp-seg { animation: none; }
+  .tpp-backup-chevron { transition: none; }
 }

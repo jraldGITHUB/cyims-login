@@ -1,0 +1,1402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Youth Dashboard · Survey Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/*
+  SURVEY DEMO -- standalone copy of the youth dashboard.
+  No login, no server, no database: every change lives only in this page's
+  memory, so refreshing the page puts everything back to the starting state.
+  Same look as the real youth dashboard (violet + sunshine).
+*/
+
+.yd-body {
+  --paper-50: #f1efff;
+  --white: #ffffff;
+  --ink-900: #1d1b3a;
+  --ink-500: #5a577c;
+  --line: #dcd8f5;
+
+  --blue-900: #2b1b8f;
+  --blue-800: #4a2ed6;
+  --blue-700: #5b3df5;
+  --blue-100: #e8e3ff;
+
+  --gold-500: #ffc83d;
+  --gold-600: #7a5200;
+
+  --success: #12794a;
+  --success-bg: #dff6e8;
+  --red-700: #cf2f48;
+  --red-50: #ffe8ec;
+
+  --yd-radius: 20px;
+  --yd-radius-sm: 14px;
+  --yd-tap: 44px;
+
+  --yd-btn: #ffc83d;
+  --yd-btn-hover: #ffd666;
+  --yd-btn-text: #1d1b3a;
+  --yd-head: 'Bricolage Grotesque', Georgia, system-ui, sans-serif;
+  --font-body: 'Public Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  background:
+    radial-gradient(circle at 1px 1px, rgba(91, 61, 245, 0.10) 1px, transparent 0) 0 0 / 22px 22px,
+    var(--paper-50);
+  color: var(--ink-900);
+  font-family: var(--font-body);
+  line-height: 1.5;
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+.yd-body *, .yd-body *::before, .yd-body *::after { box-sizing: border-box; }
+.yd-body button { font-family: var(--font-body); }
+
+/* ---------- Demo notice ---------- */
+.demo-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  padding: 0.5rem 1rem;
+  background: var(--ink-900);
+  color: #ece8ff;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.demo-strip strong { color: var(--gold-500); }
+
+.demo-restart {
+  min-height: 30px;
+  padding: 0.15rem 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.demo-restart:hover { background: rgba(255, 255, 255, 0.14); }
+.demo-restart:focus-visible { outline: 3px solid var(--gold-500); outline-offset: 2px; }
+
+/* ---------- Topbar ---------- */
+.yd-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  padding-left: calc(1rem + env(safe-area-inset-left, 0px));
+  padding-right: calc(1rem + env(safe-area-inset-right, 0px));
+  background: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-bottom: 2px solid var(--ink-900);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.yd-brand { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+.yd-brand img { flex-shrink: 0; width: 38px; height: 38px; }
+.yd-brand-text { line-height: 1.2; min-width: 0; }
+
+.yd-brand-text .office {
+  display: block;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--blue-700);
+  font-weight: 800;
+}
+
+.yd-brand-text .school {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-900);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yd-topbar-right { display: flex; align-items: center; gap: 0.9rem; flex-shrink: 0; }
+.yd-greeting { display: none; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+
+.demo-chip {
+  padding: 0.3rem 0.8rem;
+  border: 2px solid var(--ink-900);
+  border-radius: 999px;
+  background: var(--yd-btn);
+  color: var(--yd-btn-text);
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* ---------- Main layout ---------- */
+.yd-main {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 1rem 1rem 3rem;
+  padding-left: calc(1rem + env(safe-area-inset-left, 0px));
+  padding-right: calc(1rem + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px));
+}
+
+.yd-page-head {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 1.25rem;
+  padding: 1.4rem 1.25rem 1.5rem;
+  border-radius: var(--yd-radius);
+  background: var(--blue-700);
+  color: var(--white);
+}
+
+.yd-page-head::after {
+  content: "";
+  position: absolute;
+  right: -34px;
+  top: -34px;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: var(--gold-500);
+  pointer-events: none;
+}
+
+.yd-page-head > * { position: relative; z-index: 1; }
+
+.yd-page-head h1 {
+  font-family: var(--yd-head);
+  font-weight: 800;
+  font-size: clamp(1.7rem, 7vw, 2.4rem);
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--white);
+  margin: 0 0 0.4rem;
+  max-width: calc(100% - 70px);
+  overflow-wrap: anywhere;
+}
+
+.yd-page-head p {
+  margin: 0;
+  max-width: 42ch;
+  color: #ece8ff;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.yd-settings-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin-top: 1rem;
+  min-height: var(--yd-tap);
+  padding: 0.5rem 1.15rem;
+  background: var(--yd-btn);
+  color: var(--yd-btn-text);
+  border: 2px solid var(--ink-900);
+  border-radius: 999px;
+  box-shadow: 3px 3px 0 var(--ink-900);
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.yd-settings-link:hover { background: var(--yd-btn-hover); }
+.yd-settings-link:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink-900); }
+.yd-settings-link:focus-visible { outline: 3px solid var(--white); outline-offset: 3px; }
+
+.yd-page-head .yd-back-link {
+  display: inline-block;
+  margin-bottom: 0.7rem;
+  padding: 0.3rem 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #d9d1ff;
+  text-decoration: none;
+}
+
+.yd-page-head .yd-back-link:hover { color: var(--white); text-decoration: underline; }
+.yd-page-head .yd-back-link:focus-visible { outline: 3px solid var(--gold-500); outline-offset: 2px; }
+
+/* ---------- Flash messages ---------- */
+.flash {
+  margin-bottom: 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--yd-radius-sm);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.flash-success { background: var(--success-bg); color: var(--success); border-color: rgba(18, 121, 74, 0.28); }
+.flash-error { background: var(--red-50); color: var(--red-700); border-color: rgba(207, 47, 72, 0.25); }
+
+/* ---------- Panels ---------- */
+.yd-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  align-items: start;
+}
+
+.yd-grid > div { display: contents; }
+
+.yd-panel {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--yd-radius);
+  padding: 1.15rem 1.1rem;
+  margin-bottom: 1.1rem;
+  box-shadow: 0 6px 18px rgba(43, 27, 143, 0.07);
+}
+
+.yd-panel-title {
+  font-family: var(--yd-head);
+  font-weight: 700;
+  font-size: 1.12rem;
+  color: var(--ink-900);
+  margin: 0 0 0.25rem;
+}
+
+.yd-panel-sub {
+  margin: 0 0 1rem;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--ink-500);
+}
+
+/* ---------- Profile ---------- */
+.yd-profile-name {
+  font-family: var(--yd-head);
+  font-weight: 800;
+  font-size: 1.45rem;
+  line-height: 1.15;
+  color: var(--blue-900);
+  margin: 0 0 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.yd-badge-row { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 1.1rem; }
+
+.yd-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+}
+
+.yd-badge.gold { background: #fff1c2; color: var(--gold-600); border: 1px solid rgba(122, 82, 0, 0.3); }
+.yd-badge.blue { background: var(--blue-100); color: var(--blue-800); border: 1px solid rgba(91, 61, 245, 0.25); }
+
+.yd-info-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+
+.yd-info-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.92rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px dashed var(--line);
+}
+
+.yd-info-list li:last-child { border-bottom: none; padding-bottom: 0; }
+.yd-info-list .label { color: var(--ink-500); }
+.yd-info-list .value { color: var(--ink-900); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+.yd-info-list.yd-info-list-stacked li { flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.yd-info-list.yd-info-list-stacked .value { text-align: left; font-weight: 500; line-height: 1.55; }
+
+.yd-readonly-note {
+  margin: 0.9rem 0 0;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--yd-radius-sm);
+  background: var(--blue-100);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--blue-900);
+}
+
+/* ---------- Form fields (change password) ---------- */
+.yd-field { margin-bottom: 1.1rem; }
+
+.yd-field label {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--blue-900);
+  margin-bottom: 0.4rem;
+}
+
+.yd-field input[type="password"],
+.yd-field input[type="text"] {
+  width: 100%;
+  min-height: var(--yd-tap);
+  padding: 0.7rem 0.9rem;
+  border: 2px solid var(--line);
+  border-radius: var(--yd-radius-sm);
+  font-size: 1rem;
+  font-family: var(--font-body);
+  color: var(--ink-900);
+  background: var(--white);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.yd-field input:focus-visible {
+  outline: none;
+  border-color: var(--blue-700);
+  box-shadow: 0 0 0 4px rgba(91, 61, 245, 0.18);
+}
+
+.yd-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: var(--yd-tap);
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.yd-check input { width: 20px; height: 20px; margin: 0; accent-color: var(--blue-700); }
+
+.yd-field-hint {
+  margin: 0 0 1.1rem;
+  min-height: 1.3em;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--ink-500);
+}
+
+.yd-field-hint.is-bad { color: var(--red-700); font-weight: 600; }
+.yd-field-hint.is-good { color: var(--success); font-weight: 600; }
+
+.yd-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0.7rem 1.4rem;
+  background: var(--yd-btn);
+  color: var(--yd-btn-text);
+  border: 2px solid var(--ink-900);
+  border-radius: 999px;
+  box-shadow: 3px 3px 0 var(--ink-900);
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.yd-save-btn:hover { background: var(--yd-btn-hover); }
+.yd-save-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink-900); }
+.yd-save-btn:focus-visible { outline: 3px solid var(--blue-700); outline-offset: 3px; }
+
+/* ---------- Training invitations ---------- */
+.yd-invite-panel {
+  order: -1;
+  background: #fff6cc;
+  border: 2px solid var(--ink-900);
+  box-shadow: 4px 4px 0 var(--ink-900);
+}
+
+.yd-invite-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 0.45rem;
+  margin-left: 0.4rem;
+  border-radius: 999px;
+  background: var(--ink-900);
+  color: var(--gold-500);
+  font-size: 0.78rem;
+  font-weight: 800;
+  vertical-align: 2px;
+}
+
+.yd-invite-panel .yd-panel-sub { color: #5d4a12; }
+
+.yd-invite-note {
+  margin: -0.4rem 0 0.9rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid rgba(29, 27, 58, 0.2);
+  border-radius: var(--yd-radius-sm);
+  background: var(--white);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--ink-900);
+}
+
+.yd-invite-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.7rem; }
+
+.yd-invite-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.8rem;
+  padding: 0.95rem 1rem;
+  border: 1px solid rgba(29, 27, 58, 0.15);
+  border-radius: var(--yd-radius-sm);
+  background: var(--white);
+}
+
+.yd-invite-info { min-width: 0; }
+
+.yd-invite-info strong {
+  display: block;
+  font-size: 1rem;
+  line-height: 1.3;
+  color: var(--ink-900);
+  overflow-wrap: anywhere;
+}
+
+.yd-invite-info span {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--ink-500);
+}
+
+.yd-invite-actions { display: flex; gap: 0.5rem; margin: 0; }
+
+.yd-invite-accept, .yd-invite-decline {
+  flex: 1;
+  min-height: 48px;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.yd-invite-accept {
+  background: var(--blue-700);
+  color: var(--white);
+  border: 2px solid var(--ink-900);
+  box-shadow: 2px 2px 0 var(--ink-900);
+}
+
+.yd-invite-accept:hover { background: var(--blue-800); }
+.yd-invite-accept:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink-900); }
+
+.yd-invite-accept:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; transform: none; }
+.yd-invite-accept:disabled:hover { background: var(--blue-700); }
+
+.yd-invite-decline { background: var(--white); color: var(--ink-500); border: 2px solid var(--line); }
+.yd-invite-decline:hover { border-color: var(--red-700); color: var(--red-700); background: var(--red-50); }
+
+.yd-invite-accept:focus-visible, .yd-invite-decline:focus-visible { outline: 3px solid var(--blue-700); outline-offset: 2px; }
+
+/* ---------- Where & when ---------- */
+.yd-loc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.7rem; }
+
+.yd-loc-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.95rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--yd-radius-sm);
+  background: var(--paper-50);
+}
+
+.yd-loc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+
+.yd-loc-item strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 1rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.yd-loc-line { font-size: 0.88rem; line-height: 1.4; color: var(--ink-500); overflow-wrap: anywhere; }
+
+.yd-loc-btn {
+  align-self: flex-start;
+  margin-top: 0.5rem;
+  min-height: var(--yd-tap);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 1.2rem;
+  background: var(--yd-btn);
+  color: var(--yd-btn-text);
+  border: 2px solid var(--ink-900);
+  border-radius: 999px;
+  box-shadow: 3px 3px 0 var(--ink-900);
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.yd-loc-btn:hover { background: var(--yd-btn-hover); }
+.yd-loc-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink-900); }
+.yd-loc-btn:focus-visible { outline: 3px solid var(--blue-700); outline-offset: 3px; }
+
+/* ---------- Drop button ---------- */
+.yd-drop-form { margin: 0; flex-shrink: 0; }
+
+.yd-drop-btn {
+  min-height: 36px;
+  padding: 0.3rem 1rem;
+  background: var(--white);
+  color: var(--red-700);
+  border: 2px solid var(--red-700);
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.yd-drop-btn:hover { background: var(--red-50); }
+.yd-drop-btn:focus-visible { outline: 3px solid var(--blue-700); outline-offset: 2px; }
+
+/* ---------- Matched programs ---------- */
+.yd-match-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.65rem; }
+
+.yd-match-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.9rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--yd-radius-sm);
+  background: var(--paper-50);
+}
+
+.yd-match-name {
+  flex: 1 1 0;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.yd-match-percent {
+  flex-shrink: 0;
+  font-family: var(--yd-head);
+  font-weight: 800;
+  font-size: 1.3rem;
+  color: var(--blue-700);
+  font-variant-numeric: tabular-nums;
+}
+
+.yd-match-bar { flex: 1 0 100%; height: 8px; border-radius: 999px; background: var(--blue-100); overflow: hidden; }
+.yd-match-bar > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--blue-700), #8f78ff); }
+
+.yd-match-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 40px;
+  padding: 0.35rem 0.95rem;
+  background: var(--white);
+  color: var(--blue-800);
+  border: 2px solid var(--blue-700);
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.yd-match-toggle:hover, .yd-match-toggle[aria-expanded="true"] { background: var(--blue-100); }
+.yd-match-toggle:focus-visible { outline: 3px solid var(--gold-500); outline-offset: 2px; }
+.yd-match-toggle svg { transition: transform 0.2s ease; }
+.yd-match-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+.yd-match-details {
+  flex: 1 0 100%;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--yd-radius-sm);
+  background: var(--white);
+}
+
+.yd-match-details[hidden] { display: none; }
+.yd-match-desc { margin: 0 0 0.8rem; font-size: 0.9rem; line-height: 1.55; overflow-wrap: anywhere; }
+
+.yd-match-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem 1rem;
+  margin: 0;
+  padding-top: 0.8rem;
+  border-top: 1px dashed var(--line);
+}
+
+.yd-match-facts dt { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-500); }
+.yd-match-facts dd { margin: 0.1rem 0 0; font-size: 0.86rem; font-weight: 600; overflow-wrap: anywhere; }
+
+/* ---------- Training status ---------- */
+.yd-status-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; }
+
+.yd-status-col {
+  padding: 0.85rem 0.9rem;
+  border-radius: var(--yd-radius-sm);
+  background: var(--paper-50);
+  border: 1px solid var(--line);
+}
+
+.yd-status-col h4 { font-family: var(--yd-head); font-size: 0.95rem; font-weight: 700; margin: 0 0 0.6rem; }
+.yd-status-col.ongoing h4 { color: var(--blue-700); }
+.yd-status-col.completed h4 { color: var(--success); }
+.yd-status-col.dropped h4 { color: var(--ink-500); }
+
+.yd-chip-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+
+.yd-chip {
+  font-size: 0.88rem;
+  line-height: 1.35;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 10px;
+  padding: 0.55rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.yd-status-col.ongoing .yd-chip { border-left-color: var(--blue-700); }
+.yd-status-col.completed .yd-chip { border-left-color: var(--success); }
+.yd-status-col.dropped .yd-chip { border-left-color: var(--line); }
+
+.yd-chip.yd-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.6rem;
+}
+
+.yd-chip.yd-chip-row > span { flex: 1 1 9rem; min-width: 0; overflow-wrap: break-word; word-break: normal; }
+.yd-chip.yd-chip-row .yd-drop-form { margin-left: auto; }
+
+.yd-empty { font-size: 0.88rem; line-height: 1.45; color: var(--ink-500); text-align: center; padding: 1.25rem 0.5rem; }
+.yd-empty.yd-empty-sm { text-align: left; padding: 0.1rem 0; }
+
+/* ---------- Footer ---------- */
+.yd-footer {
+  flex-shrink: 0;
+  margin-top: 1rem;
+  padding: 1.4rem 1rem;
+  padding-bottom: calc(1.4rem + env(safe-area-inset-bottom, 0px));
+  background: var(--ink-900);
+  border-top: 4px solid var(--gold-500);
+  color: #cfcaf0;
+  text-align: center;
+}
+
+.yd-footer p { max-width: 62ch; margin: 0 auto; font-size: 0.78rem; line-height: 1.6; }
+
+/* ---------- Confirmation dialog ---------- */
+body.yd-modal-open { overflow: hidden; }
+
+.yd-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(29, 27, 58, 0.55);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: yd-fade 0.15s ease;
+}
+
+.yd-modal-backdrop[hidden] { display: none; }
+
+.yd-modal {
+  width: 100%;
+  max-width: 400px;
+  padding: 1.6rem 1.4rem 1.3rem;
+  background: var(--white);
+  border: 2px solid var(--ink-900);
+  border-radius: var(--yd-radius);
+  box-shadow: 5px 5px 0 var(--ink-900);
+  text-align: center;
+  animation: yd-pop 0.18s ease;
+}
+
+.yd-modal-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin-bottom: 0.8rem;
+  border-radius: 50%;
+  background: var(--red-50);
+  color: var(--red-700);
+}
+
+.yd-modal h2 { margin: 0 0 0.45rem; font-family: var(--yd-head); font-weight: 800; font-size: 1.3rem; }
+.yd-modal p { margin: 0 0 1.3rem; font-size: 0.94rem; line-height: 1.5; color: var(--ink-500); overflow-wrap: anywhere; }
+.yd-modal-actions { display: flex; gap: 0.6rem; }
+
+.yd-modal-cancel, .yd-modal-confirm {
+  flex: 1;
+  min-height: 48px;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.yd-modal-cancel { background: var(--yd-btn); color: var(--yd-btn-text); border: 2px solid var(--ink-900); box-shadow: 2px 2px 0 var(--ink-900); }
+.yd-modal-cancel:hover { background: var(--yd-btn-hover); }
+.yd-modal-confirm { background: var(--white); color: var(--red-700); border: 2px solid var(--red-700); }
+.yd-modal-confirm:hover { background: var(--red-50); }
+.yd-modal-cancel:focus-visible, .yd-modal-confirm:focus-visible { outline: 3px solid var(--blue-700); outline-offset: 2px; }
+
+@keyframes yd-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes yd-pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes yd-slide { from { transform: translateY(100%); } to { transform: none; } }
+
+/* ---------- Settings (change password) ---------- */
+.yd-settings-wrap { max-width: 560px; }
+
+/* ---------- Tablet and up ---------- */
+@media (min-width: 641px) {
+  .yd-topbar { padding-top: 0.8rem; padding-bottom: 0.8rem; }
+  .yd-brand-text .school { font-size: 0.86rem; }
+  .yd-greeting { display: block; }
+  .yd-main { padding-top: 1.5rem; }
+  .yd-page-head { padding: 1.9rem 2rem 2rem; }
+  .yd-page-head::after { right: -44px; top: -44px; width: 160px; height: 160px; }
+  .yd-page-head h1 { max-width: calc(100% - 110px); }
+  .yd-panel { padding: 1.4rem 1.5rem; }
+  .yd-save-btn { width: auto; }
+
+  .yd-invite-item { flex-direction: row; align-items: center; justify-content: space-between; gap: 1rem; }
+  .yd-invite-info { flex: 1 1 auto; }
+  .yd-invite-actions { flex: 0 0 auto; }
+  .yd-invite-accept, .yd-invite-decline { flex: 0 0 auto; min-height: var(--yd-tap); padding: 0.5rem 1.3rem; }
+
+  .yd-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Three narrow status columns: the Drop button sits under the program name */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .yd-chip.yd-chip-row > span { flex-basis: 100%; }
+  .yd-chip.yd-chip-row .yd-drop-form { margin-left: 0; }
+}
+
+/* ---------- Desktop ---------- */
+@media (min-width: 901px) {
+  .yd-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1.4rem; }
+  .yd-grid > div { display: block; min-width: 0; }
+  .yd-invite-panel { order: 0; }
+}
+
+/* ---------- Phones ---------- */
+@media (max-width: 640px) {
+  .yd-loc-btn { width: 100%; justify-content: center; }
+  .yd-drop-btn { min-height: 40px; padding: 0.3rem 0.9rem; }
+
+  .yd-modal-backdrop { align-items: flex-end; padding: 0; }
+
+  .yd-modal {
+    max-width: none;
+    border-radius: var(--yd-radius) var(--yd-radius) 0 0;
+    border-bottom: 0;
+    box-shadow: none;
+    padding: 1.4rem 1.1rem calc(1.2rem + env(safe-area-inset-bottom, 0px));
+    animation: yd-slide 0.2s ease;
+  }
+
+  .yd-modal-actions { flex-direction: column; }
+}
+
+@media (max-width: 480px) {
+  .yd-match-facts { grid-template-columns: 1fr; }
+  .yd-match-toggle { width: 100%; justify-content: center; }
+  .yd-chip.yd-chip-row .yd-drop-form, .yd-chip.yd-chip-row .yd-drop-btn { width: 100%; }
+  .yd-chip.yd-chip-row .yd-drop-btn { min-height: 40px; }
+}
+
+@media (max-width: 380px) {
+  .yd-brand-text .office { display: none; }
+  .yd-invite-actions { flex-direction: column; }
+  .yd-info-list li { flex-direction: column; gap: 0.15rem; }
+  .yd-info-list .value { text-align: left; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yd-body * { transition: none !important; }
+  .yd-modal-backdrop, .yd-modal { animation: none; }
+}
+</style>
+</head>
+<body class="yd-body">
+
+<div class="demo-strip">
+  <span><strong>Survey demo</strong> &mdash; sample data only. Nothing you do here is saved; refresh the page to start over.</span>
+  <button type="button" class="demo-restart" id="demo-restart">Restart demo</button>
+</div>
+
+<header class="yd-topbar">
+  <div class="yd-brand">
+    <img src="../assets/images/libona-seal.png" alt="" width="38" height="38" onerror="this.style.display='none'">
+    <div class="yd-brand-text">
+      <span class="office">Libona, Bukidnon</span>
+      <span class="school">Municipal Social Welfare and Development Office</span>
+    </div>
+  </div>
+  <div class="yd-topbar-right">
+    <span class="yd-greeting" id="greeting"></span>
+    <span class="demo-chip">DEMO</span>
+  </div>
+</header>
+
+<main class="yd-main" id="app"></main>
+
+<footer class="yd-footer">
+  <p>Survey demo of the Youth Livelihood Training Matching System. All names, programs and places shown here are sample data.</p>
+</footer>
+
+<!-- Confirmation dialog (used for Drop and Decline) -->
+<div class="yd-modal-backdrop" id="dlg" hidden>
+  <div class="yd-modal" role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text">
+    <div class="yd-modal-icon" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5l7.2 12.5H2.8z"/><path d="M10 8.5v3.2M10 14h.01"/></svg>
+    </div>
+    <h2 id="dlg-title"></h2>
+    <p id="dlg-text"></p>
+    <div class="yd-modal-actions">
+      <button type="button" class="yd-modal-cancel" id="dlg-cancel"></button>
+      <button type="button" class="yd-modal-confirm" id="dlg-confirm"></button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =====================================================================
+     SAMPLE DATA -- edit freely. Nothing here comes from a database, and
+     nothing the person does is saved: it all lives in the `state` object
+     below, which is rebuilt from scratch every time the page loads.
+     ===================================================================== */
+
+  var TODAY = new Date();
+  TODAY.setHours(0, 0, 0, 0);
+
+  function addDays(n) { var d = new Date(TODAY.getTime()); d.setDate(d.getDate() + n); return d; }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fmt(d) { return MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+
+  var YOUTH = {
+    name: 'Juan Dela Cruz',
+    first: 'Juan',
+    category: 'OSY',                 // OSY shows the gold "Out-of-School Youth" badge
+    employment: 'Unemployed',
+    age: 19,
+    sex: 'Male',
+    barangay: 'Poblacion',
+    skills: 'Cooking, baking, selling food, basic welding',
+    interests: 'Starting a small food business, fixing motorcycles'
+  };
+
+  // Venue coordinates are SAMPLES near Libona town center. Replace with real ones if you like.
+  var PROGRAMS = {
+    food: {
+      id: 'food', name: 'Food Processing Livelihood', status: 'Upcoming', slots: 20,
+      start: addDays(2), end: addDays(16), time: '9:00 AM – 12:00 PM',
+      venue: 'Libona Municipal Gymnasium', lat: 8.3271, lng: 124.7452,
+      focus: 'Food Processing', education: 'Elementary graduate', minAge: 15, maxAge: 30,
+      description: 'Learn to turn local ingredients into food products that can be sold, such as preserved and packaged goods. Covers safe food handling, preparation, packaging, and simple pricing to help you start a small home-based food business.'
+    },
+    auto: {
+      id: 'auto', name: 'Automotive', status: 'Upcoming', slots: 21,
+      start: addDays(5), end: addDays(19), time: '1:00 PM – 4:00 PM',
+      venue: 'Libona Municipal Hall Annex', lat: 8.3262, lng: 124.7466,
+      focus: 'Vehicle Servicing', education: 'High school level', minAge: 18, maxAge: 30,
+      description: 'Introduces the basics of vehicle servicing and repair, including tools, routine maintenance, and finding common problems. Good for youth who want to work in a repair shop or start a small auto service.'
+    },
+    elec: {
+      id: 'elec', name: 'Electrical Installation NC II', status: 'Upcoming', slots: 12,
+      start: addDays(10), end: addDays(30), time: '8:00 AM – 11:00 AM',
+      venue: 'Libona Skills Training Center', lat: 8.3278, lng: 124.7447,
+      focus: 'Electrical Wiring', education: 'High school graduate', minAge: 18, maxAge: 30,
+      description: 'Training in installing, wiring, and maintaining basic electrical systems in homes and small buildings, with a strong focus on electrical safety. Prepares participants for the TESDA NC II assessment.'
+    },
+    agri: {
+      id: 'agri', name: 'Organic Agriculture Training', status: 'Upcoming', slots: 18,
+      start: addDays(14), end: addDays(28), time: '7:00 AM – 10:00 AM',
+      venue: 'Libona Demonstration Farm', lat: 8.3290, lng: 124.7430,
+      focus: 'Organic Farming', education: 'None required', minAge: 15, maxAge: 35,
+      description: 'Practical training in growing crops without synthetic chemicals: soil preparation, composting, planting, pest management, and harvesting. Helps participants produce food for their families and for sale.'
+    }
+  };
+
+  var MATCHES = [
+    { id: 'food', percent: 100 },
+    { id: 'elec', percent: 70 },
+    { id: 'auto', percent: 60 },
+    { id: 'agri', percent: 35 }
+  ];
+
+  function initialState() {
+    return {
+      invitations: ['food', 'auto'],       // program ids the youth has been invited to
+      ongoing: [],                         // program ids the youth joined
+      completed: ['Welding NC I'],         // names only (sample history)
+      dropped: [],                         // program ids dropped during this demo
+      openDetails: {},                     // which "View details" dropdowns are open
+      flash: null                          // { type: 'success' | 'error', msg: '...' }
+    };
+  }
+
+  var state = initialState();
+  var app = document.getElementById('app');
+
+  /* ===================== small helpers ===================== */
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function dirUrl(p) {
+    return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(p.lat + ',' + p.lng) + '&travelmode=driving';
+  }
+
+  function setFlash(type, msg) { state.flash = { type: type, msg: msg }; }
+
+  function flashHtml() {
+    if (!state.flash) { return ''; }
+    var cls = state.flash.type === 'success' ? 'flash-success' : 'flash-error';
+    var role = state.flash.type === 'success' ? 'status' : 'alert';
+    return '<div class="flash ' + cls + '" role="' + role + '">' + esc(state.flash.msg) + '</div>';
+  }
+
+  var CHEVRON = '<svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>';
+  var PIN = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>';
+  var GEAR = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></svg>';
+
+  function dropButton(id) {
+    return '<div class="yd-drop-form"><button type="button" class="yd-drop-btn" data-action="drop" data-id="' + esc(id) + '">Drop</button></div>';
+  }
+
+  /* ===================== dashboard view ===================== */
+
+  function profilePanel() {
+    var badges = '';
+    if (YOUTH.category === 'OSY') { badges += '<span class="yd-badge gold">Out-of-School Youth</span>'; }
+    else { badges += '<span class="yd-badge blue">' + esc(YOUTH.category) + '</span>'; }
+    badges += '<span class="yd-badge blue">' + esc(YOUTH.employment) + '</span>';
+
+    return '<div class="yd-panel">' +
+      '<p class="yd-profile-name">' + esc(YOUTH.name) + '</p>' +
+      '<div class="yd-badge-row">' + badges + '</div>' +
+      '<ul class="yd-info-list">' +
+        '<li><span class="label">Age</span><span class="value">' + YOUTH.age + '</span></li>' +
+        '<li><span class="label">Sex</span><span class="value">' + esc(YOUTH.sex) + '</span></li>' +
+        '<li><span class="label">Barangay</span><span class="value">' + esc(YOUTH.barangay) + '</span></li>' +
+      '</ul></div>';
+  }
+
+  function skillsPanel() {
+    return '<div class="yd-panel">' +
+      '<p class="yd-panel-title">Skills &amp; interests</p>' +
+      '<p class="yd-panel-sub">Used to match you to training programs. Set by your MSWDO focal person.</p>' +
+      '<ul class="yd-info-list yd-info-list-stacked">' +
+        '<li><span class="label">Skills</span><span class="value">' + esc(YOUTH.skills) + '</span></li>' +
+        '<li><span class="label">Interests</span><span class="value">' + esc(YOUTH.interests) + '</span></li>' +
+      '</ul>' +
+      '<p class="yd-readonly-note">Want to change these? Ask your MSWDO focal person.</p></div>';
+  }
+
+  function invitesPanel() {
+    if (!state.invitations.length) { return ''; }
+    var hasOngoing = state.ongoing.length > 0;
+    var html = '<div class="yd-panel yd-invite-panel">' +
+      '<p class="yd-panel-title">Training invitations <span class="yd-invite-count">' + state.invitations.length + '</span></p>' +
+      '<p class="yd-panel-sub">MSWDO invited you to join the programs below. Would you like to join?</p>';
+
+    if (hasOngoing) {
+      html += '<p class="yd-invite-note">You\'re currently in <strong>' + esc(PROGRAMS[state.ongoing[0]].name) +
+        '</strong>. You can only join one program at a time, so you can join one of these after you finish or drop it.</p>';
+    }
+
+    html += '<ul class="yd-invite-list">';
+    state.invitations.forEach(function (id) {
+      var p = PROGRAMS[id];
+      var meta = ['Starts ' + iso(p.start), 'Ends ' + iso(p.end), p.slots + ' slots'].join(' · ');
+      html += '<li class="yd-invite-item">' +
+        '<div class="yd-invite-info"><strong>' + esc(p.name) + '</strong><span>' + esc(meta) + '</span></div>' +
+        '<div class="yd-invite-actions">' +
+          '<button type="button" class="yd-invite-accept" data-action="join" data-id="' + esc(id) + '"' +
+            (hasOngoing ? ' disabled title="Finish or drop your current program to join another"' : '') + '>Join</button>' +
+          '<button type="button" class="yd-invite-decline" data-action="decline" data-id="' + esc(id) + '">Decline</button>' +
+        '</div></li>';
+    });
+    return html + '</ul></div>';
+  }
+
+  function schedulePanel() {
+    if (!state.ongoing.length) { return ''; }
+    var html = '<div class="yd-panel">' +
+      '<p class="yd-panel-title">Where &amp; when</p>' +
+      '<p class="yd-panel-sub">Your programs. Tap Get directions to open Google Maps. Your browser may ask to allow location so the route can start from where you are.</p>' +
+      '<ul class="yd-loc-list">';
+    state.ongoing.forEach(function (id) {
+      var p = PROGRAMS[id];
+      html += '<li class="yd-loc-item">' +
+        '<div class="yd-loc-head"><strong>' + esc(p.name) + '</strong>' + dropButton(id) + '</div>' +
+        '<span class="yd-loc-line">📅 ' + esc(fmt(p.start) + ' – ' + fmt(p.end)) + '</span>' +
+        '<span class="yd-loc-line">🕒 ' + esc(p.time) + '</span>' +
+        '<span class="yd-loc-line">📍 ' + esc(p.venue) + '</span>' +
+        '<a class="yd-loc-btn" data-geo="1" href="' + esc(dirUrl(p)) + '" target="_blank" rel="noopener noreferrer">' + PIN +
+          '<span class="yd-loc-btn-text">Get directions</span></a>' +
+        '</li>';
+    });
+    return html + '</ul></div>';
+  }
+
+  function detailFacts(p) {
+    return [
+      ['Status', p.status],
+      ['Schedule', fmt(p.start) + ' – ' + fmt(p.end)],
+      ['Time', p.time],
+      ['Location', p.venue],
+      ['Slots', p.slots + ' slots'],
+      ['Focus skill', p.focus],
+      ['Education', p.education],
+      ['Age', p.minAge + '–' + p.maxAge + ' years old']
+    ];
+  }
+
+  function matchesPanel() {
+    var html = '<div class="yd-panel">' +
+      '<p class="yd-panel-title">Programs you\'ve been matched to</p>' +
+      '<p class="yd-panel-sub">Based on your skills and interests, verified against your profile.</p>' +
+      '<ul class="yd-match-list">';
+
+    MATCHES.forEach(function (m) {
+      var p = PROGRAMS[m.id];
+      var enrolled = state.ongoing.indexOf(m.id) !== -1;     // details only for the program you're in
+      var open = !!state.openDetails[m.id];
+      html += '<li class="yd-match-item">' +
+        '<span class="yd-match-name">' + esc(p.name) + '</span>' +
+        '<span class="yd-match-percent">' + m.percent + '%</span>' +
+        '<span class="yd-match-bar" role="presentation"><span style="width:' + m.percent + '%"></span></span>';
+      if (enrolled) {
+        html += '<button type="button" class="yd-match-toggle" data-action="toggle" data-id="' + esc(m.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '">View details ' + CHEVRON + '</button>' +
+          '<div class="yd-match-details"' + (open ? '' : ' hidden') + '>' +
+            '<p class="yd-match-desc">' + esc(p.description) + '</p><dl class="yd-match-facts">' +
+            detailFacts(p).map(function (f) { return '<div><dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd></div>'; }).join('') +
+            '</dl></div>';
+      }
+      html += '</li>';
+    });
+    return html + '</ul></div>';
+  }
+
+  function statusPanel() {
+    function col(cls, title, items) {
+      var body = items.length ? '<ul class="yd-chip-list">' + items.join('') + '</ul>' : '<p class="yd-empty yd-empty-sm">None</p>';
+      return '<div class="yd-status-col ' + cls + '"><h4>' + title + '</h4>' + body + '</div>';
+    }
+    var ongoing = state.ongoing.map(function (id) {
+      return '<li class="yd-chip yd-chip-row"><span>' + esc(PROGRAMS[id].name) + '</span>' + dropButton(id) + '</li>';
+    });
+    var completed = state.completed.map(function (n) { return '<li class="yd-chip">' + esc(n) + '</li>'; });
+    var dropped = state.dropped.map(function (id) { return '<li class="yd-chip">' + esc(PROGRAMS[id].name) + '</li>'; });
+
+    return '<div class="yd-panel">' +
+      '<p class="yd-panel-title">Training status</p>' +
+      '<p class="yd-panel-sub">Programs you\'re enrolled in, have finished, or didn\'t complete.</p>' +
+      '<div class="yd-status-grid">' +
+        col('ongoing', 'Ongoing', ongoing) + col('completed', 'Completed', completed) + col('dropped', 'Dropped', dropped) +
+      '</div></div>';
+  }
+
+  function renderHome() {
+    app.innerHTML =
+      '<div class="yd-page-head">' +
+        '<div><h1>Hi, ' + esc(YOUTH.first) + '!</h1>' +
+        '<p>Here\'s your profile, the training programs that fit you best, and where you stand.</p></div>' +
+        '<a class="yd-settings-link" href="#settings">' + GEAR + ' Settings</a>' +
+      '</div>' +
+      flashHtml() +
+      '<div class="yd-grid">' +
+        '<div>' + profilePanel() + skillsPanel() + '</div>' +
+        '<div>' + invitesPanel() + schedulePanel() + matchesPanel() + statusPanel() + '</div>' +
+      '</div>';
+  }
+
+  /* ===================== settings view (change password) ===================== */
+
+  function renderSettings() {
+    app.innerHTML =
+      '<div class="yd-page-head">' +
+        '<a class="yd-back-link" href="#">&larr; Back to dashboard</a>' +
+        '<h1>Settings</h1>' +
+        '<p>Change your password.</p>' +
+      '</div>' +
+      flashHtml() +
+      '<div class="yd-settings-wrap">' +
+        '<div class="yd-panel" id="password">' +
+          '<p class="yd-panel-title">Change password</p>' +
+          '<p class="yd-panel-sub">Use at least 8 characters. (Demo: nothing is saved.)</p>' +
+          '<form id="pw-form" novalidate>' +
+            '<div class="yd-field"><label for="pw-current">Current password</label><input type="password" id="pw-current" autocomplete="off"></div>' +
+            '<div class="yd-field"><label for="pw-new">New password</label><input type="password" id="pw-new" autocomplete="off"></div>' +
+            '<div class="yd-field"><label for="pw-confirm">Confirm new password</label><input type="password" id="pw-confirm" autocomplete="off"></div>' +
+            '<label class="yd-check"><input type="checkbox" id="pw-show"> Show passwords</label>' +
+            '<p class="yd-field-hint" id="pw-hint" aria-live="polite"></p>' +
+            '<button type="submit" class="yd-save-btn">Save new password</button>' +
+          '</form>' +
+        '</div>' +
+      '</div>';
+    wirePasswordForm();
+  }
+
+  function wirePasswordForm() {
+    var form = document.getElementById('pw-form');
+    if (!form) { return; }
+    var cur = document.getElementById('pw-current');
+    var nw = document.getElementById('pw-new');
+    var cf = document.getElementById('pw-confirm');
+    var show = document.getElementById('pw-show');
+    var hint = document.getElementById('pw-hint');
+
+    function setHint(text, cls) {
+      hint.textContent = text;
+      hint.className = 'yd-field-hint' + (cls ? ' ' + cls : '');
+    }
+
+    function problem() {
+      if (!cur.value) { return 'Enter your current password.'; }
+      if (nw.value.length < 8) { return 'Your new password needs at least 8 characters.'; }
+      if (nw.value === cur.value) { return 'Your new password must be different from the current one.'; }
+      if (nw.value !== cf.value) { return 'The new passwords don\'t match.'; }
+      return '';
+    }
+
+    function liveHint() {
+      if (!nw.value && !cf.value) { setHint('', ''); return; }
+      if (nw.value && nw.value.length < 8) { setHint('Use at least 8 characters.', 'is-bad'); return; }
+      if (cf.value && nw.value !== cf.value) { setHint('Passwords don\'t match yet.', 'is-bad'); return; }
+      if (cf.value && nw.value === cf.value) { setHint('Passwords match.', 'is-good'); return; }
+      setHint('', '');
+    }
+
+    [nw, cf].forEach(function (el) { el.addEventListener('input', liveHint); });
+
+    show.addEventListener('change', function () {
+      var t = show.checked ? 'text' : 'password';
+      cur.type = t; nw.type = t; cf.type = t;
+    });
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = problem();
+      if (msg) { setHint(msg, 'is-bad'); return; }
+      // Demo: nothing is sent or stored anywhere.
+      setFlash('success', 'Your password was changed. (Demo: nothing was saved.)');
+      cur.value = ''; nw.value = ''; cf.value = '';
+      show.checked = false; cur.type = 'password'; nw.type = 'password'; cf.type = 'password';
+      setHint('', '');
+      render(false);
+    });
+  }
+
+  /* ===================== router + render ===================== */
+
+  function render(scrollTop) {
+    var isSettings = window.location.hash === '#settings';
+    document.getElementById('greeting').textContent = 'Hi, ' + YOUTH.first;
+    if (isSettings) { renderSettings(); } else { renderHome(); }
+    if (scrollTop !== false) { window.scrollTo(0, 0); }
+  }
+
+  window.addEventListener('hashchange', function () { state.flash = null; render(true); });
+
+  /* ===================== actions ===================== */
+
+  function join(id) {
+    if (state.ongoing.length) {
+      setFlash('error', 'You can only join one program at a time.');
+      return;
+    }
+    state.invitations = state.invitations.filter(function (x) { return x !== id; });
+    state.ongoing.push(id);
+    setFlash('success', 'You joined the training program. You can see it under "Ongoing" below.');
+  }
+
+  function decline(id) {
+    state.invitations = state.invitations.filter(function (x) { return x !== id; });
+    setFlash('success', 'Invitation declined.');
+  }
+
+  function drop(id) {
+    state.ongoing = state.ongoing.filter(function (x) { return x !== id; });
+    state.dropped.push(id);
+    delete state.openDetails[id];
+    setFlash('success', 'You dropped the program. Your slot has been freed.');
+  }
+
+  /* ----- confirmation dialog ----- */
+  var dlg = document.getElementById('dlg');
+  var dlgTitle = document.getElementById('dlg-title');
+  var dlgText = document.getElementById('dlg-text');
+  var dlgCancel = document.getElementById('dlg-cancel');
+  var dlgConfirm = document.getElementById('dlg-confirm');
+  var dlgYes = null;
+  var dlgLastFocus = null;
+
+  function confirmDialog(opts, onYes) {
+    dlgYes = onYes;
+    dlgLastFocus = document.activeElement;
+    dlgTitle.textContent = opts.title;
+    dlgText.textContent = opts.text;
+    dlgCancel.textContent = opts.cancel;
+    dlgConfirm.textContent = opts.confirm;
+    dlg.hidden = false;
+    document.body.classList.add('yd-modal-open');
+    dlgCancel.focus();
+  }
+
+  function closeDialog() {
+    dlg.hidden = true;
+    document.body.classList.remove('yd-modal-open');
+    dlgYes = null;
+    if (dlgLastFocus && dlgLastFocus.focus) { try { dlgLastFocus.focus(); } catch (err) {} }
+  }
+
+  dlgCancel.addEventListener('click', closeDialog);
+  dlgConfirm.addEventListener('click', function () {
+    var fn = dlgYes;
+    closeDialog();
+    if (fn) { fn(); }
+  });
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) { closeDialog(); } });
+  document.addEventListener('keydown', function (e) {
+    if (dlg.hidden) { return; }
+    if (e.key === 'Escape') { closeDialog(); }
+    if (e.key === 'Tab') {
+      var items = [dlgCancel, dlgConfirm];
+      var i = items.indexOf(document.activeElement);
+      e.preventDefault();
+      items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus();
+    }
+  });
+
+  /* ----- Get directions: browser location prompt first, then Google Maps ----- */
+  function getDirections(link, e) {
+    if (!navigator.geolocation || !window.isSecureContext) { return; } // normal link (opens Maps)
+    e.preventDefault();
+
+    var label = link.querySelector('.yd-loc-btn-text');
+    var original = label ? label.textContent : '';
+    var url = link.href;
+    var finished = false;
+
+    link.style.opacity = '0.7';
+    link.style.pointerEvents = 'none';
+    link.setAttribute('aria-busy', 'true');
+    if (label) { label.textContent = 'Turn on location…'; }
+
+    function go(finalUrl) {
+      if (finished) { return; }
+      finished = true;
+      clearTimeout(watchdog);
+      link.style.opacity = '';
+      link.style.pointerEvents = '';
+      link.removeAttribute('aria-busy');
+      if (label) { label.textContent = original; }
+      var tab = window.open(finalUrl, '_blank');          // new tab if the browser allows it
+      if (tab) { try { tab.opener = null; } catch (err) {} }
+      else { window.location.href = finalUrl; }           // otherwise continue in this tab
+    }
+
+    var watchdog = setTimeout(function () { go(url); }, 20000);   // prompt ignored: don't stay stuck
+
+    navigator.geolocation.getCurrentPosition(
+      function (pos) { go(url + '&origin=' + encodeURIComponent(pos.coords.latitude + ',' + pos.coords.longitude)); },
+      function () { go(url); },                                    // denied / unavailable / timed out
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  }
+
+  /* ----- one click handler for the whole page ----- */
+  app.addEventListener('click', function (e) {
+    var geo = e.target.closest('a[data-geo]');
+    if (geo) { getDirections(geo, e); return; }
+
+    var btn = e.target.closest('[data-action]');
+    if (!btn || btn.disabled) { return; }
+    var id = btn.getAttribute('data-id');
+    var action = btn.getAttribute('data-action');
+
+    if (action === 'join') { join(id); render(false); }
+    else if (action === 'toggle') { state.openDetails[id] = !state.openDetails[id]; render(false); }
+    else if (action === 'decline') {
+      confirmDialog({ title: 'Decline this invitation?', text: 'You are about to decline "' + PROGRAMS[id].name + '".', cancel: 'Keep it', confirm: 'Yes, decline' },
+        function () { decline(id); render(false); });
+    }
+    else if (action === 'drop') {
+      confirmDialog({ title: 'Drop this program?', text: 'You are about to leave "' + PROGRAMS[id].name + '". Your slot will be freed for another youth.', cancel: 'Keep my slot', confirm: 'Yes, drop' },
+        function () { drop(id); render(false); });
+    }
+  });
+
+  /* ----- restart ----- */
+  document.getElementById('demo-restart').addEventListener('click', function () {
+    state = initialState();
+    if (window.location.hash) { window.location.hash = ''; }
+    render(true);
+  });
+
+  render(true);
+})();
+</script>
+</body>
+</html>
