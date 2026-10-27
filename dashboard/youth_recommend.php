@@ -717,6 +717,66 @@ function filter_recommendations_for_program(array $recommendations, string $prog
     return $filtered;
 }
 
+// =====================================================================
+// ADD-ON: "Suggest Programs" (display only, one button for ALL youth)
+// Reads the skills already loaded from youth_records, groups them (same
+// skill_tokens() splitting the analysis uses), and asks Gemini for the 3
+// best training PROGRAM NAMES per distinct skill -- even if those programs
+// don't exist in training_programs yet. Writes nothing to the database and
+// does not touch any matching logic. Answers are cached per skill in the
+// session so repeat clicks are instant.
+// =====================================================================
+
+/**
+ * Asks Gemini for 3 program names for each skill in $skills (one call).
+ * @param string[] $skills
+ * @return array{ok: bool, programs: array<string, string[]>, error: ?string}
+ */
+function suggest_programs_for_skill_batch(array $skills): array
+{
+    $lines = [];
+    $byNo = [];
+    foreach (array_values($skills) as $n => $skill) {
+        $lines[] = '[' . ($n + 1) . '] ' . $skill;
+        $byNo[$n + 1] = (string) $skill;
+    }
+    $prompt = "A Philippine municipal youth office wants to suggest livelihood/skills training programs for youth "
+        . "based ONLY on a listed skill. For EACH numbered skill below, suggest the 3 best training programs, "
+        . "using TESDA-style program names (for example: \"Dressmaking NC II\", \"Bread and Pastry Production NC II\", "
+        . "\"Welding NC I\"). The programs do NOT need to exist locally; pick the most fitting real-world programs, "
+        . "best first. Program names only, no explanations.\n\n"
+        . "SKILLS:\n" . implode("\n", $lines) . "\n\n"
+        . "Return a JSON array with EXACTLY one object per skill, each with exactly these keys: "
+        . "\"i\" (the number in square brackets) and \"programs\" (array of exactly 3 short strings). "
+        . "Respond with ONLY the JSON array.";
+
+    $result = gemini_generate($prompt);
+    if (!$result['ok']) {
+        return ['ok' => false, 'programs' => [], 'error' => $result['error']];
+    }
+    $parsed = json_decode($result['text'], true);
+    if (!is_array($parsed)) {
+        return ['ok' => false, 'programs' => [], 'error' => 'Gemini\'s response could not be understood. Try again.'];
+    }
+    $out = [];
+    foreach ($parsed as $entry) {
+        if (!is_array($entry) || !isset($entry['i']) || !is_numeric($entry['i']) || !isset($byNo[(int) $entry['i']])) {
+            continue;
+        }
+        $names = [];
+        foreach ((array) ($entry['programs'] ?? []) as $item) {
+            if (is_string($item) && trim($item) !== '') {
+                $names[] = mb_substr(trim($item), 0, 70);
+            }
+        }
+        $names = array_slice(array_values(array_unique($names)), 0, 3);
+        if (!empty($names)) {
+            $out[$byNo[(int) $entry['i']]] = $names;
+        }
+    }
+    return ['ok' => true, 'programs' => $out, 'error' => null];
+}
+
 $connectionError = null;
 // A fresh analyze attempt redirects to a clean URL right after running
 // (see the Post-Redirect-Get block further down) so a page refresh can't
@@ -769,6 +829,89 @@ if ($youthListResult['ok'] && count($youthList) >= 1000) {
             break;
         }
     }
+}
+
+// AJAX endpoint for the "Suggest Programs" button (returns JSON, then stops).
+// Placed here because it needs $youthList (loaded just above).
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
+    header('Content-Type: application/json');
+    if (!hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csrf_token'] ?? ''))) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'rows' => [], 'remaining' => 0, 'error' => 'Session expired. Reload the page.']);
+        exit;
+    }
+    set_time_limit(150);
+
+    // Distinct skills and how many youth list each (skill_tokens() is unique per youth).
+    $skillCounts = [];
+    $skillYouthIds = [];   // skill => [youth id => true], so a youth is counted once per program below
+    foreach ($youthList as $sy) {
+        foreach (skill_tokens($sy) as $tok) {
+            $tok = (string) $tok;
+            $skillCounts[$tok] = ($skillCounts[$tok] ?? 0) + 1;
+            $skillYouthIds[$tok][(string) ($sy['id'] ?? '')] = true;
+        }
+    }
+    arsort($skillCounts);
+
+    $cacheKeyFor = static fn(string $skill): string => md5(GEMINI_MODEL . '|suggest-all-v1|' . $skill);
+    $todoSkills = [];
+    foreach (array_keys($skillCounts) as $sk) {
+        $sk = (string) $sk;
+        if (empty($_SESSION['rec_skill_program_suggestions'][$cacheKeyFor($sk)])) {
+            $todoSkills[] = $sk;
+        }
+    }
+
+    $suggestError = null;
+    $suggestDeadline = microtime(true) + 40;
+    foreach (array_chunk($todoSkills, 40) as $chunk) {
+        if (microtime(true) > $suggestDeadline) {
+            break;
+        }
+        $res = suggest_programs_for_skill_batch($chunk);
+        foreach ($res['programs'] as $sk => $names) {
+            $_SESSION['rec_skill_program_suggestions'][$cacheKeyFor((string) $sk)] = $names;
+        }
+        if (!$res['ok']) {
+            $suggestError = $res['error'];
+            break;
+        }
+    }
+
+    $suggestRows = [];
+    $suggestRemaining = 0;
+    $programDemand = [];   // lowercase program name => ['name' => shown name, 'youth' => [ids], 'rank' => sum of positions]
+    foreach ($skillCounts as $sk => $n) {
+        $names = $_SESSION['rec_skill_program_suggestions'][$cacheKeyFor((string) $sk)] ?? null;
+        if (empty($names)) {
+            $suggestRemaining++;
+            continue;
+        }
+        $suggestRows[] = ['skill' => (string) $sk, 'youth' => (int) $n, 'programs' => $names];
+        foreach ($names as $pos => $pname) {
+            $pk = strtolower(trim((string) preg_replace('/\s+/', ' ', $pname)));
+            if (!isset($programDemand[$pk])) {
+                $programDemand[$pk] = ['name' => $pname, 'youth' => [], 'rank' => 0];
+            }
+            foreach (array_keys($skillYouthIds[(string) $sk] ?? []) as $yid) {
+                $programDemand[$pk]['youth'][$yid] = true;
+            }
+            $programDemand[$pk]['rank'] += $pos;
+        }
+    }
+    // Top 3 by demand = how many different youth have a skill that points to that program.
+    // Ties go to the program Gemini ranked higher (lower position sum).
+    uasort($programDemand, static function ($a, $b) {
+        $byYouth = count($b['youth']) <=> count($a['youth']);
+        return $byYouth !== 0 ? $byYouth : $a['rank'] <=> $b['rank'];
+    });
+    $topPrograms = [];
+    foreach (array_slice($programDemand, 0, 3) as $pd) {
+        $topPrograms[] = ['name' => $pd['name'], 'youth' => count($pd['youth'])];
+    }
+    echo json_encode(['ok' => $suggestError === null, 'rows' => $suggestRows, 'top' => $topPrograms, 'remaining' => $suggestRemaining, 'error' => $suggestError]);
+    exit;
 }
 
 $programsListResult = supabase_select_shape($programsListRaw);
@@ -1566,6 +1709,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
             <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
             History
           </button>
+          <button type="button" class="rec-history-btn-sm" id="rec-suggest-all-btn" aria-expanded="false">✨ Suggest Programs</button>
         </div>
       </div>
 
@@ -1587,6 +1731,20 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
             <?php endforeach; ?>
           </ul>
         <?php endif; ?>
+      </div>
+
+      <!-- "Suggest Programs": its own table, separate from the participants.
+           Filled by the script at the bottom of the page. -->
+      <div class="rec-history-panel rec-suggest-panel" id="rec-suggest-panel" hidden>
+        <p class="panel-sub rec-suggest-status" id="rec-suggest-status" style="margin:0 0 0.6rem;"></p>
+        <div class="rec-suggest-top" id="rec-suggest-top" hidden></div>
+        <div class="rec-suggest-table-wrap">
+          <table class="rec-suggest-table" id="rec-suggest-table" hidden>
+            <thead><tr><th class="col-rank">Skill rank</th><th class="col-skill">Skill</th><th class="col-demand">Demand</th><th>Suggested training programs</th></tr></thead>
+            <tbody id="rec-suggest-body"></tbody>
+          </table>
+        </div>
+        <button type="button" class="rec-history-btn-sm rec-see-more-btn" id="rec-suggest-more" hidden></button>
       </div>
 
       <!-- Charts live at the TOP of the table now, right above the sort/list
@@ -2395,6 +2553,188 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   }
 
   forms.forEach(function (form) { form.addEventListener('submit', startLoading); });
+})();
+
+// "Suggest Programs": one button for ALL youth. Asks Gemini (via this same page) for the
+// 3 best training program names per distinct skill and lists them in its own table.
+// Display only; it keeps asking until every skill has an answer.
+(function () {
+  var csrf = <?= json_encode($csrfToken) ?>;
+  var btn = document.getElementById('rec-suggest-all-btn');
+  var panel = document.getElementById('rec-suggest-panel');
+  var statusEl = document.getElementById('rec-suggest-status');
+  var table = document.getElementById('rec-suggest-table');
+  var body = document.getElementById('rec-suggest-body');
+  var moreBtn = document.getElementById('rec-suggest-more');
+  var topEl = document.getElementById('rec-suggest-top');
+  if (!btn || !panel) { return; }
+
+  var rows = [];
+  var shown = 0;
+  var STEP = 10;
+  var loaded = false;
+  var running = false;
+
+  // Adds the next batch of rows to the table and updates the "Show more" button.
+  function renderMore() {
+    var maxYouth = rows.length ? Math.max.apply(null, rows.map(function (r) { return r.youth; })) : 1;
+    rows.slice(shown, shown + STEP).forEach(function (r, k) {
+      var tr = document.createElement('tr');
+
+      var c1 = document.createElement('td');
+      c1.className = 'col-rank';
+      var badge = document.createElement('span');
+      badge.className = 'rec-suggest-rank';
+      badge.textContent = String(shown + k + 1);
+      c1.appendChild(badge);
+
+      var c2 = document.createElement('td');
+      c2.className = 'col-skill rec-suggest-skill';
+      c2.textContent = r.skill;
+
+      var c3 = document.createElement('td');
+      c3.className = 'col-demand';
+      var num = document.createElement('span');
+      num.className = 'rec-suggest-demand-num';
+      num.textContent = r.youth + (r.youth === 1 ? ' youth' : ' youth');
+      var bar = document.createElement('span');
+      bar.className = 'rec-suggest-demand-bar';
+      var fill = document.createElement('span');
+      fill.style.width = Math.max(4, Math.round(r.youth / maxYouth * 100)) + '%';
+      bar.appendChild(fill);
+      c3.appendChild(num); c3.appendChild(bar);
+
+      var c4 = document.createElement('td');
+      var wrap = document.createElement('div');
+      wrap.className = 'rec-suggest-chips';
+      r.programs.forEach(function (name, idx) {
+        var chip = document.createElement('span');
+        chip.className = 'rec-suggest-chip' + (idx === 0 ? ' is-best' : '');
+        chip.textContent = name;
+        if (idx === 0) { chip.title = 'Best fit'; }
+        wrap.appendChild(chip);
+      });
+      c4.appendChild(wrap);
+
+      tr.appendChild(c1); tr.appendChild(c2); tr.appendChild(c3); tr.appendChild(c4);
+      body.appendChild(tr);
+    });
+    shown = Math.min(rows.length, shown + STEP);
+    var left = rows.length - shown;
+    moreBtn.hidden = left <= 0;
+    if (left > 0) { moreBtn.textContent = 'Show ' + Math.min(STEP, left) + ' more (' + left + ' remaining)'; }
+  }
+
+  // Draws the overall top 3 (by number of youth whose skills point to each program).
+  function showTop(top) {
+    topEl.innerHTML = '';
+    topEl.hidden = !top || top.length === 0;
+    var maxYouth = top && top.length ? top[0].youth : 1;
+    (top || []).forEach(function (t, k) {
+      var card = document.createElement('div');
+      card.className = 'rec-suggest-top-card place-' + (k + 1);
+
+      var head = document.createElement('div');
+      head.className = 'rec-suggest-top-head';
+      var rank = document.createElement('span');
+      rank.className = 'rec-suggest-top-rank';
+      rank.textContent = String(k + 1);
+      var label = document.createElement('span');
+      label.className = 'rec-suggest-top-label';
+      label.textContent = k === 0 ? 'Most in demand' : (k === 1 ? 'Second' : 'Third');
+      head.appendChild(rank); head.appendChild(label);
+
+      var name = document.createElement('strong');
+      name.className = 'rec-suggest-top-name';
+      name.textContent = t.name;
+
+      var stat = document.createElement('div');
+      stat.className = 'rec-suggest-top-stat';
+      var big = document.createElement('span');
+      big.className = 'rec-suggest-top-num';
+      big.textContent = String(t.youth);
+      var unit = document.createElement('span');
+      unit.className = 'rec-suggest-top-unit';
+      unit.textContent = 'youth with matching skills';
+      stat.appendChild(big); stat.appendChild(unit);
+
+      var bar = document.createElement('span');
+      bar.className = 'rec-suggest-top-bar';
+      var fill = document.createElement('span');
+      fill.style.width = Math.max(6, Math.round(t.youth / maxYouth * 100)) + '%';
+      bar.appendChild(fill);
+
+      card.appendChild(head); card.appendChild(name); card.appendChild(stat); card.appendChild(bar);
+      topEl.appendChild(card);
+    });
+  }
+
+  // Replaces the table contents with the newest rows.
+  function showRows(newRows) {
+    rows = newRows;
+    shown = 0;
+    body.innerHTML = '';
+    table.hidden = rows.length === 0;
+    renderMore();
+  }
+
+  // Calls the server; repeats while skills are still waiting for an answer.
+  function run(prevRemaining) {
+    var data = new URLSearchParams();
+    data.set('suggest_all', '1');
+    data.set('csrf_token', csrf);
+    fetch(window.location.pathname, { method: 'POST', body: data, credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        showRows(res.rows || []);
+        showTop(res.top || []);
+        if (!res.ok) {
+          statusEl.textContent = res.error || 'Could not get suggestions.';
+          finish(false);
+        } else if (res.remaining > 0 && (prevRemaining === null || res.remaining < prevRemaining)) {
+          statusEl.textContent = 'Thinking… ' + rows.length + ' skills done, ' + res.remaining + ' to go.';
+          run(res.remaining);
+        } else if (res.remaining > 0) {
+          statusEl.textContent = rows.length + ' skills suggested. ' + res.remaining + ' could not be answered — click Suggest Programs again to retry.';
+          finish(false);
+        } else {
+          statusEl.textContent = rows.length + ' skill' + (rows.length === 1 ? '' : 's') + ' from your youth records, most common first. Suggestions are display only; these programs don\'t need to exist yet.';
+          finish(true);
+        }
+      })
+      .catch(function () {
+        statusEl.textContent = 'Network error. Click Suggest Programs to try again.';
+        finish(false);
+      });
+  }
+
+  // Re-enables the button once a run has ended.
+  function finish(ok) {
+    running = false;
+    loaded = ok;
+    btn.disabled = false;
+    btn.textContent = '✨ Suggest Programs';
+  }
+
+  // Button: first click (or retry) runs it; later clicks just show/hide the table.
+  btn.addEventListener('click', function () {
+    if (running) { return; }
+    if (loaded) {
+      var open = btn.getAttribute('aria-expanded') === 'true';
+      btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+      panel.hidden = open;
+      return;
+    }
+    running = true;
+    btn.disabled = true;
+    btn.textContent = 'Thinking…';
+    btn.setAttribute('aria-expanded', 'true');
+    panel.hidden = false;
+    statusEl.textContent = 'Reading skills from your youth records…';
+    run(null);
+  });
+
+  moreBtn.addEventListener('click', renderMore);
 })();
 </script>
 

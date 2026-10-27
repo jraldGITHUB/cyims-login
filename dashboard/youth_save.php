@@ -81,8 +81,8 @@ $schoolLastAttended = trim((string) ($_POST['school_last_attended'] ?? ''));
 $skills = trim((string) ($_POST['skills'] ?? ''));
 $workExperience = trim((string) ($_POST['work_experience'] ?? ''));
 $membershipOrgs = trim((string) ($_POST['membership_orgs'] ?? ''));
-$category = (string) ($_POST['category'] ?? '');
-$employmentStatus = (string) ($_POST['employment_status'] ?? 'Unemployed');
+$category = (string) ($_POST['category'] ?? 'Not set');
+$employmentStatus = (string) ($_POST['employment_status'] ?? 'Not set');
 $mobileNumber = trim((string) ($_POST['mobile_number'] ?? ''));
 
 // Set to "1" by the Add/Edit form's JavaScript after the person clicked
@@ -106,10 +106,10 @@ if ($ageRaw === '' || $age < 15 || $age > 30) {
 if (!in_array($sex, ['Male', 'Female'], true)) {
     back_with_error('Please select a sex.', $oldInput, $recordId);
 }
-if (!in_array($category, ['ISY', 'OSY', 'Graduated'], true)) {
-    back_with_error('Please select ISY, OSY, or Graduated.', $oldInput, $recordId);
+if (!in_array($category, ['ISY', 'OSY', 'Graduated', 'Not set'], true)) {
+    back_with_error('Please select ISY, OSY, Graduated, or Not set.', $oldInput, $recordId);
 }
-if (!in_array($employmentStatus, ['Employed', 'Unemployed'], true)) {
+if (!in_array($employmentStatus, ['Employed', 'Unemployed', 'Not set'], true)) {
     back_with_error('Please select a valid employment status.', $oldInput, $recordId);
 }
 if ($civilStatus !== '' && !in_array($civilStatus, ['Single', 'Married', 'Widowed', 'Separated'], true)) {

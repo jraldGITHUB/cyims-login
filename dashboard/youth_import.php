@@ -28,6 +28,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
  * plus three optional extras the paper sheet doesn't have:
  *   Barangay | Mobile Number | Employment Status
  *
+ * DEFAULTS: if neither ISY nor OSY is ticked (and there is no Category
+ * column value), Classification is saved as "Not set". If the Employment
+ * Status cell is blank, it is saved as "Not set". Ticking BOTH ISY and
+ * OSY is still treated as a mistake and the row is skipped.
+ *
  * NOTE: Importing only saves youth records. It does NOT create login
  * accounts (no @youth.mswdo.local emails). Accounts are created
  * individually through the Add Youth form.
@@ -240,11 +245,12 @@ foreach ($columnAliases as $field => $aliases) {
     }
 }
 
+// ISY / OSY / Category columns are no longer required: with none of them
+// (or with both boxes left empty) Classification is saved as "Not set".
 $hasAgeSource = isset($resolvedIndex['age']) || isset($resolvedIndex['date_of_birth']);
-$hasCategorySource = isset($resolvedIndex['category']) || isset($resolvedIndex['isy']) || isset($resolvedIndex['osy']);
-if (!isset($resolvedIndex['full_name'], $resolvedIndex['sex']) || !$hasAgeSource || !$hasCategorySource) {
+if (!isset($resolvedIndex['full_name'], $resolvedIndex['sex']) || !$hasAgeSource) {
     fclose($handle);
-    import_fail('The file is missing required columns. It must include: Name, Gender, Age (or Date of Birth), and ISY / OSY. Download the template for the exact format.');
+    import_fail('The file is missing required columns. It must include: Name, Gender, and Age (or Date of Birth). Download the template for the exact format.');
 }
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
@@ -321,25 +327,31 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
         }
     }
 
-    // Category: an explicit Category column wins; otherwise read the
-    // ISY / OSY tick boxes exactly like the paper sheet.
+    // Classification: an explicit Category column wins; otherwise read the
+    // ISY / OSY tick boxes exactly like the paper sheet. Neither ticked
+    // (or no such columns) = "Not set".
     $categoryRaw = $get('category');
     $isyMarked = is_marked($get('isy'));
     $osyMarked = is_marked($get('osy'));
     if ($categoryRaw !== '') {
         $category = strtoupper($categoryRaw);
         if ($category === 'GRADUATED') {
-            $category = 'Graduated'; // the Add Youth form allows this third value too
+            $category = 'Graduated'; // the Add Youth form allows this value too
+        } elseif ($category === 'NOT SET') {
+            $category = 'Not set';
         }
     } elseif ($isyMarked && !$osyMarked) {
         $category = 'ISY';
     } elseif ($osyMarked && !$isyMarked) {
         $category = 'OSY';
+    } elseif (!$isyMarked && !$osyMarked) {
+        $category = 'Not set';
     } else {
-        $category = '';
+        $category = '';   // both ticked: rejected below
     }
 
-    $employmentRaw = $get('employment_status') !== '' ? $get('employment_status') : 'unemployed';
+    // Employment: a blank cell (or no such column) = "Not set".
+    $employmentRaw = $get('employment_status') !== '' ? $get('employment_status') : 'Not set';
     $employmentStatus = ucfirst(strtolower($employmentRaw));
 
     $address = clean_na($get('address'));
@@ -371,11 +383,11 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
     } elseif (!in_array($sex, ['Male', 'Female'], true)) {
         $reason = 'gender must be M or F (got "' . $sexRaw . '")';
     } elseif ($categoryRaw === '' && $isyMarked && $osyMarked) {
-        $reason = 'both ISY and OSY are ticked -- tick only one';
-    } elseif (!in_array($category, ['ISY', 'OSY', 'Graduated'], true)) {
-        $reason = $categoryRaw !== '' ? 'category must be ISY, OSY or Graduated (got "' . $categoryRaw . '")' : 'neither ISY nor OSY is ticked';
-    } elseif (!in_array($employmentStatus, ['Employed', 'Unemployed'], true)) {
-        $reason = 'employment status must be Employed or Unemployed (got "' . $employmentRaw . '")';
+        $reason = 'both ISY and OSY are ticked -- tick only one (or leave both empty for "Not set")';
+    } elseif (!in_array($category, ['ISY', 'OSY', 'Graduated', 'Not set'], true)) {
+        $reason = 'category must be ISY, OSY, Graduated or Not set (got "' . $categoryRaw . '")';
+    } elseif (!in_array($employmentStatus, ['Employed', 'Unemployed', 'Not set'], true)) {
+        $reason = 'employment status must be Employed, Unemployed or Not set (got "' . $employmentRaw . '")';
     }
 
     if ($reason !== null) {

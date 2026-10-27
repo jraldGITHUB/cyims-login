@@ -201,11 +201,25 @@ $filtered = array_values(array_filter($allRecords, static function (array $r) us
     if ($filterBarangay !== '' && ($r['barangay'] ?? '') !== $filterBarangay) {
         return false;
     }
-    if ($filterCategory !== '' && ($r['category'] ?? '') !== $filterCategory) {
-        return false;
+    if ($filterCategory !== '') {
+        // A blank value counts as "Not set", so those records can be filtered too.
+        $catCheck = trim((string) ($r['category'] ?? ''));
+        if ($catCheck === '') {
+            $catCheck = 'Not set';
+        }
+        if ($catCheck !== $filterCategory) {
+            return false;
+        }
     }
-    if ($filterEmployment !== '' && ($r['employment_status'] ?? '') !== $filterEmployment) {
-        return false;
+    if ($filterEmployment !== '') {
+        // A blank value counts as "Not set", so those records can be filtered too.
+        $empValue = trim((string) ($r['employment_status'] ?? ''));
+        if ($empValue === '') {
+            $empValue = 'Not set';
+        }
+        if ($empValue !== $filterEmployment) {
+            return false;
+        }
     }
     return true;
 }));
@@ -276,7 +290,7 @@ $formValues = $oldInput ?? $editRecord ?? [
     'religion' => '', 'civil_status' => '', 'date_of_birth' => '',
     'father_name' => '', 'mother_name' => '', 'siblings' => '',
     'school_last_attended' => '', 'skills' => '', 'work_experience' => '', 'membership_orgs' => '',
-    'category' => '', 'employment_status' => 'Unemployed', 'mobile_number' => '',
+    'category' => 'Not set', 'employment_status' => 'Not set', 'mobile_number' => '',
 ];
 
 // Minimal record list for the live duplicate warning in the Add/Edit modal.
@@ -374,16 +388,18 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
             </select>
 
             <select name="category">
-              <option value="">ISY / OSY / Graduated</option>
+              <option value="">Any classification</option>
               <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
               <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
               <option value="Graduated" <?= $filterCategory === 'Graduated' ? 'selected' : '' ?>>Graduated</option>
+              <option value="Not set" <?= $filterCategory === 'Not set' ? 'selected' : '' ?>>Not set</option>
             </select>
 
             <select name="employment_status">
               <option value="">Any employment status</option>
               <option value="Employed" <?= $filterEmployment === 'Employed' ? 'selected' : '' ?>>Employed</option>
               <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+              <option value="Not set" <?= $filterEmployment === 'Not set' ? 'selected' : '' ?>>Not set</option>
             </select>
 
             <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.82rem; color:var(--ink-600);">
@@ -462,8 +478,22 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                     <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
                     <td class="yr-skills"><?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?></td>
                     <td class="yr-skills"><?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?></td>
-                    <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : ($r['category'] === 'Graduated' ? 'blue' : 'gold') ?>"><?= htmlspecialchars($r['category']) ?></span></td>
-                    <td><span class="pill <?= $r['employment_status'] === 'Employed' ? 'blue' : 'gold' ?>"><?= htmlspecialchars($r['employment_status']) ?></span></td>
+                    <?php
+                      // Blank or "Not set" shows a gray "Not set" pill.
+                      $catValue = trim((string) ($r['category'] ?? ''));
+                      if ($catValue === '') {
+                          $catValue = 'Not set';
+                      }
+                    ?>
+                    <td><span class="pill <?= $catValue === 'ISY' ? 'green' : ($catValue === 'Graduated' ? 'blue' : ($catValue === 'Not set' ? 'gray' : 'gold')) ?>"><?= htmlspecialchars($catValue) ?></span></td>
+                    <?php
+                      // Blank or "Not set" shows a gray "Not set" pill.
+                      $empStatus = trim((string) ($r['employment_status'] ?? ''));
+                      if ($empStatus === '') {
+                          $empStatus = 'Not set';
+                      }
+                    ?>
+                    <td><span class="pill <?= $empStatus === 'Employed' ? 'blue' : ($empStatus === 'Not set' ? 'gray' : 'gold') ?>"><?= htmlspecialchars($empStatus) ?></span></td>
                     <td><?= htmlspecialchars($r['mobile_number'] !== null && $r['mobile_number'] !== '' ? $r['mobile_number'] : '—') ?></td>
                     <td>
                       <?php $enrollments = $programsByYouth[$r['id']] ?? []; ?>
@@ -636,7 +666,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="yr-form-row yr-form-grid">
         <label>Classification
           <select name="category" required>
-            <option value="">Select…</option>
+            <option value="Not set" <?= in_array(($formValues['category'] ?? 'Not set'), ['', 'Not set'], true) ? 'selected' : '' ?>>Not set</option>
             <option value="ISY" <?= ($formValues['category'] ?? '') === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
             <option value="OSY" <?= ($formValues['category'] ?? '') === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
             <option value="Graduated" <?= ($formValues['category'] ?? '') === 'Graduated' ? 'selected' : '' ?>>Graduated</option>
@@ -644,7 +674,8 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </label>
         <label>Employment status
           <select name="employment_status" required>
-            <option value="Unemployed" <?= ($formValues['employment_status'] ?? 'Unemployed') === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+            <option value="Not set" <?= in_array(($formValues['employment_status'] ?? 'Not set'), ['', 'Not set'], true) ? 'selected' : '' ?>>Not set</option>
+            <option value="Unemployed" <?= ($formValues['employment_status'] ?? '') === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
             <option value="Employed" <?= ($formValues['employment_status'] ?? '') === 'Employed' ? 'selected' : '' ?>>Employed</option>
           </select>
         </label>
@@ -684,7 +715,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       Upload a <strong>.csv</strong> file laid out like the paper <em>PYAP Member Consolidated Data</em>
       sheet (see the template table below). Each row is checked
       against the same rules as the Add Youth form — required fields, age 15–30, valid gender and
-      classification — before it's saved. Any row that doesn't match is skipped and listed for you
+      classification — before it's saved. A blank ISY/OSY or Employment Status is saved as <strong>Not set</strong>. Any row that doesn't match is skipped and listed for you
       afterward; nothing is silently dropped. A single import is limited to <strong>500 records</strong>.
       If your file is an Excel <code>.xlsx</code>, save it as CSV first
       (<em>File → Save As → CSV UTF-8</em>).
@@ -697,7 +728,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
           ['Name', 'req'], ['Gender', 'req'], ['Age', 'req'], ['Address', 'opt'], ['Religion', 'opt'],
           ['Civil Status', 'opt'], ['Date of Birth', 'opt'], ['Father', 'opt'], ['Mother', 'opt'],
           ['Siblings', 'opt'], ['School Last Attended', 'opt'], ['Skills', 'opt'], ['Work Experience', 'opt'],
-          ['Membership', 'opt'], ['ISY', 'req'], ['OSY', 'req'],
+          ['Membership', 'opt'], ['ISY', 'opt'], ['OSY', 'opt'],
           ['Barangay', 'extra'], ['Mobile Number', 'extra'], ['Employment Status', 'extra'],
       ];
       // Two example rows (display only -- the downloadable template is the real file).
@@ -735,7 +766,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       </table>
     </div>
     <p style="margin:0 0 1rem; font-size:0.72rem; color:var(--ink-500); display:flex; flex-wrap:wrap; gap:0.35rem 0.9rem;">
-      <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#e8eefc; border:1px solid #c5d3f5; border-radius:2px; vertical-align:-1px;"></span> * Required (Age can be replaced by Date of Birth; tick ISY or OSY)</span>
+      <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#e8eefc; border:1px solid #c5d3f5; border-radius:2px; vertical-align:-1px;"></span> * Required (Age can be replaced by Date of Birth). Leave ISY and OSY empty for "Not set"</span>
       <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#f3f5f8; border:1px solid #dde1e8; border-radius:2px; vertical-align:-1px;"></span> Optional</span>
       <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#fff9e0; border:1px solid #f3dfa8; border-radius:2px; vertical-align:-1px;"></span> Extra columns not on the paper sheet</span>
     </p>
