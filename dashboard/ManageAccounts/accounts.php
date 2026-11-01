@@ -123,6 +123,9 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
             <button class="acc-btn acc-btn-primary" type="button" onclick="document.getElementById('dlg-create').showModal()">Add staff account</button>
           <?php else: ?>
             <button class="acc-btn acc-btn-primary" type="button" onclick="document.getElementById('dlg-youth-create').showModal()">Add youth account</button>
+            <?php if (!empty($unlinkedYouth)): ?>
+              <button class="acc-btn" type="button" onclick="document.getElementById('dlg-youth-bulk').showModal()">Create all missing logins (<?= count($unlinkedYouth) ?>)</button>
+            <?php endif; ?>
           <?php endif; ?>
         </div>
 
@@ -258,6 +261,22 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
               <button class="acc-btn acc-btn-primary" type="submit">Create login</button>
             </div>
           <?php endif; ?>
+        </form>
+      </dialog>
+
+      <!-- Create logins for every youth record that has none yet -->
+      <dialog class="acc-dialog" id="dlg-youth-bulk">
+        <form method="post" action="<?= $h(BASE_URL) ?>/dashboard/ManageAccounts/accounts_action.php">
+          <input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
+          <input type="hidden" name="action" value="youth_bulk_create">
+          <h2>Create all missing logins</h2>
+          <p>This creates a login for every youth record that has none yet and has both a valid mobile number and a last name.</p>
+          <p><strong>Username:</strong> the mobile number<br><strong>Starting password:</strong> the last name (they are asked to change it at first sign-in)</p>
+          <small>Records without a mobile number are skipped. Up to 60 logins are created per click; click again if more are waiting.</small>
+          <div class="acc-dialog-actions">
+            <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
+            <button class="acc-btn acc-btn-primary" type="submit">Create logins</button>
+          </div>
         </form>
       </dialog>
 

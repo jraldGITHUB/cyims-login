@@ -30,6 +30,10 @@ const LIBONA_BARANGAYS = [
     'Sil-ipon',
 ];
 
+// Every column the table / edit form needs. Only fetched for the 10 youth on the
+// current page (or the one being edited), never for the whole table.
+const YR_FULL_COLUMNS = 'id,full_name,sex,age,barangay,address,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category,employment_status,mobile_number,created_at';
+
 // Best-effort last name for alphabetical sorting -- takes the final
 // whitespace-separated token of a full name, e.g. "Magnus A Clarsen"
 // -> "Clarsen", "Hans Nieman" -> "Nieman". Names are free-text (no
@@ -104,20 +108,45 @@ $perPage = 10;
 // message, and keeping filters when opening the Add/Import modals).
 $hasActiveFilter = $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' || $filterDup;
 
-// ---- Load every record once. Fine at municipal scale (hundreds of
-// rows); if this ever grows into the tens of thousands, swap this for
-// server-side filtering via PostgREST query params + a get_youth_count()
-// RPC instead of filtering/paging in PHP. ----
+// ---- Load a LIGHT list of every record once ----
+// Loading every column of 1,000+ records in one request made Supabase cancel
+// the query ("statement timeout"). So this only reads the few SHORT columns that
+// the filters, duplicate check, display IDs and name sorting need, in chunks of
+// 500 rows. The full details (address, parents, skills...) are then fetched for
+// just the 10 youth shown on the current page (see $pageRecords below).
+const YR_INDEX_CHUNK = 200;
 $connectionError = null;
-$allResult = supabase_select(
-    $accessToken,
-    'youth_records',
-    'select=id,full_name,sex,age,barangay,address,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category,employment_status,mobile_number,created_at&order=created_at.asc'
-);
-$allRecords = $allResult['rows'];
-if (!$allResult['ok']) {
-    $connectionError = $allResult['error'];
+$allRecords = [];
+// Keyset paging (id > last id, ordered by the primary key) instead of OFFSET: every
+// request is a cheap index range scan, no sorting and no re-reading earlier rows,
+// so it stays fast however many records there are.
+$yrLastId = null;
+for ($yrRound = 0; $yrRound < 5000; $yrRound++) {
+    $yrQuery = 'select=id,full_name,barangay,address,category,employment_status,date_of_birth,mobile_number,created_at'
+        . '&order=id.asc&limit=' . YR_INDEX_CHUNK;
+    if ($yrLastId !== null) {
+        $yrQuery .= '&id=gt.' . urlencode((string) $yrLastId);
+    }
+    $chunkResult = supabase_select($accessToken, 'youth_records', $yrQuery);
+    if (!($chunkResult['ok'] ?? false)) {
+        $connectionError = $chunkResult['error'] ?? 'Could not load the youth list.';
+        break;
+    }
+    $chunkRows = $chunkResult['rows'] ?? [];
+    if (empty($chunkRows)) {
+        break;
+    }
+    $allRecords = array_merge($allRecords, $chunkRows);
+    $yrLastId = (string) end($chunkRows)['id'];
+    if (count($chunkRows) < YR_INDEX_CHUNK) {
+        break;
+    }
 }
+// Creation order (oldest first) is what the Youth IDs are numbered by.
+usort($allRecords, static function (array $a, array $b): int {
+    $byTime = strcmp((string) ($a['created_at'] ?? ''), (string) ($b['created_at'] ?? ''));
+    return $byTime !== 0 ? $byTime : strcmp((string) $a['id'], (string) $b['id']);
+});
 
 // Friendly display ID, stable across the full (unfiltered) creation order.
 foreach ($allRecords as $i => &$row) {
@@ -240,7 +269,28 @@ usort($filtered, static function (array $a, array $b): int {
 $totalFound = count($filtered);
 $totalPages = max(1, (int) ceil($totalFound / $perPage));
 $page = min($page, $totalPages);
-$pageRecords = array_slice($filtered, ($page - 1) * $perPage, $perPage);
+$pageRecordsLight = array_slice($filtered, ($page - 1) * $perPage, $perPage);
+
+// Full details for ONLY the youth on this page (max 10 rows).
+$pageRecords = $pageRecordsLight;
+if (!empty($pageRecordsLight)) {
+    $pageIdList = implode(',', array_map(static fn(array $r): string => urlencode((string) $r['id']), $pageRecordsLight));
+    $fullResult = supabase_select($accessToken, 'youth_records', 'select=' . YR_FULL_COLUMNS . '&id=in.(' . $pageIdList . ')');
+    if ($fullResult['ok'] ?? false) {
+        $fullById = [];
+        foreach ($fullResult['rows'] ?? [] as $fullRow) {
+            $fullById[(string) $fullRow['id']] = $fullRow;
+        }
+        $pageRecords = [];
+        foreach ($pageRecordsLight as $lightRow) {
+            $fullRow = $fullById[(string) $lightRow['id']] ?? $lightRow;
+            $fullRow['display_id'] = $lightRow['display_id'];
+            $pageRecords[] = $fullRow;
+        }
+    } elseif ($connectionError === null) {
+        $connectionError = $fullResult['error'] ?? 'Could not load the details for this page.';
+    }
+}
 
 // Training program enrollment, scoped to only the youth shown on THIS
 // page (not the whole dataset) -- same "only fetch what's actually
@@ -272,11 +322,10 @@ if (!empty($pageYouthIds)) {
 $editId = (string) ($_GET['edit'] ?? '');
 $editRecord = null;
 if ($editId !== '') {
-    foreach ($allRecords as $r) {
-        if ($r['id'] === $editId) {
-            $editRecord = $r;
-            break;
-        }
+    // Only this one record's full details are needed (the list above is light).
+    $editLookup = supabase_select_one($accessToken, 'youth_records', $editId, YR_FULL_COLUMNS);
+    if (($editLookup['ok'] ?? false) && is_array($editLookup['row'] ?? null)) {
+        $editRecord = $editLookup['row'];
     }
 }
 $showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldInput !== null);
@@ -467,17 +516,17 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                     <td><?= htmlspecialchars($r['sex'] !== null && $r['sex'] !== '' ? $r['sex'] : '—') ?></td>
                     <td><?= (int) $r['age'] ?> yrs</td>
                     <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
-                    <td><?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?>"><?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?></div></td>
                     <td><?= htmlspecialchars($r['religion'] !== null && $r['religion'] !== '' ? $r['religion'] : '—') ?></td>
                     <td><?= htmlspecialchars($r['civil_status'] !== null && $r['civil_status'] !== '' ? $r['civil_status'] : '—') ?></td>
                     <td><?= htmlspecialchars(!empty($r['date_of_birth']) ? date('M j, Y', (int) strtotime((string) $r['date_of_birth'])) : '—') ?></td>
-                    <td><?= htmlspecialchars($r['father_name'] !== null && $r['father_name'] !== '' ? $r['father_name'] : '—') ?></td>
-                    <td><?= htmlspecialchars($r['mother_name'] !== null && $r['mother_name'] !== '' ? $r['mother_name'] : '—') ?></td>
-                    <td><?= htmlspecialchars($r['siblings'] !== null && $r['siblings'] !== '' ? $r['siblings'] : '—') ?></td>
-                    <td><?= htmlspecialchars($r['school_last_attended'] !== null && $r['school_last_attended'] !== '' ? $r['school_last_attended'] : '—') ?></td>
-                    <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
-                    <td class="yr-skills"><?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?></td>
-                    <td class="yr-skills"><?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['father_name'] !== null && $r['father_name'] !== '' ? $r['father_name'] : '—') ?>"><?= htmlspecialchars($r['father_name'] !== null && $r['father_name'] !== '' ? $r['father_name'] : '—') ?></div></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['mother_name'] !== null && $r['mother_name'] !== '' ? $r['mother_name'] : '—') ?>"><?= htmlspecialchars($r['mother_name'] !== null && $r['mother_name'] !== '' ? $r['mother_name'] : '—') ?></div></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['siblings'] !== null && $r['siblings'] !== '' ? $r['siblings'] : '—') ?>"><?= htmlspecialchars($r['siblings'] !== null && $r['siblings'] !== '' ? $r['siblings'] : '—') ?></div></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['school_last_attended'] !== null && $r['school_last_attended'] !== '' ? $r['school_last_attended'] : '—') ?>"><?= htmlspecialchars($r['school_last_attended'] !== null && $r['school_last_attended'] !== '' ? $r['school_last_attended'] : '—') ?></div></td>
+                    <td class="yr-skills"><div class="yr-clamp" title="<?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?>"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></div></td>
+                    <td class="yr-skills"><div class="yr-clamp" title="<?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?>"><?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?></div></td>
+                    <td class="yr-skills"><div class="yr-clamp" title="<?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?>"><?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?></div></td>
                     <?php
                       // Blank or "Not set" shows a gray "Not set" pill.
                       $catValue = trim((string) ($r['category'] ?? ''));
@@ -529,15 +578,30 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
           </div>
 
           <?php if ($totalPages > 1): ?>
+            <p style="text-align:center; font-size:0.78rem; color:var(--ink-500); margin:0.9rem 0 0.4rem;">
+              Showing <?= ($page - 1) * $perPage + 1 ?>–<?= min($totalFound, $page * $perPage) ?> of <?= (int) $totalFound ?> &middot; page <?= (int) $page ?> of <?= (int) $totalPages ?>
+            </p>
             <div class="yr-pagination">
               <div class="yr-pagination-pill">
+                <a
+                  class="yr-page-link yr-page-arrow<?= $page <= 1 ? ' is-disabled' : '' ?>"
+                  href="<?= $page <= 1 ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => 1]) ?>"
+                  aria-label="First page"
+                  title="First page"
+                  <?= $page <= 1 ? 'aria-disabled="true" tabindex="-1"' : '' ?>
+                >«</a>
                 <a
                   class="yr-page-link yr-page-arrow<?= $page <= 1 ? ' is-disabled' : '' ?>"
                   href="<?= $page <= 1 ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => $page - 1]) ?>"
                   aria-label="Previous page"
                   <?= $page <= 1 ? 'aria-disabled="true" tabindex="-1"' : '' ?>
                 >‹</a>
-                <?php for ($p = 1; $p <= $totalPages; $p++): ?>
+                <?php
+                  // Only 5 page numbers at a time (1-5, then 6-10 ...); use the arrows to move on.
+                  $windowStart = (int) (floor(($page - 1) / 5) * 5) + 1;
+                  $windowEnd = min($totalPages, $windowStart + 4);
+                ?>
+                <?php for ($p = $windowStart; $p <= $windowEnd; $p++): ?>
                   <a class="yr-page-link <?= $p === $page ? 'is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs(['page' => $p]) ?>"><?= $p ?></a>
                 <?php endfor; ?>
                 <a
@@ -546,6 +610,13 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                   aria-label="Next page"
                   <?= $page >= $totalPages ? 'aria-disabled="true" tabindex="-1"' : '' ?>
                 >›</a>
+                <a
+                  class="yr-page-link yr-page-arrow<?= $page >= $totalPages ? ' is-disabled' : '' ?>"
+                  href="<?= $page >= $totalPages ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => $totalPages]) ?>"
+                  aria-label="Last page"
+                  title="Last page"
+                  <?= $page >= $totalPages ? 'aria-disabled="true" tabindex="-1"' : '' ?>
+                >»</a>
               </div>
             </div>
           <?php endif; ?>

@@ -29,9 +29,9 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
  *   Barangay | Mobile Number | Employment Status
  *
  * DEFAULTS: if neither ISY nor OSY is ticked (and there is no Category
- * column value), Classification is saved as "Not set". If the Employment
- * Status cell is blank, it is saved as "Not set". Ticking BOTH ISY and
- * OSY is still treated as a mistake and the row is skipped.
+ * column value), Classification is saved as "Not set". Ticking BOTH, or an
+ * unrecognised Category value, is also saved as "Not set" (the row is NOT
+ * skipped). If the Employment Status cell is blank, it is saved as "Not set".
  *
  * NOTE: Importing only saves youth records. It does NOT create login
  * accounts (no @youth.mswdo.local emails). Accounts are created
@@ -344,10 +344,14 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
         $category = 'ISY';
     } elseif ($osyMarked && !$isyMarked) {
         $category = 'OSY';
-    } elseif (!$isyMarked && !$osyMarked) {
-        $category = 'Not set';
     } else {
-        $category = '';   // both ticked: rejected below
+        // Neither ticked, or both ticked (can't tell which): "Not set".
+        $category = 'Not set';
+    }
+    // A Category value that isn't ISY / OSY / Graduated / Not set also becomes "Not set"
+    // instead of skipping the row.
+    if (!in_array($category, ['ISY', 'OSY', 'Graduated', 'Not set'], true)) {
+        $category = 'Not set';
     }
 
     // Employment: a blank cell (or no such column) = "Not set".
@@ -382,10 +386,6 @@ while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
         $reason = 'age must be 15-30 (got "' . $ageRaw . '")';
     } elseif (!in_array($sex, ['Male', 'Female'], true)) {
         $reason = 'gender must be M or F (got "' . $sexRaw . '")';
-    } elseif ($categoryRaw === '' && $isyMarked && $osyMarked) {
-        $reason = 'both ISY and OSY are ticked -- tick only one (or leave both empty for "Not set")';
-    } elseif (!in_array($category, ['ISY', 'OSY', 'Graduated', 'Not set'], true)) {
-        $reason = 'category must be ISY, OSY, Graduated or Not set (got "' . $categoryRaw . '")';
     } elseif (!in_array($employmentStatus, ['Employed', 'Unemployed', 'Not set'], true)) {
         $reason = 'employment status must be Employed, Unemployed or Not set (got "' . $employmentRaw . '")';
     }

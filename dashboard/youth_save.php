@@ -71,6 +71,7 @@ $sex = (string) ($_POST['sex'] ?? '');
 $ageRaw = trim((string) ($_POST['age'] ?? ''));
 $age = (int) $ageRaw;
 $barangay = trim((string) ($_POST['barangay'] ?? ''));
+$address = trim((string) ($_POST['address'] ?? ''));
 $religion = trim((string) ($_POST['religion'] ?? ''));
 $civilStatus = (string) ($_POST['civil_status'] ?? '');
 $dateOfBirth = trim((string) ($_POST['date_of_birth'] ?? ''));
@@ -155,6 +156,7 @@ $payload = [
     'sex' => $sex,
     'age' => $age,
     'barangay' => $barangay !== '' ? $barangay : null,
+    'address' => $address !== '' ? $address : null,
     'religion' => $religion !== '' ? $religion : null,
     'civil_status' => $civilStatus !== '' ? $civilStatus : null,
     'date_of_birth' => $dateOfBirth !== '' ? $dateOfBirth : null,

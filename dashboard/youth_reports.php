@@ -105,6 +105,41 @@ function rpt_last_name(string $fullName): string
 }
 
 /**
+ * Reads EVERY row of a table, not just the first 1,000 (the most Supabase
+ * returns per request). Keyset paging on the primary key: each request is a
+ * cheap index scan, so it stays fast and never times out however many
+ * records there are.
+ *
+ * @return array{ok: bool, rows: array, error: ?string}
+ */
+function rpt_select_all(string $accessToken, string $table, string $columns): array
+{
+    $rows = [];
+    $lastId = null;
+    for ($round = 0; $round < 2000; $round++) {
+        $query = 'select=id,' . $columns . '&order=id.asc&limit=500';
+        if ($lastId !== null) {
+            $query .= '&id=gt.' . urlencode($lastId);
+        }
+        $res = supabase_select($accessToken, $table, $query);
+        if (!($res['ok'] ?? false)) {
+            // Keep what was read so far, and report the error.
+            return ['ok' => false, 'rows' => $rows, 'error' => $res['error'] ?? 'Could not load the records.'];
+        }
+        $chunk = $res['rows'] ?? [];
+        if (empty($chunk)) {
+            break;
+        }
+        $rows = array_merge($rows, $chunk);
+        $lastId = (string) end($chunk)['id'];
+        if (count($chunk) < 500) {
+            break;
+        }
+    }
+    return ['ok' => true, 'rows' => $rows, 'error' => null];
+}
+
+/**
  * ---- Download helpers (CSV and Word) ----
  * No Composer packages or PHP extensions needed. CSV is plain text; the
  * "Word" file is an HTML document saved with a .doc extension, which
@@ -442,6 +477,9 @@ function pdf_table_response(
     exit;
 }
 
+// Reading all records takes a few requests; don't let PHP's default time limit cut it short.
+@set_time_limit(120);
+
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userName = $_SESSION['user']['full_name'] ?? $_SESSION['user']['name'] ?? 'Staff';
 
@@ -449,12 +487,9 @@ $connectionError = null;
 
 // ---- One lean query for every aggregate number on this page. Keeping
 // a single source of truth here means the KPI cards, the per-barangay
-// tables, and every chart can never quietly disagree with each other. ----
-$recordsResult = supabase_select(
-    $accessToken,
-    'youth_records',
-    'select=barangay,sex,category,employment_status'
-);
+// tables, and every chart can never quietly disagree with each other.
+// Read in chunks (see rpt_select_all()) so it isn't cut off at 1,000 rows. ----
+$recordsResult = rpt_select_all($accessToken, 'youth_records', 'barangay,sex,category,employment_status');
 $records = $recordsResult['rows'];
 if (!$recordsResult['ok']) {
     $connectionError = $recordsResult['error'];
@@ -541,10 +576,10 @@ if ($needsBarangayFilter) {
 
 $detailRecords = [];
 if ($needsBarangayFilter) {
-    $detailResult = supabase_select(
+    $detailResult = rpt_select_all(
         $accessToken,
         'youth_records',
-        'select=full_name,sex,age,barangay,address,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category'
+        'full_name,sex,age,barangay,address,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category'
     );
     $detailRecords = $detailResult['rows'];
     if (!$detailResult['ok'] && $connectionError === null) {
