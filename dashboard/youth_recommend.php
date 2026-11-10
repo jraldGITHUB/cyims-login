@@ -1750,7 +1750,7 @@ $analysisIsStale = ($newYouthCount !== null && $newYouthCount > 0) || ($analysis
 
 $activeNav = 'recommend';
 $subtitle = $recommendations !== null ? 'Most recommended youth-program matches, across all data' : 'AI-powered matching to connect youth with the right training and livelihood programs';
-dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_recommend.css']);
+dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_recommend.css']);
 ?>
 
 <style>

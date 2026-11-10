@@ -20,7 +20,7 @@ declare(strict_types=1);
  * @param string $pageTitle Big topbar heading, e.g. "Dashboard" or "Youth Records"
  * @param string $pageSubtitle Small text under the heading (optional)
  * @param array<string> $extraStylesheets Extra CSS paths this page needs, relative to BASE_URL,
- *                                         e.g. ['/dashboard/youth_records.css']
+ *                                       
  */
 function dashboard_header(string $activeNav, string $pageTitle, string $pageSubtitle = '', array $extraStylesheets = []): void
 {
@@ -40,7 +40,7 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/dashboard.css">
+<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/dashboard.css">
 <?php foreach ($extraStylesheets as $sheet): ?>
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL . $sheet) ?>">
 <?php endforeach; ?>

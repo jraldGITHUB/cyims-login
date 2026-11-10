@@ -305,7 +305,7 @@ $renderInviteCell = static function (string $youthId, string $anchor = '') use (
 };
 
 $activeNav = 'training_programs';
-dashboard_header('training_programs', 'Manage Participants', $program['name'], ['/dashboard/training_programs.css', '/dashboard/training_participants.css']);
+dashboard_header('training_programs', 'Manage Participants', $program['name'], ['/assets/css/training_programs.css', '/assets/css/training_participants.css']);
 ?>
 
 <a class="yr-btn yr-btn-outline" style="margin-bottom:1.25rem;" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php">&larr; Back to Training Programs</a>

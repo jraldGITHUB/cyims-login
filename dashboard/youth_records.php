@@ -370,7 +370,7 @@ function qs(array $overrides = []): string
 
 $activeNav = 'youth_records';
 $recordsSubtitle = (int) $totalFound . ' record' . ($totalFound === 1 ? '' : 's') . ' found';
-dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboard/youth_records.css']);
+dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/css/youth_records.css']);
 ?>
 
       <?php if ($connectionError): ?>

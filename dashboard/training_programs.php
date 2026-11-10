@@ -157,7 +157,7 @@ function qs(array $overrides = []): string
 }
 
 $activeNav = 'training_programs';
-dashboard_header('training_programs', 'Training Programs', (int) count($filtered) . ' program' . (count($filtered) === 1 ? '' : 's'), ['/dashboard/training_programs.css']);
+dashboard_header('training_programs', 'Training Programs', (int) count($filtered) . ' program' . (count($filtered) === 1 ? '' : 's'), ['/assets/css/training_programs.css']);
 ?>
 
 <?php if ($connectionError): ?>
