@@ -25,11 +25,6 @@ if (!$authResult['ok']) {
     $loadError = $authResult['error'];
 }
 
-$profilesResult = accounts_list_profiles();
-if (!$profilesResult['ok'] && $loadError === null) {
-    $loadError = $profilesResult['error'];
-}
-
 // Youth records still waiting for a login (only needed on the Youth tab).
 $unlinkedYouth = [];
 if ($tab === 'youth') {
@@ -40,34 +35,32 @@ if ($tab === 'youth') {
     }
 }
 
-// Staff = profiles rows, enriched with the login email / last sign-in.
-$staff = [];
-$staffIds = [];
-foreach ($profilesResult['rows'] as $p) {
-    $id = (string) ($p['id'] ?? '');
-    $staffIds[$id] = true;
-    $au = $authUsers[$id] ?? [];
-    $staff[] = [
-        'id' => $id,
-        'name' => (string) ($p['full_name'] ?? ''),
-        'email' => (string) ($au['email'] ?? '—'),
-        'role' => (string) ($p['role'] ?? 'focal_person'),
-        'status' => (string) ($p['status'] ?? 'active'),
-        'last' => $au['last_sign_in_at'] ?? null,
-    ];
-}
+// Staff = Auth users whose app_metadata role is head / focal_person.
+$staff = accounts_staff_from_auth($authUsers);
+$staffIds = array_fill_keys(array_column($staff, 'id'), true);
 
 // Youth = auth users whose metadata role is "youth".
 $youth = [];
+$emailFixBudget = 40;   // max accounts repaired per page load
 foreach ($authUsers as $id => $au) {
     $meta = $au['user_metadata'] ?? $au['raw_user_meta_data'] ?? [];
     if (($meta['role'] ?? '') !== 'youth' || isset($staffIds[$id])) {
         continue;
     }
+    // Self-repair: a youth account created while the system was phone-only has no
+    // hidden login email and cannot sign in. Opening the Youth tab gives each such
+    // account its login key (accounts that already have one are never touched).
+    if ($tab === 'youth' && empty($au['email']) && $emailFixBudget > 0) {
+        $fixMobile = (string) ($meta['mobile_number'] ?? preg_replace('/^\+?63/', '0', (string) ($au['phone'] ?? '')));
+        if (preg_match('/^09\d{9}$/', $fixMobile) === 1) {
+            $emailFixBudget--;
+            supabase_admin_update_user((string) $id, ['email' => youth_synthetic_email($fixMobile), 'email_confirm' => true]);
+        }
+    }
     $youth[] = [
         'id' => (string) $id,
         'name' => (string) ($meta['full_name'] ?? $meta['name'] ?? '—'),
-        'mobile' => (string) ($meta['mobile_number'] ?? preg_replace('/@.*/', '', (string) ($au['email'] ?? ''))),
+        'mobile' => (string) ($meta['mobile_number'] ?? preg_replace('/^\+63/', '0', (string) ($au['phone'] ?? ''))),
         'disabled' => accounts_is_banned($au),
         'last' => $au['last_sign_in_at'] ?? null,
         'first_login' => !empty($meta['is_first_login']),
@@ -329,7 +322,7 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
           <input type="hidden" name="full_name" id="delete-name">
           <h2>Delete staff account</h2>
           <p id="delete-who" class="acc-who"></p>
-          <p>This removes their login and profile permanently. To keep the record but block access, set the account to Inactive instead.</p>
+          <p>This removes their login permanently. To keep the record but block access, set the account to Inactive instead.</p>
           <div class="acc-dialog-actions">
             <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
             <button class="acc-btn acc-btn-danger" type="submit">Delete account</button>

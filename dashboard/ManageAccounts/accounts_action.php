@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../config/app.php';
 require_once __DIR__ . '/../../includes/session_guard.php';
+require_once __DIR__ . '/../../includes/supabase_client.php';
 require_once __DIR__ . '/../../includes/accounts_helpers.php';
 
 require_role(['head']);
@@ -39,6 +40,13 @@ $password = (string) ($_POST['password'] ?? '');
 $uuidOk = static fn (string $v): bool => preg_match('/^[0-9a-f-]{36}$/i', $v) === 1;
 $roleOk = in_array($role, ['head', 'focal_person'], true);
 $statusOk = in_array($status, ['active', 'inactive'], true);
+
+// Youth passwords typed as a plain last name are normalized
+// (lowercase, accents removed, padded to 6) so they match what the
+// youth login accepts. Anything with digits/symbols is left as typed.
+if (in_array($action, ['youth_create', 'youth_reset_password'], true)) {
+    $password = youth_normalize_default_password($password);
+}
 
 switch ($action) {
     case 'staff_create':
@@ -88,7 +96,12 @@ switch ($action) {
             accounts_back($tab, 'error', 'Could not reset password: ' . $r['error']);
         }
         accounts_log_activity($accessToken, 'Reset password for ' . ($fullName !== '' ? $fullName : 'an account'), 'gold');
-        accounts_back($tab, 'ok', 'Password reset for ' . ($fullName !== '' ? $fullName : 'the account') . '.');
+        accounts_back(
+            $tab,
+            'ok',
+            'Password reset for ' . ($fullName !== '' ? $fullName : 'the account') . '.'
+                . ($tab === 'youth' ? ' New password: "' . $password . '".' : '')
+        );
 
     case 'staff_delete':
         if (!$uuidOk($userId)) {
@@ -118,13 +131,14 @@ switch ($action) {
             accounts_back('youth', 'error', 'Could not create youth login: ' . $r['error']);
         }
         accounts_log_activity($accessToken, 'Created youth login for ' . $r['name'], 'green');
-        accounts_back('youth', 'ok', $r['name'] . ' can now sign in with ' . $mobile . '.');
+        accounts_back('youth', 'ok', $r['name'] . ' can now sign in with ' . $mobile . ' and password "' . $password . '".');
 
     case 'youth_bulk_create':
         // Creates a login for every youth record that has NO login yet, using the
         // same convention as the Add Youth form:
         //   username = the mobile number   (youth sign in with it)
-        //   starting password = the LAST NAME (they are asked to change it at first sign-in)
+        //   starting password = the LAST NAME, lowercase, padded with 0s to 6
+        //   characters (e.g. cruz -> cruz00). They are asked to change it at first sign-in.
         // A record is only used when it has BOTH a valid mobile number (09XXXXXXXXX)
         // and a name with a last name. Others are skipped and counted in the message.
         // Runs in batches so a big list can't time out; click again to continue.
@@ -166,8 +180,9 @@ switch ($action) {
                     continue;
                 }
                 $cleanName = trim((string) preg_replace('/\s+/', ' ', (string) ($row['full_name'] ?? '')));
+                // Needs at least two words, or a "Last, First" comma form.
                 $nameParts = $cleanName === '' ? [] : explode(' ', $cleanName);
-                if (count($nameParts) < 2) {
+                if (count($nameParts) < 2 && !str_contains($cleanName, ',')) {
                     $noLastName++;
                     continue;
                 }
@@ -177,12 +192,11 @@ switch ($action) {
                 }
                 $seenMobiles[$mobileDigits] = true;
                 $titleName = mb_convert_case($cleanName, MB_CASE_TITLE, 'UTF-8');
-                $titleParts = explode(' ', $titleName);
                 $eligible[] = [
                     'id' => (string) $row['id'],
                     'name' => $titleName,
                     'mobile' => $mobileDigits,
-                    'password' => (string) end($titleParts),
+                    'password' => youth_default_password($titleName),
                 ];
             }
             $lastSeenId = (string) end($rows)['id'];
@@ -259,6 +273,112 @@ switch ($action) {
             accounts_log_activity($accessToken, 'Bulk-created ' . $created . ' youth login' . ($created === 1 ? '' : 's'), 'green');
         }
         accounts_back('youth', $created > 0 || $failed === 0 ? 'ok' : 'error', implode(' ', $parts));
+
+    case 'youth_bulk_reset_passwords':
+        // Sets every youth login's password to their LAST NAME (lowercase, padded
+        // to 6 chars, e.g. Tabasa -> tabasa, Cruz -> cruz00)
+        // and re-arms the first-login "change your password" prompt.
+        // By default it skips youth who already signed in and changed their own
+        // password, so nobody's chosen password gets overwritten.
+        // Runs in batches; progress is kept in the session so each click continues
+        // where the last one stopped.
+        @set_time_limit(0);
+        $resetBatchLimit = 40;
+        $includeChanged = ($_POST['include_changed'] ?? '') === '1';
+
+        $doneIds = is_array($_SESSION['bulk_reset_done'] ?? null) ? $_SESSION['bulk_reset_done'] : [];
+
+        $authRes = accounts_list_auth_users();
+        if (!$authRes['ok']) {
+            accounts_back('youth', 'error', 'Could not load the youth logins: ' . $authRes['error']);
+        }
+
+        $targets = [];
+        $skippedChanged = 0;
+        $skippedNoName = 0;
+        foreach ($authRes['users'] as $uid => $au) {
+            $meta = $au['user_metadata'] ?? $au['raw_user_meta_data'] ?? [];
+            if (($meta['role'] ?? '') !== 'youth') {
+                continue;
+            }
+            if (isset($doneIds[(string) $uid])) {
+                continue;
+            }
+            $nm = trim((string) ($meta['full_name'] ?? $meta['name'] ?? ''));
+            if ($nm === '') {
+                $skippedNoName++;
+                continue;
+            }
+            $neverSignedIn = empty($au['last_sign_in_at']);
+            $stillDefault = !empty($meta['is_first_login']);
+            if (!$includeChanged && !$neverSignedIn && !$stillDefault) {
+                $skippedChanged++;
+                continue;
+            }
+            $targets[] = ['id' => (string) $uid, 'name' => $nm, 'password' => youth_default_password($nm)];
+        }
+
+        $resetOk = 0;
+        $resetFail = 0;
+        $resetFailSamples = [];
+        $resetSamples = [];
+        $handled = 0;
+        foreach ($targets as $t) {
+            if ($handled >= $resetBatchLimit) {
+                break;
+            }
+            $handled++;
+            $doneIds[$t['id']] = true; // also on failure, so a bad row can't loop forever
+
+            $u = supabase_admin_update_user($t['id'], [
+                'password' => $t['password'],
+                'user_metadata' => ['is_first_login' => true],
+            ]);
+            if (!$u['ok']) {
+                $resetFail++;
+                if (count($resetFailSamples) < 3) {
+                    $resetFailSamples[] = $t['name'] . ': ' . (string) ($u['error'] ?? 'unknown error');
+                }
+                continue;
+            }
+            $resetOk++;
+            if (count($resetSamples) < 4) {
+                $resetSamples[] = $t['name'] . ' → ' . $t['password'];
+            }
+        }
+
+        $resetRemaining = max(0, count($targets) - $handled);
+        if ($resetRemaining === 0) {
+            unset($_SESSION['bulk_reset_done']);
+        } else {
+            $_SESSION['bulk_reset_done'] = $doneIds;
+        }
+
+        $parts = [$resetOk . ' password' . ($resetOk === 1 ? '' : 's') . ' reset to the last name.'];
+        if (!empty($resetSamples)) {
+            $parts[] = 'Examples: ' . implode('; ', $resetSamples) . '.';
+        }
+        if ($resetRemaining > 0) {
+            $parts[] = $resetRemaining . ' more are waiting — click "Reset all passwords to last name" again to continue.';
+        }
+        if ($resetFail > 0) {
+            $parts[] = $resetFail . ' failed (' . implode('; ', $resetFailSamples) . ').';
+        }
+        $skipBits = [];
+        if ($skippedChanged > 0) {
+            $skipBits[] = $skippedChanged . ' who already changed their own password';
+        }
+        if ($skippedNoName > 0) {
+            $skipBits[] = $skippedNoName . ' with no name';
+        }
+        if (!empty($skipBits)) {
+            $parts[] = 'Skipped: ' . implode(', ', $skipBits) . '.';
+        }
+
+        if ($resetOk > 0) {
+            accounts_log_activity($accessToken, 'Bulk-reset ' . $resetOk . ' youth password' . ($resetOk === 1 ? '' : 's') . ' to last name', 'gold');
+        }
+        accounts_back('youth', $resetOk > 0 || $resetFail === 0 ? 'ok' : 'error', implode(' ', $parts));
 
     case 'youth_toggle':
         if (!$uuidOk($userId)) {

@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/accounts_helpers.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 require_role(['head']);
@@ -38,20 +39,19 @@ $ageBrackets = [
     '25-30' => $stats['age_25_30'],
 ];
 
-$staffResult = supabase_select(
-    $accessToken,
-    'profiles',
-    'select=full_name,role,status&order=full_name.asc&limit=10'
-);
+// Staff list comes from Supabase Auth (role + name live in the account itself).
+// Reading every account needs the service role key, which is safe here because
+// this page is head-only (require_role above).
+$authResult = accounts_list_auth_users();
 $staff = array_map(static function (array $row): array {
     return [
-        'name' => $row['full_name'] ?? '',
-        'role' => ($row['role'] ?? '') === 'head' ? 'MSWDO Head' : 'Focal Person',
-        'status' => ucfirst((string) ($row['status'] ?? 'active')),
+        'name' => $row['name'],
+        'role' => $row['role'] === 'head' ? 'MSWDO Head' : 'Focal Person',
+        'status' => ucfirst($row['status']),
     ];
-}, $staffResult['rows']);
-if (!$staffResult['ok'] && $connectionError === null) {
-    $connectionError = $staffResult['error'];
+}, array_slice(accounts_staff_from_auth($authResult['users']), 0, 10));
+if (!$authResult['ok'] && $connectionError === null) {
+    $connectionError = $authResult['error'];
 }
 
 $activityResult = supabase_select(

@@ -35,7 +35,7 @@ function require_role(array $allowedRoles): void
         session_destroy();
         redirect_to_login('Your session timed out. Please sign in again.');
     }
-
+    
     if (!in_array($_SESSION['user']['role'], $allowedRoles, true)) {
         http_response_code(403);
         echo 'You do not have access to this page.';

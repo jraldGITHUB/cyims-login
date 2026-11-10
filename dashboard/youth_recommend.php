@@ -27,26 +27,21 @@ if (empty($_SESSION['csrf_token'])) {
 $csrfToken = $_SESSION['csrf_token'];
 
 // One-time messages: results of "Invite top N" / "Invite selected"
-// (training_invitation_bulk.php).
+// (training_invitation_bulk.php) and of the waitlist buttons
+// (training_waitlist_action.php).
 $flashSuccess = $_SESSION['flash_success'] ?? null;
 $flashError = $_SESSION['flash_error'] ?? null;
 unset($_SESSION['flash_success'], $_SESSION['flash_error']);
 
 // "View Details" on a Recommended Programs row does NOT call Gemini.
-// It just filters the results of the latest "Analyze Recommended
-// Programs" run (fresh this request, or the last saved one from
-// History) down to that one program, so it's instant. It now renders as
-// an inline dropdown right under each row (see filter_recommendations_for_program()
-// and the per-row panel markup below) instead of navigating anywhere, so
-// there's no GET param or session mode for it anymore -- every row's
-// panel is simply pre-rendered, hidden, and toggled client-side exactly
-// like the "History" dropdown already was.
+// It just filters the results of the latest "Find Best Matches" run (fresh
+// this request, or the last saved one from History) down to that one
+// program, so it's instant. It renders as an inline dropdown right under
+// each row (see filter_recommendations_for_program() and the per-row panel
+// markup below), so every row's panel is simply pre-rendered, hidden, and
+// toggled client-side exactly like the "History" dropdown.
 //
 // ---- Which results section is currently "active" ----
-// "Analyze Recommended Programs" is the only action left that swaps in a
-// whole new section below the always-visible "Recommended Programs"
-// list. This only changes WHICH extra section is displayed; it doesn't
-// touch what data is loaded, computed, matched, or verified.
 if ($runAnalysis || isset($_GET['history_run'])) {
     $_SESSION['rec_active_mode'] = 'analysis';
 }
@@ -157,12 +152,12 @@ function gemini_generate(string $prompt): array
 
     // All attempts failed -- explain it in plain English.
     if ($lastStatus === 429) {
-        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s rate limit was hit on ' . GEMINI_MODEL . '. Wait a minute and click Analyze again.'];
+        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s rate limit was hit on ' . GEMINI_MODEL . '. Wait a minute and click Find Best Matches again.'];
     }
     if (in_array($lastStatus, [500, 502, 503, 504], true)) {
         return ['ok' => false, 'text' => '', 'error' => 'Google\'s ' . GEMINI_MODEL . ' is overloaded right now (HTTP ' . $lastStatus . ': '
             . ($lastMessage !== '' ? $lastMessage : 'no details given')
-            . '). The system retried 3 times. This is on Google\'s side and usually clears within a few minutes -- wait a moment and click Analyze Recommended Programs again.'];
+            . '). The system retried 3 times. This is on Google\'s side and usually clears within a few minutes -- wait a moment and click Find Best Matches again.'];
     }
     if ($lastMessage !== '') {
         return ['ok' => false, 'text' => '', 'error' => $lastMessage . ' (model: ' . GEMINI_MODEL . ')'];
@@ -185,6 +180,9 @@ const REC_MIN_MATCH_PERCENT = 15;
 
 /** Seconds one request may spend on the AI (kept under typical 60s web-server timeouts). */
 const REC_AI_TIME_BUDGET = 45;
+
+/** An analysis older than this many days gets the "days old" notice. */
+const REC_STALE_AFTER_DAYS = 7;
 
 /**
  * FUNCTION SUMMARY: Turns a youth's "skills" and "interests" text into a clean
@@ -378,7 +376,7 @@ function analyze_pair_batch(array $batch): array
         return [
             'ok' => false,
             'verdicts' => $verdicts,
-            'error' => $lastError ?? 'Gemini did not return a verdict for every candidate. Please click Analyze again.',
+            'error' => $lastError ?? 'Gemini did not return a verdict for every candidate. Please click Find Best Matches again.',
         ];
     }
     return ['ok' => true, 'verdicts' => $verdicts, 'error' => null];
@@ -470,9 +468,8 @@ function keyword_overlap_from_words(array $programWords, string $combinedText): 
  * Free, instant, deterministic keyword-overlap score between a program
  * name and a block of youth text (skills + interests). This is what
  * powers the "Recommended Programs" demand list AND the sort hint for
- * the "Analyze Recommended Programs" AI call (which judgments to ask
- * about first). Returns a plain integer count of overlapping meaningful
- * words.
+ * the AI call (which judgments to ask about first). Returns a plain
+ * integer count of overlapping meaningful words.
  *
  * Kept as-is for any single-shot callers; the hot loops below call
  * program_keywords() + keyword_overlap_from_words() directly instead so
@@ -514,9 +511,8 @@ function age_bucket(int $age): string
  * only by the free, instant "Recommended Programs" demand list (and its
  * supporting age chart) below. This is entirely additive, standalone
  * logic: it never touches $youthList itself or the Gemini prompt in the
- * "Analyze Recommended Programs" AI-verified pipeline -- that pipeline
- * keeps matching against the full, unfiltered youth population exactly
- * as before, since it must not change.
+ * AI-verified pipeline -- that pipeline keeps matching against the full,
+ * unfiltered youth population exactly as before, since it must not change.
  */
 function apply_demand_filters(array $youthList, array $filters): array
 {
@@ -789,7 +785,7 @@ if (isset($_SESSION['rec_flash_error'])) {
 }
 
 // ---- Load everything needed for both the analytics panel and the AI matcher ----
-// These 6 reads are all independent of each other (none depends on
+// These 7 reads are all independent of each other (none depends on
 // another's result), so instead of waiting for each HTTP round trip to
 // finish before starting the next one, fire them all at once and wait
 // for the slowest -- same tables, same columns, same filters, same
@@ -799,13 +795,17 @@ if (isset($_SESSION['rec_flash_error'])) {
 // training_invitations (pending only) lets each candidate card show
 // "Invitation pending" instead of an Invite button that would just bounce
 // off the one-pending-invite-per-youth rule.
-[$youthListRaw, $programsListRaw, $historyRaw, $statsRaw, $invRaw, $enrollRaw] = supabase_request_multi([
-    ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id&order=full_name.asc,id.asc&limit=1000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+//
+// training_waitlist is optional: if the table does not exist yet, that read
+// simply fails and the waitlist buttons stay hidden (see $waitlistAvailable).
+[$youthListRaw, $programsListRaw, $historyRaw, $statsRaw, $invRaw, $enrollRaw, $waitRaw] = supabase_request_multi([
+    ['method' => 'GET', 'path' => '/rest/v1/youth_records?select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id,mobile_number&order=full_name.asc,id.asc&limit=1000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/training_programs?select=id,name,status,slots,start_date&order=name.asc', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/youth_training_history?select=youth_id,completed_programs,dropped_programs,ongoing_programs', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'POST', 'path' => '/rest/v1/rpc/get_dashboard_stats', 'headers' => ['Authorization: Bearer ' . $accessToken], 'body' => []],
     ['method' => 'GET', 'path' => '/rest/v1/training_invitations?select=program_id,youth_id,status,created_at&order=created_at.desc&limit=5000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
     ['method' => 'GET', 'path' => '/rest/v1/training_enrollments?select=program_id,youth_id,status&limit=5000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
+    ['method' => 'GET', 'path' => '/rest/v1/training_waitlist?select=id,program_id,youth_id,created_at&order=created_at.asc&limit=5000', 'headers' => ['Authorization: Bearer ' . $accessToken]],
 ]);
 
 $youthListResult = supabase_select_shape($youthListRaw);
@@ -819,7 +819,7 @@ if ($youthListResult['ok'] && count($youthList) >= 1000) {
     for ($offset = 1000; $offset < 20000; $offset += 1000) {
         $more = supabase_select(
             $accessToken, 'youth_records',
-            'select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id&order=full_name.asc,id.asc&limit=1000&offset=' . $offset
+            'select=id,full_name,barangay,age,sex,category,employment_status,skills,interests,auth_user_id,mobile_number&order=full_name.asc,id.asc&limit=1000&offset=' . $offset
         );
         if (!($more['ok'] ?? false) || empty($more['rows'])) {
             break;
@@ -966,6 +966,37 @@ foreach ($enrollResult['rows'] ?? [] as $enrRow) {
     }
 }
 
+// ---- Waitlist, per program ----
+// Oldest first, so position #1 is who has waited longest. Anyone who has since
+// been invited (pending/accepted) or enrolled is no longer waiting: they are
+// left out here and their old waitlist row is deleted in the background.
+$waitResult = supabase_select_shape($waitRaw);
+$waitlistAvailable = $waitResult['ok'];
+$waitlistByProgram = [];      // programId => youthId => position (1-based)
+if ($waitlistAvailable) {
+    $waitPositions = [];
+    $staleWaitRowIds = [];
+    foreach ($waitResult['rows'] as $waitRow) {
+        $wPid = (string) ($waitRow['program_id'] ?? '');
+        $wYid = (string) ($waitRow['youth_id'] ?? '');
+        if ($wPid === '' || $wYid === '') {
+            continue;
+        }
+        $wState = (string) ($inviteStateByProgram[$wPid][$wYid] ?? '');
+        if (isset($enrolledByProgram[$wPid][$wYid]) || $wState === 'pending' || $wState === 'accepted') {
+            if (!empty($waitRow['id'])) {
+                $staleWaitRowIds[] = (string) $waitRow['id'];
+            }
+            continue;
+        }
+        $waitPositions[$wPid] = ($waitPositions[$wPid] ?? 0) + 1;
+        $waitlistByProgram[$wPid][$wYid] = $waitPositions[$wPid];
+    }
+    foreach (array_slice($staleWaitRowIds, 0, 25) as $staleId) {
+        supabase_delete($accessToken, 'training_waitlist', $staleId);
+    }
+}
+
 
 $historyResult = supabase_select_shape($historyRaw);
 
@@ -1097,7 +1128,7 @@ foreach ($programsForRanking as $p) {
 usort($programRanking, static fn($a, $b) => $b['qualified_count'] <=> $a['qualified_count']);
 
 // ---- AI-verified matching across ALL programs and ALL youth at once ----
-// One button ("Analyze Recommended Programs") runs a single AI-verified pass
+// One button ("Find Best Matches") runs a single AI-verified pass
 // over the whole dataset and returns the strongest youth-program matches
 // overall.
 //
@@ -1226,7 +1257,7 @@ if ($runAnalysis) {
         }
         if (!$cacheReadable || !$cacheWritable) {
             // One-time notice shown after the redirect below.
-            $_SESSION['flash_error'] = 'Analysis results are not being saved, so running Analyze again may give different matches. Run sql/recommendation_verdict_cache.sql in Supabase to fix this.';
+            $_SESSION['flash_error'] = 'Analysis results are not being saved, so running Find Best Matches again may give different matches. Run sql/recommendation_verdict_cache.sql in Supabase to fix this.';
         }
 
         // Out of time but still making progress: carry straight on in a fresh request
@@ -1239,7 +1270,7 @@ if ($runAnalysis) {
         if ($aiError !== null) {
             $connectionError = $aiError;
         } elseif ($unjudged > 0) {
-            $connectionError = 'Analysis could not finish because results are not being saved. Run sql/recommendation_verdict_cache.sql in Supabase, then click Analyze again.';
+            $connectionError = 'Analysis could not finish because results are not being saved. Run sql/recommendation_verdict_cache.sql in Supabase, then click Find Best Matches again.';
         } else {
             // ---- 4. Recommend every youth who has at least one skill with a verified genuine match ----
             $recommendations = [];
@@ -1513,7 +1544,7 @@ if ($recommendations !== null) {
 // ---- Refresh the demand ranking with AI-verified counts once analysis has run ----
 // $programRanking above is built with free, instant keyword overlap --
 // useful as a default/starting view, but on its own it never changes no
-// matter how many times "Analyze Recommended Programs" is run. Once real
+// matter how many times "Find Best Matches" is run. Once real
 // AI data exists for a program, replace that program's count with the
 // actual number of distinct youth Gemini found a genuine, verified
 // connection for.
@@ -1571,9 +1602,10 @@ $currentPage = isset($_GET['page']) ? max(1, min($totalPages, (int) $_GET['page'
 $pagedPrograms = array_slice($programRanking, ($currentPage - 1) * $perPage, $perPage);
 
 // Age-bracket buckets, for the "Recommended candidates by age" bar chart --
-// now shown inside the "Recommended Programs" panel itself, only once an
+// shown inside the "Recommended Programs" panel itself, only once an
 // analysis has actually been run (see the chart markup further down).
-$ageBucketLabels = ['15-17', '18-20', '21-24', '25-30', '31+'];
+// The 31+ bracket is not charted.
+$ageBucketLabels = ['15-17', '18-20', '21-24', '25-30'];
 $ageBuckets = array_fill_keys($ageBucketLabels, 0);
 if ($recommendations !== null) {
     // $recommendations has one row per youth-PROGRAM pair, so a youth who fits
@@ -1587,7 +1619,11 @@ if ($recommendations !== null) {
             continue;
         }
         $countedYouthIds[$yid] = true;
-        $ageBuckets[age_bucket((int) $rec['age'])]++;
+        $bucket = age_bucket((int) $rec['age']);
+        if (!isset($ageBuckets[$bucket])) {
+            continue;   // 31+ is not charted
+        }
+        $ageBuckets[$bucket]++;
     }
 }
 
@@ -1612,10 +1648,128 @@ if ($recommendations !== null && !empty($aiVerifiedByProgram)) {
     $programParticipantValues = array_values($participantCounts);
 }
 
+// ---- Last-analysis notice, "Youth without a match" list, barangay chart ----
+// All display-only aggregates on top of the already-built $recommendations;
+// nothing here changes matching, scoring, or verification.
+$newYouthCount = null;        // youth added after the shown analysis (null = could not be checked)
+$newerYouthIds = [];
+$analysisAgeDays = null;
+$missingYouth = [];
+$missingCounts = ['no_skills' => 0, 'added' => 0, 'no_match' => 0, 'in_program' => 0];
+$missingLabels = [
+    'no_skills' => 'No skills or interests',
+    'added' => 'Added after analysis',
+    'no_match' => 'No matching program',
+    'in_program' => 'Already in a program',
+];
+$barangayLabels = [];
+$barangayValues = [];
+
+if ($recommendations !== null) {
+    if ($recommendationsGeneratedAt !== null) {
+        $analysisAgeDays = (int) floor((time() - (int) $recommendationsGeneratedAt) / 86400);
+        // Best effort: if youth_records has no created_at column this just fails quietly
+        // and the "new youth" notice is left out.
+        $newerRes = supabase_select(
+            $accessToken, 'youth_records',
+            'select=id&created_at=gt.' . urlencode(gmdate('Y-m-d\TH:i:s\Z', (int) $recommendationsGeneratedAt)) . '&limit=1000'
+        );
+        if ($newerRes['ok'] ?? false) {
+            foreach ($newerRes['rows'] as $newerRow) {
+                $newerYouthIds[(string) $newerRow['id']] = true;
+            }
+            $newYouthCount = count($newerYouthIds);
+        }
+    }
+
+    // Youth in the (filtered) pool who appear under no program at all.
+    $recommendedIds = [];
+    foreach ($recommendations as $rec) {
+        $recommendedIds[(string) ($rec['youth_id'] ?? '')] = true;
+    }
+    $enrolledAnyProgram = [];
+    foreach ($enrolledByProgram as $enrSetAny) {
+        foreach ($enrSetAny as $enrYidAny => $_unused) {
+            $enrolledAnyProgram[(string) $enrYidAny] = true;
+        }
+    }
+    foreach ($filteredYouthList as $missY) {
+        $missId = (string) $missY['id'];
+        if (isset($recommendedIds[$missId])) {
+            continue;
+        }
+        if (isset($enrolledAnyProgram[$missId])) {
+            $missReason = 'in_program';
+        } elseif (isset($newerYouthIds[$missId])) {
+            $missReason = 'added';
+        } elseif (empty(skill_tokens($missY))) {
+            $missReason = 'no_skills';
+        } else {
+            $missReason = 'no_match';
+        }
+        $missingCounts[$missReason]++;
+        $missingYouth[] = [
+            'name' => (string) ($missY['full_name'] ?? ''),
+            'barangay' => (string) ($missY['barangay'] ?? ''),
+            'category' => (string) ($missY['category'] ?? ''),
+            'mobile' => (string) ($missY['mobile_number'] ?? ''),
+            'reason' => $missReason,
+        ];
+    }
+    $missingOrder = array_flip(array_keys($missingLabels));
+    usort($missingYouth, static function ($a, $b) use ($missingOrder) {
+        // Inline function: groups by reason (follow-up reasons first), then by name.
+        if ($a['reason'] !== $b['reason']) {
+            return $missingOrder[$a['reason']] <=> $missingOrder[$b['reason']];
+        }
+        return strcasecmp($a['name'], $b['name']);
+    });
+
+    // Distinct recommended youth per barangay (same filtered pool as the other charts), top 10.
+    $filteredIdSet = array_flip(array_map('strval', $filteredYouthIds));
+    $barangayCounts = [];
+    $barangaySeen = [];
+    foreach ($recommendations as $rec) {
+        $bYid = (string) ($rec['youth_id'] ?? '');
+        if ($bYid === '' || isset($barangaySeen[$bYid]) || !isset($filteredIdSet[$bYid])) {
+            continue;
+        }
+        $barangaySeen[$bYid] = true;
+        $bName = trim((string) ($rec['barangay'] ?? ''));
+        if ($bName === '' || $bName === '—') {
+            $bName = 'Unspecified';
+        }
+        $barangayCounts[$bName] = ($barangayCounts[$bName] ?? 0) + 1;
+    }
+    arsort($barangayCounts);
+    $barangayCounts = array_slice($barangayCounts, 0, 10, true);
+    $barangayLabels = array_map('strval', array_keys($barangayCounts));
+    $barangayValues = array_values($barangayCounts);
+}
+$analysisIsStale = ($newYouthCount !== null && $newYouthCount > 0) || ($analysisAgeDays !== null && $analysisAgeDays >= REC_STALE_AFTER_DAYS);
+
 $activeNav = 'recommend';
 $subtitle = $recommendations !== null ? 'Most recommended youth-program matches, across all data' : 'AI-powered matching to connect youth with the right training and livelihood programs';
 dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_recommend.css']);
 ?>
+
+<style>
+  .rec-stale-bar { display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem; margin:0 0 1rem; }
+  .rec-stale-chip { display:inline-block; padding:0.2rem 0.65rem; border-radius:999px; font-size:0.75rem; font-weight:600; border:1px solid #d7dde8; background:#f7f9fc; color:#3a4352; }
+  .rec-stale-chip.is-warn { background:#fdf3dc; border-color:#f0d9a0; color:#8a5a00; }
+  .rec-next-strip { display:flex; flex-wrap:wrap; align-items:center; gap:0.6rem; margin:0.7rem 0 0; padding:0.5rem 0.7rem; border:1px dashed #9db6e8; border-radius:10px; background:#f1f5fd; font-size:0.8rem; }
+  .rec-next-label { font-size:0.68rem; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:#0038a8; }
+  .rec-next-pct { font-weight:700; color:#0038a8; }
+  .rec-wait-actions { display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem; margin-top:0.6rem; }
+  .rec-wait-actions form { margin:0; }
+  .rec-missing-chips { display:flex; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.75rem; }
+  .rec-missing-chip { padding:0.25rem 0.7rem; border:1px solid #d7dde8; border-radius:999px; background:#fff; color:#3a4352; font-size:0.75rem; font-weight:600; cursor:pointer; }
+  .rec-missing-chip.is-active { background:#0038a8; border-color:#0038a8; color:#fff; }
+  .rec-missing-scroll { overflow-x:auto; }
+  .rec-missing-table { width:100%; border-collapse:collapse; font-size:0.82rem; }
+  .rec-missing-table th { text-align:left; padding:0.5rem 0.6rem; font-size:0.7rem; letter-spacing:0.04em; text-transform:uppercase; color:#5b6472; border-bottom:1px solid #e3e8ef; }
+  .rec-missing-table td { padding:0.5rem 0.6rem; border-bottom:1px solid #eef1f5; }
+</style>
 
 <!-- Loading overlay -->
 <div class="rec-loading-overlay" id="rec-loading-overlay">
@@ -1702,7 +1856,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
           <form method="get" class="rec-ai-trigger" style="margin:0;">
             <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
               <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><path d="M10 2l1.4 4.2L16 8l-4.6 1.8L10 14l-1.4-4.2L4 8l4.6-1.8z"/></svg>
-              Analyze Recommended Programs
+              Find Best Matches
             </button>
           </form>
           <button type="button" class="rec-history-btn-sm" data-toggle-panel="analysis-history-panel" aria-expanded="false">
@@ -1713,9 +1867,24 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
         </div>
       </div>
 
+      <?php if ($recommendations !== null && $recommendationsGeneratedAt !== null): ?>
+        <div class="rec-stale-bar">
+          <span class="rec-stale-chip">Last analyzed: <?= htmlspecialchars(ph_date('M j, Y · g:i A', (int) $recommendationsGeneratedAt)) ?></span>
+          <?php if ($newYouthCount !== null && $newYouthCount > 0): ?>
+            <span class="rec-stale-chip is-warn"><?= (int) $newYouthCount ?> new youth since</span>
+          <?php endif; ?>
+          <?php if ($analysisAgeDays !== null && $analysisAgeDays >= REC_STALE_AFTER_DAYS): ?>
+            <span class="rec-stale-chip is-warn"><?= (int) $analysisAgeDays ?> days old</span>
+          <?php endif; ?>
+          <?php if ($analysisIsStale): ?>
+            <span class="rec-stale-chip is-warn">Run Find Best Matches again</span>
+          <?php endif; ?>
+        </div>
+      <?php endif; ?>
+
       <div class="rec-history-panel" id="analysis-history-panel" hidden>
         <?php if (empty($historyRuns)): ?>
-          <p class="rec-history-empty">No saved analyses yet. Run <strong>Analyze Recommended Programs</strong> above to start building history.</p>
+          <p class="rec-history-empty">No saved analyses yet. Run <strong>Find Best Matches</strong> above to start building history.</p>
         <?php else: ?>
           <ul class="rec-history-list">
             <?php foreach ($historyRuns as $run): ?>
@@ -1766,18 +1935,29 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
             <?php endif; ?>
           </div>
         </div>
+        <div class="rec-charts-row" style="grid-template-columns:1fr;">
+          <div class="rec-chart-card">
+            <p class="panel-title" style="margin:0 0 0.4rem;">Candidates per barangay</p>
+            <?php if (empty($barangayLabels)): ?>
+              <div class="rec-chart-empty"><p>No candidates match your current filters.</p></div>
+            <?php else: ?>
+              <div class="rec-chart-wrap" style="position:relative; height:<?= max(180, count($barangayLabels) * 30 + 40) ?>px;"><canvas id="barangay-chart"></canvas></div>
+            <?php endif; ?>
+          </div>
+        </div>
         <script src="/dashboard/vendor/chart.umd.min.js"></script>
         <script>
-          // FUNCTION SUMMARY (chart setup): draws the "candidates by age" bar chart and the
-          // "participants per program" pie chart using Chart.js, or shows an error note
-          // if the Chart.js file failed to load.
+          // FUNCTION SUMMARY (chart setup): draws the "candidates by age" bar chart, the
+          // "participants per program" pie chart and the "candidates per barangay" bar chart
+          // using Chart.js, or shows an error note if the Chart.js file failed to load.
           (function () {
             var ageCtx = document.getElementById('age-distribution-chart');
             var programCtx = document.getElementById('program-participants-chart');
-            if (!ageCtx && !programCtx) { return; }
+            var barangayCtx = document.getElementById('barangay-chart');
+            if (!ageCtx && !programCtx && !barangayCtx) { return; }
             if (typeof window.Chart === 'undefined') {
               // Chart.js isn't available: replace each chart canvas with a red error message.
-              [ageCtx, programCtx].forEach(function (ctx) {
+              [ageCtx, programCtx, barangayCtx].forEach(function (ctx) {
                 if (!ctx) { return; }
                 var n = document.createElement('p');
                 n.textContent = 'Chart library failed to load. Check that /dashboard/vendor/chart.umd.min.js is deployed.';
@@ -1799,7 +1979,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                   labels: <?= json_encode($ageBucketLabels) ?>,
                   datasets: [{
                     label: 'Candidates',
-                    data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>, <?= (int) $ageBuckets['31+'] ?>],
+                    data: [<?= (int) $ageBuckets['15-17'] ?>, <?= (int) $ageBuckets['18-20'] ?>, <?= (int) $ageBuckets['21-24'] ?>, <?= (int) $ageBuckets['25-30'] ?>],
                     backgroundColor: barGradient,
                     hoverBackgroundColor: '#0038a8',
                     borderRadius: 6,
@@ -1864,6 +2044,41 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                 },
               });
             }
+
+            if (barangayCtx) {
+              new Chart(barangayCtx, {
+                type: 'bar',
+                data: {
+                  labels: <?= json_encode($barangayLabels) ?>,
+                  datasets: [{
+                    label: 'Candidates',
+                    data: <?= json_encode($barangayValues) ?>,
+                    backgroundColor: '#0038a8',
+                    hoverBackgroundColor: '#274b9c',
+                    borderRadius: 6,
+                    borderSkipped: false,
+                    maxBarThickness: 22,
+                  }],
+                },
+                options: {
+                  indexAxis: 'y',
+                  maintainAspectRatio: false,
+                  animation: { duration: 700, easing: 'easeOutQuart' },
+                  plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                      padding: 10, cornerRadius: 8, titleFont: { size: 12, weight: 'bold' }, bodyFont: { size: 12 },
+                      // Tooltip text for the barangay chart: "N candidate(s)".
+                      callbacks: { label: function (ctx) { return ctx.parsed.x + ' candidate' + (ctx.parsed.x === 1 ? '' : 's'); } },
+                    },
+                  },
+                  scales: {
+                    x: { beginAtZero: true, grid: { color: '#eef1f5', drawBorder: false }, ticks: { precision: 0, font: { size: 11 } } },
+                    y: { grid: { display: false, drawBorder: false }, ticks: { font: { size: 11 } } },
+                  },
+                },
+              });
+            }
           })();
         </script>
       <?php endif; ?>
@@ -1917,6 +2132,9 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               $rowDeclinedN = (int) ($rowCounts['declined'] ?? 0);
               $rowEnrolledN = count($rowEnrolledSet);
               $rowSlotsTotal = (int) $row['slots'];
+              // Waitlist for this program (youthId => position).
+              $rowWaitSet = $waitlistByProgram[$rowPid] ?? [];
+              $rowWaitN = count($rowWaitSet);
               // Free slots = total - enrolled - pending invitations (a pending
               // invitation holds a slot until the youth answers). null = the
               // program has no slot limit configured.
@@ -1945,6 +2163,11 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                       $cardHasAccount = isset($accountYouthIds[$cardYid]);
                       $cardActionable = !$cardEnrolled && !$cardPending;
                       $cardCanInvite = $isFocal && $rowCanEnroll && $cardHasAccount && $cardActionable;
+                      $cardWaitPos = $rowWaitSet[$cardYid] ?? null;
+                      // Can be added to the waitlist: program is full, candidate is still
+                      // actionable, hasn't declined, and isn't already waiting.
+                      $cardCanWait = $isFocal && $waitlistAvailable && $rowCanEnroll && $rowSlotsLeft === 0
+                          && $cardActionable && !$cardDeclined && $cardWaitPos === null;
                       if ($cardCanInvite) {
                           $rowInvitableCount++;
                           if (!$cardDeclined) {
@@ -1968,6 +2191,8 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                           'declined' => $cardDeclined,
                           'has_account' => $cardHasAccount,
                           'can_invite' => $cardCanInvite,
+                          'waitpos' => $cardWaitPos,
+                          'can_wait' => $cardCanWait,
                       ];
                   }
               }
@@ -1976,6 +2201,36 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
               $rowTopN = $rowSlotsLeft === null ? $rowTopEligible : min($rowSlotsLeft, $rowTopEligible);
               $rowExtraPanelId = 'rec-extra-panel-' . $rowPid;
               $rowBulkFormId = 'bulk-form-' . $rowPid;
+              $rowRedirectTo = (string) ($_SERVER['REQUEST_URI'] ?? '') . '#' . $rowDetailPanelId;
+
+              // ---- "Next in line": one-click refill of an open slot ----
+              // Shown when the program has a free slot and someone declined or is
+              // waiting. The longest-waiting waitlisted candidate comes first; if no
+              // one is waiting, the highest-ranked candidate who can still be invited.
+              $rowNextIdx = null;
+              $rowNextFromWait = false;
+              if ($isFocal && $rowCanEnroll && $rowSlotsLeft !== 0 && !empty($rowCards) && ($rowDeclinedN > 0 || $rowWaitN > 0)) {
+                  $rowCardByYouth = [];
+                  foreach ($rowCards as $ci => $cardItem) {
+                      $rowCardByYouth[(string) $cardItem['rec']['youth_id']] = $ci;
+                  }
+                  foreach ($rowWaitSet as $waitYid => $waitPos) {
+                      $wi = $rowCardByYouth[(string) $waitYid] ?? null;
+                      if ($wi !== null && $rowCards[$wi]['can_invite']) {
+                          $rowNextIdx = $wi;
+                          $rowNextFromWait = true;
+                          break;
+                      }
+                  }
+                  if ($rowNextIdx === null) {
+                      foreach ($rowCards as $ci => $cardItem) {
+                          if ($cardItem['can_invite'] && !$cardItem['declined']) {
+                              $rowNextIdx = $ci;
+                              break;
+                          }
+                      }
+                  }
+              }
             ?>
             <div class="rec-program-row">
               <span class="rec-program-rank"><?= $globalRank ?></span>
@@ -2004,11 +2259,11 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                     </div>
                     <span class="rec-slots-text">
                       <strong class="<?= $rowSlotsLeft === 0 ? 'is-full' : '' ?>"><?= $rowSlotsLeft === 0 ? 'Full' : (int) $rowSlotsLeft . ' slot' . ($rowSlotsLeft === 1 ? '' : 's') . ' left' ?></strong>
-                      of <?= $rowSlotsTotal ?> &middot; <?= $rowEnrolledN ?> enrolled &middot; <?= $rowPendingN ?> invited
+                      of <?= $rowSlotsTotal ?> &middot; <?= $rowEnrolledN ?> enrolled &middot; <?= $rowPendingN ?> invited<?php if ($rowWaitN > 0): ?> &middot; <?= $rowWaitN ?> waitlisted<?php endif; ?>
                     </span>
                   </div>
                 <?php else: ?>
-                  <div class="rec-slots"><span class="rec-slots-text">No slot limit set &middot; <?= $rowEnrolledN ?> enrolled &middot; <?= $rowPendingN ?> invited</span></div>
+                  <div class="rec-slots"><span class="rec-slots-text">No slot limit set &middot; <?= $rowEnrolledN ?> enrolled &middot; <?= $rowPendingN ?> invited<?php if ($rowWaitN > 0): ?> &middot; <?= $rowWaitN ?> waitlisted<?php endif; ?></span></div>
                 <?php endif; ?>
 
                 <div class="rec-invite-progress">
@@ -2023,6 +2278,20 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                     <?php endif; ?>
                   <?php endif; ?>
                 </div>
+
+                <?php if ($rowNextIdx !== null): ?>
+                  <?php $nextRec = $rowCards[$rowNextIdx]['rec']; ?>
+                  <form method="post" class="rec-next-strip" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_invitation_bulk.php">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                    <input type="hidden" name="program_id" value="<?= htmlspecialchars($rowPid) ?>">
+                    <input type="hidden" name="youth_ids[]" value="<?= htmlspecialchars((string) $nextRec['youth_id']) ?>">
+                    <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($rowRedirectTo) ?>">
+                    <span class="rec-next-label"><?= $rowNextFromWait ? 'Waitlist #' . (int) ($rowWaitSet[(string) $nextRec['youth_id']] ?? 0) : 'Next in line' ?></span>
+                    <strong><?= htmlspecialchars((string) $nextRec['label']) ?></strong>
+                    <span class="rec-next-pct"><?= (int) $nextRec['match_percent'] ?>%</span>
+                    <button type="submit" class="rec-bulk-btn rec-bulk-btn-solid">&#9993; Invite next</button>
+                  </form>
+                <?php endif; ?>
               </div>
               <div class="rec-program-skills">
                 <span class="rec-program-skills-label">Matched skills</span>
@@ -2048,7 +2317,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
             <div class="rec-row-history-panel" id="<?= htmlspecialchars($rowDetailPanelId) ?>" hidden>
               <?php if ($rowDetailRecs === null): ?>
                 <div class="rec-history-panel" style="margin-top:0;">
-                  <p class="rec-history-empty">View Details shows this program's participants straight from your latest AI-verified analysis — it doesn't run a new AI call. Run <strong>Analyze Recommended Programs</strong> above first.</p>
+                  <p class="rec-history-empty">View Details shows this program's participants straight from your latest AI-verified analysis — it doesn't run a new AI call. Run <strong>Find Best Matches</strong> above first.</p>
                 </div>
               <?php elseif (empty($rowDetailRecs)): ?>
                 <div class="rec-history-panel" style="margin-top:0;">
@@ -2078,7 +2347,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                       <input type="hidden" name="program_id" value="<?= htmlspecialchars($rowPid) ?>">
                       <!-- Come back to THIS program's open panel afterwards, so staff can see the new state. -->
-                      <input type="hidden" name="redirect_to" value="<?= htmlspecialchars((string) ($_SERVER['REQUEST_URI'] ?? '') . '#' . $rowDetailPanelId) ?>">
+                      <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($rowRedirectTo) ?>">
                       <label class="rec-bulk-all">
                         <input type="checkbox" data-bulk-all <?= ($rowInvitableCount === 0 || !$rowCanEnroll) ? 'disabled' : '' ?>>
                         Select all invitable
@@ -2126,6 +2395,9 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                               <span class="pill gold" style="margin-left:0.4rem;">Invited</span>
                             <?php elseif ($card['declined']): ?>
                               <span class="pill gray" style="margin-left:0.4rem;" title="This youth declined an earlier invitation to this program">Declined</span>
+                            <?php endif; ?>
+                            <?php if ($card['waitpos'] !== null && !$card['enrolled'] && !$card['pending']): ?>
+                              <span class="pill gray" style="margin-left:0.4rem;">Waitlisted #<?= (int) $card['waitpos'] ?></span>
                             <?php endif; ?>
                           </strong>
                           <span><?= htmlspecialchars($rec['meta']) ?><?php if (!empty($rec['priority_label'])): ?> · Priority: <?= htmlspecialchars($rec['priority_label']) ?><?php endif; ?></span>
@@ -2180,6 +2452,24 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
                           </form>
                         <?php endif; ?>
                       <?php endif; ?>
+
+                      <?php if ($isFocal && $waitlistAvailable && !$card['enrolled'] && !$card['pending'] && ($card['can_wait'] || $card['waitpos'] !== null)): ?>
+                        <div class="rec-wait-actions">
+                          <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_waitlist_action.php">
+                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                            <input type="hidden" name="program_id" value="<?= htmlspecialchars($rowPid) ?>">
+                            <input type="hidden" name="youth_id" value="<?= htmlspecialchars((string) $rec['youth_id']) ?>">
+                            <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($rowRedirectTo) ?>">
+                            <?php if ($card['waitpos'] !== null): ?>
+                              <input type="hidden" name="action" value="remove">
+                              <button type="submit" class="rec-enroll-btn">Remove from waitlist</button>
+                            <?php else: ?>
+                              <input type="hidden" name="action" value="add">
+                              <button type="submit" class="rec-enroll-btn">Add to waitlist</button>
+                            <?php endif; ?>
+                          </form>
+                        </div>
+                      <?php endif; ?>
                     </div>
                   <?php endforeach; ?>
                   <?php if ($rowThresholdIdx !== null): ?>
@@ -2208,6 +2498,49 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/dashboard/youth_r
       <?php endif; ?>
 
     </div>
+
+    <!-- ===== YOUTH WITHOUT A MATCH ===== -->
+    <?php if ($recommendations !== null && !empty($missingYouth)): ?>
+      <div class="panel" style="margin-top:1.25rem;">
+        <div class="rec-programs-head">
+          <div class="rec-programs-head-title">
+            <div>
+              <p class="panel-title" style="margin:0;">Youth without a match (<?= count($missingYouth) ?>)</p>
+            </div>
+          </div>
+          <div class="rec-programs-head-actions">
+            <button type="button" class="rec-history-btn-sm" data-toggle-panel="rec-missing-panel" aria-expanded="false">View list</button>
+          </div>
+        </div>
+        <div class="rec-history-panel" id="rec-missing-panel" hidden>
+          <div class="rec-missing-chips">
+            <button type="button" class="rec-missing-chip is-active" data-missing-filter="">All (<?= count($missingYouth) ?>)</button>
+            <?php foreach ($missingLabels as $missKey => $missLabel): ?>
+              <?php if ($missingCounts[$missKey] > 0): ?>
+                <button type="button" class="rec-missing-chip" data-missing-filter="<?= htmlspecialchars($missKey) ?>"><?= htmlspecialchars($missLabel) ?> (<?= (int) $missingCounts[$missKey] ?>)</button>
+              <?php endif; ?>
+            <?php endforeach; ?>
+          </div>
+          <div class="rec-missing-scroll">
+            <table class="rec-missing-table">
+              <thead><tr><th>Name</th><th>Barangay</th><th>Category</th><th>Mobile</th><th>Reason</th></tr></thead>
+              <tbody>
+                <?php foreach ($missingYouth as $miss): ?>
+                  <tr data-reason="<?= htmlspecialchars($miss['reason']) ?>">
+                    <td><strong><?= htmlspecialchars($miss['name']) ?></strong></td>
+                    <td><?= htmlspecialchars($miss['barangay'] !== '' ? $miss['barangay'] : '—') ?></td>
+                    <td><?= htmlspecialchars($miss['category'] !== '' ? $miss['category'] : '—') ?></td>
+                    <td><?= htmlspecialchars($miss['mobile'] !== '' ? $miss['mobile'] : '—') ?></td>
+                    <td><?= htmlspecialchars($missingLabels[$miss['reason']]) ?></td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+          <button type="button" class="rec-history-btn-sm rec-see-more-btn" id="rec-missing-more" hidden></button>
+        </div>
+      </div>
+    <?php endif; ?>
 
     <!-- If the analysis ran but found genuinely nothing, say so here.
          Per-program results otherwise live entirely in each row's own
@@ -2482,6 +2815,54 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   updateButton();
 });
 
+// FUNCTION SUMMARY ("Youth without a match" list): filters the list by reason
+// when a reason chip is clicked, and shows 25 rows at a time with a
+// "Show more" button.
+(function () {
+  var panel = document.getElementById('rec-missing-panel');
+  if (!panel) { return; }
+  var rows = Array.prototype.slice.call(panel.querySelectorAll('tbody tr'));
+  var chips = Array.prototype.slice.call(panel.querySelectorAll('[data-missing-filter]'));
+  var more = document.getElementById('rec-missing-more');
+  var STEP = 25;
+  var limit = STEP;
+  var reason = '';
+
+  // Shows only the rows that match the chosen reason, up to the current limit.
+  function render() {
+    var matched = 0;
+    rows.forEach(function (tr) {
+      var ok = reason === '' || tr.getAttribute('data-reason') === reason;
+      if (ok) {
+        matched++;
+        tr.style.display = matched <= limit ? '' : 'none';
+      } else {
+        tr.style.display = 'none';
+      }
+    });
+    if (more) {
+      more.hidden = matched <= limit;
+      if (matched > limit) {
+        more.textContent = 'Show ' + Math.min(STEP, matched - limit) + ' more (' + (matched - limit) + ' remaining)';
+      }
+    }
+  }
+
+  chips.forEach(function (chip) {
+    // Click handler: applies this chip's reason filter and restarts from the first 25 rows.
+    chip.addEventListener('click', function () {
+      reason = chip.getAttribute('data-missing-filter');
+      limit = STEP;
+      chips.forEach(function (c) { c.classList.toggle('is-active', c === chip); });
+      render();
+    });
+  });
+  if (more) {
+    more.addEventListener('click', function () { limit += STEP; render(); });
+  }
+  render();
+})();
+
 // FUNCTION SUMMARY (filter panel behavior): on small screens the Filter
 // Recommendations panel is a collapsible bar (closed by default); on desktop
 // it is always open and can't be collapsed.
@@ -2506,9 +2887,9 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
 })();
 
 // FUNCTION SUMMARY (loading overlay): shows the full-screen "AI matching in
-// progress" overlay with rotating status messages when "Analyze Recommended
-// Programs" is submitted.
-// Loading overlay -- shown only for "Analyze Recommended Programs", the
+// progress" overlay with rotating status messages when "Find Best Matches" is
+// submitted.
+// Loading overlay -- shown only for "Find Best Matches", the
 // one action left on this page that triggers a real Gemini call and can
 // take a few seconds. View Details, pagination, sorting, and filtering
 // are all instant PHP-side operations and don't need it.

@@ -51,8 +51,7 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
 // ---- Basic lockout, scoped to this browser session -------------------
 // This throttles repeated guesses from one browser/tab. It is not a
 // substitute for a persistent, IP-aware rate limiter -- for a production
-// rollout, track attempts in the database (e.g. a failed_attempts and
-// locked_until column on profiles) instead of $_SESSION.
+// rollout, track attempts in the database instead of $_SESSION.
 $lockedUntil = (int) ($_SESSION['locked_until'] ?? 0);
 if ($lockedUntil > time()) {
     $waitMinutes = (int) ceil(($lockedUntil - time()) / 60);
@@ -63,6 +62,12 @@ if ($lockedUntil > time()) {
 $signIn = supabase_sign_in($email, $password);
 
 if (!$signIn['ok'] || !$signIn['access_token'] || !$signIn['user_id']) {
+    // Inactive staff are banned in Auth, so Supabase refuses the sign-in
+    // itself. Say so clearly instead of "Invalid email or password".
+    if (stripos((string) ($signIn['error'] ?? ''), 'banned') !== false) {
+        fail('Your account has been deactivated. Contact the MSWDO Head.', $email);
+    }
+
     $_SESSION['failed_attempts'] = (int) ($_SESSION['failed_attempts'] ?? 0) + 1;
 
     if ($_SESSION['failed_attempts'] >= MAX_LOGIN_ATTEMPTS) {
@@ -75,31 +80,25 @@ if (!$signIn['ok'] || !$signIn['access_token'] || !$signIn['user_id']) {
     fail('Invalid email or password.', $email);
 }
 
-// ---- Load role from public.profiles -----------------------------------
-$profileResult = supabase_get_profile($signIn['access_token'], $signIn['user_id']);
+// ---- Read role + status from the account itself (Auth app_metadata) ----
+// app_metadata can only be changed through the admin API, so a signed-in
+// user cannot give themselves a role. The same values are inside the access
+// token, which is what the database's role checks (is_mswdo_head() etc.) read.
+$appMeta = $signIn['app_metadata'] ?? [];
+$userMeta = $signIn['user_metadata'] ?? [];
+$role = (string) ($appMeta['role'] ?? '');
 
-if (!$profileResult['ok'] || !$profileResult['profile']) {
+if (!in_array($role, ['head', 'focal_person'], true)) {
     supabase_sign_out($signIn['access_token']);
-    fail('Your account has no MSWDO profile yet. Contact the system administrator.', $email);
+    fail('Your account is not set up as MSWDO staff. Contact the system administrator.', $email);
 }
 
-$profile = $profileResult['profile'];
-
-if (($profile['status'] ?? 'inactive') !== 'active') {
+if (($appMeta['status'] ?? 'active') !== 'active') {
     supabase_sign_out($signIn['access_token']);
     fail('Your account has been deactivated. Contact the MSWDO Head.', $email);
 }
 
-$destination = match ($profile['role'] ?? null) {
-    'focal_person' => '/dashboard/focal.php',
-    'head' => '/dashboard/head.php',
-    default => null,
-};
-
-if ($destination === null) {
-    supabase_sign_out($signIn['access_token']);
-    fail('Your account role is not recognized. Contact the system administrator.', $email);
-}
+$destination = $role === 'head' ? '/dashboard/head.php' : '/dashboard/focal.php';
 
 // ---- Establish the local session --------------------------------------
 // Reset every counter now that sign-in succeeded.
@@ -122,8 +121,8 @@ session_regenerate_id(true);
 
 $_SESSION['user'] = [
     'id' => $signIn['user_id'],
-    'name' => $profile['full_name'] ?? $email,
-    'role' => $profile['role'],
+    'name' => $userMeta['full_name'] ?? $userMeta['name'] ?? $userMeta['display_name'] ?? $email,
+    'role' => $role,
     // Kept so future modules (youth records, program management, etc.)
     // can call Supabase REST on this user's behalf and stay covered by
     // the same Row Level Security policies enforced here.

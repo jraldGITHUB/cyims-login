@@ -171,8 +171,10 @@ function csv_response(string $filename, array $rows): void
     exit;
 }
 
-/** Streams an HTML document as a Word-openable .doc download and ends the request. */
-function word_response(string $filename, string $innerHtml, bool $landscape): void
+/** Streams a Word-openable .doc download and ends the request. The file is
+ * a "web archive" (MIME HTML) so logos can be embedded right inside it;
+ * Word and LibreOffice open it and let you edit everything. */
+function word_response(string $filename, string $innerHtml, bool $landscape, array $images = []): void
 {
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -184,15 +186,32 @@ function word_response(string $filename, string $innerHtml, bool $landscape): vo
         . '<head><meta charset="UTF-8"><title>Report</title>'
         . '<style>@page Section1 {' . $page . '} div.Section1 {page:Section1;} '
         . 'body{font-family:Calibri,Arial,sans-serif;font-size:10pt;} '
-        . 'table{border-collapse:collapse;width:100%;} '
-        . 'th,td{border:1px solid #aab2bd;padding:3pt 5pt;font-size:8pt;} '
-        . 'th{background:#e7ebf1;} p.c{text-align:center;margin:2pt 0;}</style></head>'
+        . 'table.t{border-collapse:collapse;width:100%;} '
+        . 'table.t th,table.t td{border:1px solid #1f2937;padding:3pt 5pt;font-size:8pt;text-align:center;} '
+        . 'p.c{text-align:center;margin:1pt 0;}</style></head>'
         . '<body><div class="Section1">' . $innerHtml . '</div></body></html>';
 
-    header('Content-Type: application/msword; charset=UTF-8');
+    $boundary = '----=_NextPart_' . md5((string) microtime(true));
+    $mht = "MIME-Version: 1.0\r\n"
+        . 'Content-Type: multipart/related; boundary="' . $boundary . '"; type="text/html"' . "\r\n\r\n"
+        . '--' . $boundary . "\r\n"
+        . "Content-Type: text/html; charset=\"utf-8\"\r\n"
+        . "Content-Transfer-Encoding: base64\r\n"
+        . "Content-Location: file:///C:/report/report.htm\r\n\r\n"
+        . chunk_split(base64_encode($html)) . "\r\n";
+    foreach ($images as $name => $logo) {
+        $mht .= '--' . $boundary . "\r\n"
+            . "Content-Type: image/jpeg\r\n"
+            . "Content-Transfer-Encoding: base64\r\n"
+            . 'Content-Location: file:///C:/report/' . $name . ".jpg\r\n\r\n"
+            . chunk_split(base64_encode($logo['bytes'])) . "\r\n";
+    }
+    $mht .= '--' . $boundary . "--\r\n";
+
+    header('Content-Type: application/msword');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
-    header('Content-Length: ' . strlen($html));
-    echo $html;
+    header('Content-Length: ' . strlen($mht));
+    echo $mht;
     exit;
 }
 
@@ -281,17 +300,50 @@ function pdf_wrap(string $s, float $maxW, float $size, bool $bold = false): arra
     return $lines;
 }
 
-/** Builds and streams a PDF of the report table, then ends the request. */
+/** Cleans a posted text value: plain text only, trimmed, length-limited. */
+function rpt_clean_text($v, int $max = 200): string
+{
+    if (!is_string($v)) {
+        return '';
+    }
+    $v = trim(strip_tags($v));
+    $v = preg_replace('/\s+/', ' ', $v) ?? '';
+    return function_exists('mb_substr') ? mb_substr($v, 0, $max, 'UTF-8') : substr($v, 0, $max);
+}
+
+/** Reads a logo the page posted as a "data:image/jpeg;base64,..." string.
+ * Returns null if it's missing or isn't a real JPEG. */
+function rpt_parse_logo($dataUrl): ?array
+{
+    $prefix = 'data:image/jpeg;base64,';
+    if (!is_string($dataUrl) || strpos($dataUrl, $prefix) !== 0 || strlen($dataUrl) > 900000) {
+        return null;
+    }
+    $bytes = base64_decode(substr($dataUrl, strlen($prefix)), true);
+    if ($bytes === false || $bytes === '') {
+        return null;
+    }
+    $info = @getimagesizefromstring($bytes);
+    if (!$info || ($info[2] ?? 0) !== IMAGETYPE_JPEG) {
+        return null;
+    }
+    return ['bytes' => $bytes, 'w' => (int) $info[0], 'h' => (int) $info[1], 'channels' => (int) ($info['channels'] ?? 3)];
+}
+
+/** Builds and streams a styled PDF (letterhead with logos, blue/orange
+ * table like the SK sheets, signature block), then ends the request. */
 function pdf_table_response(
     string $filename,
-    array $titleLines,
+    array $lh,
     array $header,
     array $rows,
     ?array $totalRow,
     ?string $emptyMsg,
     array $notes,
     string $generated,
-    bool $landscape
+    bool $landscape,
+    array $osyCols,
+    array $signNames
 ): void {
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -306,8 +358,8 @@ function pdf_table_response(
     $cur = '';
     $y = $ph - $m;
 
-    $T = static function (float $x, float $yy, string $s, float $size, bool $bold) use (&$cur): void {
-        $cur .= sprintf("BT /%s %.2F Tf %.2F %.2F Td (%s) Tj ET\n", $bold ? 'F2' : 'F1', $size, $x, $yy, pdf_esc($s));
+    $T = static function (float $x, float $yy, string $s, float $size, string $font) use (&$cur): void {
+        $cur .= sprintf("BT /%s %.2F Tf %.2F %.2F Td (%s) Tj ET\n", $font, $size, $x, $yy, pdf_esc($s));
     };
     $newPage = static function () use (&$pages, &$cur, &$y, $ph, $m): void {
         $pages[] = $cur;
@@ -315,22 +367,69 @@ function pdf_table_response(
         $y = $ph - $m;
     };
 
-    // ---- Title block (centered) ----
-    $sizes = [9.0, 9.0, 15.0, 9.0];
-    foreach ($titleLines as $i => $t) {
-        $size = $sizes[$i] ?? 9.0;
-        $bold = $i === 2;
-        foreach (pdf_wrap(pdf_enc($t), $avail, $size, $bold) as $line) {
-            $y -= $size + 3;
-            $T(($pw - pdf_text_width($line, $size, $bold)) / 2, $y, $line, $size, $bold);
+    // ---- Letterhead: logo left, logo right, centered text ----
+    $logoBox = 64.0;
+    $imgs = [];
+    if (!empty($lh['logoL'])) {
+        $imgs['ImL'] = $lh['logoL'];
+    }
+    if (!empty($lh['logoR'])) {
+        $imgs['ImR'] = $lh['logoR'];
+    }
+    $top0 = $y;
+    foreach ([['ImL', $m], ['ImR', $pw - $m - $logoBox]] as [$imName, $lx]) {
+        if (!isset($imgs[$imName])) {
+            continue;
+        }
+        $lg = $imgs[$imName];
+        $sc = min($logoBox / max(1, $lg['w']), $logoBox / max(1, $lg['h']));
+        $dw = $lg['w'] * $sc;
+        $dh = $lg['h'] * $sc;
+        $cur .= sprintf(
+            "q %.2F 0 0 %.2F %.2F %.2F cm /%s Do Q\n",
+            $dw,
+            $dh,
+            $lx + ($logoBox - $dw) / 2,
+            $top0 - $logoBox + ($logoBox - $dh) / 2,
+            $imName
+        );
+    }
+
+    $textW = $avail - 2 * ($logoBox + 12);
+    $cx = $pw / 2;
+    $lhLines = [
+        [pdf_enc($lh['l1']), 10.0, 'F1', 0.0, false],
+        [pdf_enc($lh['l2']), 10.0, 'F3', 0.0, false],
+        [pdf_enc($lh['l3']), 10.0, 'F3', 0.0, false],
+    ];
+    if (($lh['bold'] ?? '') !== '') {
+        $lhLines[] = [pdf_enc($lh['bold']), 10.5, 'F2', 1.0, false];
+    }
+    if (($lh['office'] ?? '') !== '') {
+        $lhLines[] = [pdf_enc($lh['office']), 10.0, 'F2', 5.0, false];
+    }
+    $lhLines[] = [pdf_enc($lh['title']), 14.0, 'F4', 9.0, true];
+    $lhLines[] = [pdf_enc($lh['asof']), 8.5, 'F1', 2.0, false];
+
+    $yt = $y;
+    foreach ($lhLines as [$txt, $size, $font, $gap, $ul]) {
+        $yt -= $gap;
+        $isB = $font === 'F2' || $font === 'F4';
+        foreach (pdf_wrap($txt, $textW, $size, $isB) as $line) {
+            $yt -= $size + 3;
+            $lw = pdf_text_width($line, $size, $isB);
+            $T($cx - $lw / 2, $yt, $line, $size, $font);
+            if ($ul) {
+                $cur .= sprintf("0.12 0.16 0.22 RG 0.8 w %.2F %.2F m %.2F %.2F l S\n", $cx - $lw / 2, $yt - 2, $cx + $lw / 2, $yt - 2);
+            }
         }
     }
-    $y -= 10;
+    $y = min($yt, $top0 - $logoBox) - 12;
 
     // ---- Table (or empty message) ----
     if ($emptyMsg !== null) {
         $y -= 10;
-        $T($m, $y, pdf_enc($emptyMsg), 9.0, false);
+        $T($m, $y, pdf_enc($emptyMsg), 9.0, 'F1');
         $y -= 6;
     } else {
         $cols = count($header);
@@ -361,6 +460,14 @@ function pdf_table_response(
             $w[$c] = $v * $avail / $sum;
         }
 
+        // Colors from the paper SK sheets: blue table, orange OSY columns.
+        $palette = [
+            'head' => [[0.812, 0.890, 0.953], [0.953, 0.710, 0.584]],
+            'body' => [[0.863, 0.922, 0.965], [0.976, 0.863, 0.804]],
+            'total' => [[0.725, 0.831, 0.918], [0.953, 0.710, 0.584]],
+        ];
+        $osySet = array_flip($osyCols);
+
         $measure = static function (array $cells, bool $bold) use ($cols, $w, $pad, $fs, $lineH): array {
             $wrapped = [];
             $maxL = 1;
@@ -370,56 +477,92 @@ function pdf_table_response(
             }
             return [$wrapped, $maxL * $lineH + 2 * $pad];
         };
-        $draw = static function (array $wrapped, float $h, bool $bold, bool $fill) use ($cols, $w, $pad, $fs, $lineH, $m, &$cur, &$y, $T): void {
+        $draw = static function (array $wrapped, float $h, string $kind) use ($cols, $w, $fs, $lineH, $m, $palette, $osySet, &$cur, &$y, $T): void {
             $top = $y;
+            $bold = $kind !== 'body';
+            $xs = [];
             $x = $m;
             for ($c = 0; $c < $cols; $c++) {
-                if ($fill) {
-                    $cur .= sprintf("0.906 0.922 0.945 rg %.2F %.2F %.2F %.2F re f 0 g\n", $x, $top - $h, $w[$c], $h);
-                }
-                $cur .= sprintf("0.667 0.698 0.741 RG 0.5 w %.2F %.2F %.2F %.2F re S\n", $x, $top - $h, $w[$c], $h);
-                foreach ($wrapped[$c] as $li => $line) {
-                    $T($x + $pad, $top - $pad - $fs - $li * $lineH + 1.5, $line, $fs, $bold);
-                }
+                $xs[$c] = $x;
+                [$r, $g, $b] = $palette[$kind][isset($osySet[$c]) ? 1 : 0];
+                $cur .= sprintf("%.3F %.3F %.3F rg %.2F %.2F %.2F %.2F re f\n", $r, $g, $b, $x, $top - $h, $w[$c], $h);
                 $x += $w[$c];
+            }
+            $cur .= "0 g 0.122 0.161 0.216 RG 0.6 w\n";
+            for ($c = 0; $c < $cols; $c++) {
+                $cur .= sprintf("%.2F %.2F %.2F %.2F re S\n", $xs[$c], $top - $h, $w[$c], $h);
+            }
+            for ($c = 0; $c < $cols; $c++) {
+                $oy = ($h - count($wrapped[$c]) * $lineH) / 2;
+                foreach ($wrapped[$c] as $li => $line) {
+                    $lw = pdf_text_width($line, $fs, $bold);
+                    $T($xs[$c] + ($w[$c] - $lw) / 2, $top - $oy - $fs - $li * $lineH + 1.8, $line, $fs, $bold ? 'F2' : 'F1');
+                }
             }
             $y = $top - $h;
         };
 
-        $specs = [[$hdr, true, true]];
+        $specs = [[$hdr, 'head']];
         foreach ($body as $r) {
-            $specs[] = [$r, false, false];
+            $specs[] = [$r, 'body'];
         }
         if ($tot !== null) {
-            $specs[] = [$tot, true, true];
+            $specs[] = [$tot, 'total'];
         }
-        foreach ($specs as $idx => [$cells, $bold, $fill]) {
-            [$wrapped, $h] = $measure($cells, $bold);
+        foreach ($specs as $idx => [$cells, $kind]) {
+            [$wrapped, $h] = $measure($cells, $kind !== 'body');
             if ($idx > 0 && $y - $h < $bottom) {
                 $newPage();
                 [$hw, $hh] = $measure($hdr, true);
-                $draw($hw, $hh, true, true);
+                $draw($hw, $hh, 'head');
             }
-            $draw($wrapped, $h, $bold, $fill);
+            $draw($wrapped, $h, $kind);
         }
     }
 
-    // ---- Notes + generated stamp ----
+    // ---- Notes ----
+    $y -= 4;
     foreach ($notes as $n) {
         foreach (pdf_wrap(pdf_enc($n), $avail, 7.5) as $line) {
             if ($y - 11 < $bottom) {
                 $newPage();
             }
             $y -= 11;
-            $T($m, $y, $line, 7.5, false);
+            $T($m, $y, $line, 7.5, 'F1');
         }
     }
-    if ($y - 22 < $bottom) {
+
+    // ---- Signature block ----
+    if ($y - 80 < $bottom) {
+        $newPage();
+    }
+    $y -= 22;
+    $colW = $avail / 3;
+    $roles = [['Prepared by:', 'Youth Focal Person'], ['Noted by:', 'MSWDO'], ['Approved by:', 'Municipal Mayor']];
+    foreach ($roles as $i => [$cap, $role]) {
+        $x0 = $m + $i * $colW + 16;
+        $x1 = $m + ($i + 1) * $colW - 16;
+        $mid = ($x0 + $x1) / 2;
+        $T($x0, $y, $cap, 8.0, 'F1');
+        $ly = $y - 34;
+        $nm = pdf_enc((string) ($signNames[$i] ?? ''));
+        if ($nm !== '') {
+            $nw = pdf_text_width($nm, 9.0, true);
+            $T($mid - $nw / 2, $ly + 4, $nm, 9.0, 'F2');
+        }
+        $cur .= sprintf("0.2 0.2 0.2 RG 0.6 w %.2F %.2F m %.2F %.2F l S\n", $x0, $ly, $x1, $ly);
+        $rw = pdf_text_width($role, 8.0);
+        $T($mid - $rw / 2, $ly - 11, $role, 8.0, 'F1');
+    }
+    $y -= 58;
+
+    // ---- Generated stamp ----
+    if ($y - 14 < $bottom) {
         $newPage();
     }
     $gen = pdf_enc($generated);
-    $y -= 20;
-    $T($pw - $m - pdf_text_width($gen, 7.5), $y, $gen, 7.5, false);
+    $y -= 12;
+    $T($pw - $m - pdf_text_width($gen, 7.5), $y, $gen, 7.5, 'F1');
     $pages[] = $cur;
 
     // ---- Page numbers ----
@@ -439,16 +582,33 @@ function pdf_table_response(
         1 => '<< /Type /Catalog /Pages 2 0 R >>',
         3 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
         4 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
+        5 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>',
+        6 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>',
     ];
+    $nextId = 7;
+    $xobj = '';
+    foreach ($imgs as $imName => $lg) {
+        $id = $nextId++;
+        $cs = $lg['channels'] === 1 ? '/DeviceGray' : ($lg['channels'] === 4 ? '/DeviceCMYK' : '/DeviceRGB');
+        $objs[$id] = sprintf(
+            '<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>',
+            $lg['w'],
+            $lg['h'],
+            $cs,
+            strlen($lg['bytes'])
+        ) . "\nstream\n" . $lg['bytes'] . "\nendstream";
+        $xobj .= '/' . $imName . ' ' . $id . ' 0 R ';
+    }
     $kids = [];
     foreach ($pages as $i => $content) {
-        $pageId = 5 + 2 * $i;
-        $contId = 6 + 2 * $i;
+        $pageId = $nextId + 2 * $i;
+        $contId = $nextId + 1 + 2 * $i;
         $kids[] = $pageId . ' 0 R';
         $objs[$pageId] = sprintf(
-            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2F %.2F] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2F %.2F] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> /XObject << %s>> >> /Contents %d 0 R >>',
             $pw,
             $ph,
+            $xobj,
             $contId
         );
         $objs[$contId] = '<< /Length ' . strlen($content) . " >>\nstream\n" . $content . "endstream";
@@ -649,7 +809,7 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
         if ($selectedBarangay === '') {
             $header[] = 'Barangay';
         }
-        $header[] = 'Address';
+        $header[] = 'Purok / Address';
         $header[] = 'OSY';
         foreach ($detailRecords as $i => $r) {
             $row = [$i + 1, (string) ($r['full_name'] ?? ''), (int) ($r['age'] ?? 0)];
@@ -695,6 +855,7 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
         $notes[] = 'The information presented herein is based on the profiled data encoded in this system for the fourteen (14) barangays of Libona, covering the period up to ' . $reportDate . '. Notwithstanding, this document reflects an ongoing data collection process.';
     }
 
+    // Plain title lines -- used by the CSV only.
     $titleLines = [
         'Republic of the Philippines · Province of Bukidnon · Municipality of Libona',
         'Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)',
@@ -705,8 +866,53 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
 
     $isWide = in_array($reportType, ['monitoring', 'listing'], true);
 
+    // ---- Letterhead details for the styled PDF / Word files. The page
+    // posts the logos (as JPEG), any text the user retyped in the
+    // letterhead, and the signature names; CSV ignores all of this. ----
+    $isNameReportDl = in_array($reportType, ['osy_names', 'listing'], true);
+    $lhBold = ($isNameReportDl && $selectedBarangay !== '')
+        ? 'BARANGAY ' . $selectedBarangay
+        : 'Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)';
+    $lhOffice = ($isNameReportDl && $selectedBarangay !== '') ? 'Office of the Sangguniang Kabataan' : '';
+    if (rpt_clean_text($_POST['lh_bold'] ?? null) !== '') {
+        $lhBold = rpt_clean_text($_POST['lh_bold']);
+    }
+    if (isset($_POST['lh_office'])) {
+        $lhOffice = rpt_clean_text($_POST['lh_office']);
+    }
+    $lhBold = function_exists('mb_strtoupper') ? mb_strtoupper($lhBold, 'UTF-8') : strtoupper($lhBold);
+    $pick = static function (string $key, string $default): string {
+        $v = rpt_clean_text($_POST[$key] ?? null);
+        return $v !== '' ? $v : $default;
+    };
+    $lh = [
+        'l1' => $pick('lh_l1', 'Republic of the Philippines'),
+        'l2' => $pick('lh_l2', 'Province of Bukidnon'),
+        'l3' => $pick('lh_l3', 'Municipality of Libona'),
+        'bold' => $lhBold,
+        'office' => $lhOffice,
+        'title' => $pick('lh_title', $printTitles[$reportType]),
+        'asof' => $pick('lh_asof', 'As of ' . $reportDate),
+        'logoL' => rpt_parse_logo($_POST['logo_left'] ?? null),
+        'logoR' => rpt_parse_logo($_POST['logo_right'] ?? null),
+    ];
+    $signNames = [
+        isset($_POST['sign_prepared']) ? rpt_clean_text($_POST['sign_prepared'], 120) : (string) $userName,
+        rpt_clean_text($_POST['sign_noted'] ?? null, 120),
+        rpt_clean_text($_POST['sign_approved'] ?? null, 120),
+    ];
+
+    // Which columns get the orange "OSY" color.
+    if ($reportType === 'monitoring') {
+        $osyCols = [4, 6, 7, 8, 9];
+    } elseif ($reportType === 'osy_profile') {
+        $osyCols = [3];
+    } else {
+        $osyCols = [max(0, count($header) - 1)];
+    }
+
     if ($downloadFormat === 'pdf') {
-        pdf_table_response($baseName . '.pdf', $titleLines, $header, $dataRows, $totalRow, $emptyMsg, $notes, 'Generated ' . $generatedAt, $isWide);
+        pdf_table_response($baseName . '.pdf', $lh, $header, $dataRows, $totalRow, $emptyMsg, $notes, 'Generated ' . $generatedAt, $isWide, $osyCols, $signNames);
     }
 
     if ($downloadFormat === 'csv') {
@@ -737,31 +943,63 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
         csv_response($baseName . '.csv', $out);
     }
 
-    // Word
+    // ---- Word ----
     $e = static fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
-    $html = '<p class="c" style="font-size:9pt">' . $e($titleLines[0]) . '</p>'
-        . '<p class="c" style="font-size:9pt">' . $e($titleLines[1]) . '</p>'
-        . '<p class="c" style="font-size:16pt"><b>' . $e($titleLines[2]) . '</b></p>'
-        . '<p class="c" style="font-size:9pt">' . $e($titleLines[3]) . '</p><p>&nbsp;</p>';
+    $images = [];
+    if ($lh['logoL']) {
+        $images['logoL'] = $lh['logoL'];
+    }
+    if ($lh['logoR']) {
+        $images['logoR'] = $lh['logoR'];
+    }
+    $logoTag = static function (?array $lg, string $name): string {
+        if ($lg === null) {
+            return '&nbsp;';
+        }
+        $sc = 80 / max(1, $lg['w'], $lg['h']);
+        return '<img src="' . $name . '.jpg" width="' . (int) round($lg['w'] * $sc) . '" height="' . (int) round($lg['h'] * $sc) . '">';
+    };
+
+    $html = '<table border="0" cellspacing="0" cellpadding="0" style="width:100%;border:none;border-collapse:collapse"><tr>'
+        . '<td style="width:90pt;border:none;text-align:center">' . $logoTag($lh['logoL'], 'logoL') . '</td>'
+        . '<td style="border:none;text-align:center">'
+        . '<p class="c" style="font-size:10pt">' . $e($lh['l1']) . '</p>'
+        . '<p class="c" style="font-size:10pt"><i>' . $e($lh['l2']) . '</i></p>'
+        . '<p class="c" style="font-size:10pt"><i>' . $e($lh['l3']) . '</i></p>'
+        . ($lh['bold'] !== '' ? '<p class="c" style="font-size:10.5pt"><b>' . $e($lh['bold']) . '</b></p>' : '')
+        . ($lh['office'] !== '' ? '<p class="c" style="font-size:10pt;margin-top:6pt"><b>' . $e($lh['office']) . '</b></p>' : '')
+        . '<p class="c" style="font-size:15pt;margin-top:10pt"><b><i><u>' . $e($lh['title']) . '</u></i></b></p>'
+        . '<p class="c" style="font-size:9pt;color:#5b6472">' . $e($lh['asof']) . '</p>'
+        . '</td>'
+        . '<td style="width:90pt;border:none;text-align:center">' . $logoTag($lh['logoR'], 'logoR') . '</td>'
+        . '</tr></table><p>&nbsp;</p>';
+
     if ($emptyMsg !== null) {
         $html .= '<p>' . $e($emptyMsg) . '</p>';
     } else {
-        $html .= '<table><tr>';
-        foreach ($header as $h) {
-            $html .= '<th>' . $e($h) . '</th>';
+        // Same blue table / orange OSY columns as the paper sheets.
+        $bg = ['head' => ['#cfe3f3', '#f3b595'], 'body' => ['#dcebf6', '#f9dccd'], 'total' => ['#b9d4ea', '#f3b595']];
+        $cell = static function (string $tag, $value, string $kind, bool $osy) use ($bg, $e): string {
+            $c = $bg[$kind][$osy ? 1 : 0];
+            return '<' . $tag . ' bgcolor="' . $c . '" style="background:' . $c . ';text-align:center;border:1px solid #1f2937;'
+                . ($kind === 'body' ? '' : 'font-weight:bold;') . '">' . $e($value) . '</' . $tag . '>';
+        };
+        $html .= '<table class="t"><tr>';
+        foreach ($header as $ci => $h) {
+            $html .= $cell('th', $h, 'head', in_array($ci, $osyCols, true));
         }
         $html .= '</tr>';
         foreach ($dataRows as $row) {
             $html .= '<tr>';
-            foreach ($row as $c) {
-                $html .= '<td>' . $e($c) . '</td>';
+            foreach (array_values($row) as $ci => $c) {
+                $html .= $cell('td', $c, 'body', in_array($ci, $osyCols, true));
             }
             $html .= '</tr>';
         }
         if ($totalRow !== null) {
             $html .= '<tr>';
-            foreach ($totalRow as $c) {
-                $html .= '<th>' . $e($c) . '</th>';
+            foreach (array_values($totalRow) as $ci => $c) {
+                $html .= $cell('td', $c, 'total', in_array($ci, $osyCols, true));
             }
             $html .= '</tr>';
         }
@@ -770,9 +1008,20 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
     foreach ($notes as $n) {
         $html .= '<p style="font-size:8pt">' . $e($n) . '</p>';
     }
+
+    $html .= '<p>&nbsp;</p><table border="0" cellspacing="0" style="width:100%;border:none"><tr>';
+    foreach ([['Prepared by:', 'Youth Focal Person'], ['Noted by:', 'MSWDO'], ['Approved by:', 'Municipal Mayor']] as $si => [$cap, $role]) {
+        $nm = (string) ($signNames[$si] ?? '');
+        $html .= '<td style="width:33%;border:none;padding:0 14pt;text-align:center">'
+            . '<p style="text-align:left;font-size:9pt;margin:0">' . $e($cap) . '</p>'
+            . '<p style="font-size:10pt;margin:14pt 0 0 0"><b>' . ($nm !== '' ? $e($nm) : '&nbsp;') . '</b></p>'
+            . '<p style="border-top:1px solid #1f2937;font-size:9pt;margin:0">' . $e($role) . '</p>'
+            . '</td>';
+    }
+    $html .= '</tr></table>';
     $html .= '<p style="font-size:8pt;text-align:right">Generated ' . $e($generatedAt) . '</p>';
 
-    word_response($baseName . '.doc', $html, $isWide);
+    word_response($baseName . '.doc', $html, $isWide, $images);
 }
 
 function rpt_query_string(array $overrides = []): string
@@ -787,7 +1036,7 @@ function rpt_query_string(array $overrides = []): string
     return '?' . http_build_query($params);
 }
 
-dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded youth records, as of ' . $reportDate, ['/assets/css/youth_reports.css']);
+dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded youth records, as of ' . $reportDate, ['/assets/css/youth_reports.css', '/assets/css/youth_reports_letterhead.css']);
 ?>
 
 <?php if ($connectionError): ?>
@@ -797,7 +1046,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
 <?php endif; ?>
 
 <!-- ===== KPI CARDS ===== -->
-<div class="stat-grid" style="margin-bottom:1.25rem;">
+<div class="stat-grid no-print" style="margin-bottom:1.25rem;">
   <div class="stat-card">
     <div class="stat-card-head"><span>Total Youth</span><span class="stat-icon blue"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="3"/><path d="M2 17c0-3 2.2-5 5-5s5 2 5 5"/><circle cx="14.5" cy="5.5" r="2.2"/><path d="M12.8 8.8c.5-.2 1.1-.3 1.7-.3 2 0 3.8 1.7 3.8 4"/></svg></span></div>
     <p class="stat-value"><?= number_format($overall['total']) ?></p>
@@ -873,14 +1122,44 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     <style media="print">@page { size: landscape; margin: 1.4cm; }</style>
   <?php endif; ?>
 
-  <!-- Print-only heading -- the tabs above say the same thing but are
-       hidden on paper (there's nothing to click on a printed page), so
-       this spells out which report it is instead. -->
-  <div class="rpt-print-heading">
-    <p class="rpt-eyebrow">Republic of the Philippines &middot; Province of Bukidnon &middot; Municipality of Libona</p>
-    <p class="rpt-org">Pag-asa Youth Association of the Philippines Incorporated (PYAP &ndash; Libona)</p>
-    <h1><?= htmlspecialchars($printTitles[$reportType]) ?></h1>
-    <p class="rpt-sub">As of <?= htmlspecialchars($reportDate) ?></p>
+  <!-- ===== LETTERHEAD (all four reports) =====
+       Logo slots left and right. Users click "+ Add logo" to pick an
+       image; it is remembered in their browser. The barangay/office
+       lines are editable in place before printing. -->
+  <?php
+    $isNameReport = in_array($reportType, ['osy_names', 'listing'], true);
+    $lhBarangayLine = $selectedBarangay !== '' ? 'BARANGAY ' . strtoupper($selectedBarangay) : '';
+  ?>
+  <div class="rpt-letterhead">
+    <div class="rpt-logo-slot" data-slot="left">
+      <img alt="Logo" hidden>
+      <label class="rpt-logo-pick no-print">＋ Add logo
+        <input type="file" accept="image/*" hidden>
+      </label>
+      <button type="button" class="rpt-logo-clear no-print" title="Remove logo" hidden>✕</button>
+    </div>
+
+    <div class="rpt-letterhead-text">
+      <p class="rpt-lh-l1" contenteditable="true">Republic of the Philippines</p>
+      <p class="rpt-lh-l2" contenteditable="true"><em>Province of Bukidnon</em></p>
+      <p class="rpt-lh-l3" contenteditable="true"><em>Municipality of Libona</em></p>
+      <?php if ($isNameReport && $lhBarangayLine !== ''): ?>
+        <p class="rpt-lh-bold" contenteditable="true"><?= htmlspecialchars($lhBarangayLine) ?></p>
+        <p class="rpt-lh-office" contenteditable="true">Office of the Sangguniang Kabataan</p>
+      <?php else: ?>
+        <p class="rpt-lh-bold" contenteditable="true">Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)</p>
+      <?php endif; ?>
+      <p class="rpt-lh-title" contenteditable="true"><?= htmlspecialchars($printTitles[$reportType]) ?></p>
+      <p class="rpt-lh-asof" contenteditable="true">As of <?= htmlspecialchars($reportDate) ?></p>
+    </div>
+
+    <div class="rpt-logo-slot" data-slot="right">
+      <img alt="Logo" hidden>
+      <label class="rpt-logo-pick no-print">＋ Add logo
+        <input type="file" accept="image/*" hidden>
+      </label>
+      <button type="button" class="rpt-logo-clear no-print" title="Remove logo" hidden>✕</button>
+    </div>
   </div>
 
   <?php if ($reportType === 'osy_profile'): ?>
@@ -889,7 +1168,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
       $chartGrandTotal = $grand['osy_male'] + $grand['osy_female'];
     ?>
 
-    <div class="rpt-chart-row">
+    <div class="rpt-chart-row no-print">
       <div class="rpt-chart-card rpt-chart-card-wide">
         <p class="panel-title" style="margin:0 0 0.15rem;">Per-barangay breakdown</p>
         <p class="panel-sub" style="margin:0 0 0.5rem;"><?= htmlspecialchars($cfg['labelA']) ?> vs <?= htmlspecialchars($cfg['labelB']) ?>, all 14 barangays</p>
@@ -902,13 +1181,13 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
       </div>
     </div>
 
-    <table class="rpt-table">
+    <table class="rpt-table rpt-table-sk">
       <thead>
         <tr>
           <th>Barangay</th>
           <th><?= htmlspecialchars($cfg['labelA']) ?></th>
           <th><?= htmlspecialchars($cfg['labelB']) ?></th>
-          <th>Total</th>
+          <th class="rpt-osy-col">Total OSY</th>
         </tr>
       </thead>
       <tbody>
@@ -917,14 +1196,14 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
             <td class="rpt-barangay"><?= htmlspecialchars($barangay) ?></td>
             <td><?= number_format($s[$cfg['a']]) ?></td>
             <td><?= number_format($s[$cfg['b']]) ?></td>
-            <td><?= number_format($s['osy_male'] + $s['osy_female']) ?></td>
+            <td class="rpt-osy-col"><?= number_format($s['osy_male'] + $s['osy_female']) ?></td>
           </tr>
         <?php endforeach; ?>
         <tr class="rpt-total-row">
           <td>TOTAL</td>
           <td><?= number_format($grand[$cfg['a']]) ?></td>
           <td><?= number_format($grand[$cfg['b']]) ?></td>
-          <td><?= number_format($chartGrandTotal) ?></td>
+          <td class="rpt-osy-col"><?= number_format($chartGrandTotal) ?></td>
         </tr>
       </tbody>
     </table>
@@ -933,7 +1212,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
 
   <?php elseif ($reportType === 'monitoring'): ?>
 
-    <div class="rpt-chart-row rpt-chart-row-single">
+    <div class="rpt-chart-row rpt-chart-row-single no-print">
       <div class="rpt-chart-card">
         <p class="panel-title" style="margin:0 0 0.15rem;">ISY vs OSY per barangay</p>
         <p class="panel-sub" style="margin:0 0 0.5rem;">Feeds the Total No. of ISY/OSY column below</p>
@@ -942,21 +1221,21 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     </div>
 
     <div class="rpt-table-scroll">
-      <table class="rpt-table rpt-table-wide">
+      <table class="rpt-table rpt-table-wide rpt-table-sk">
         <thead>
           <tr>
             <th rowspan="2">Barangay</th>
             <th colspan="2">No. of Members</th>
             <th colspan="2">Classification</th>
             <th rowspan="2">Total</th>
-            <th colspan="2">OSY &mdash; Employed</th>
-            <th colspan="2">OSY &mdash; Unemployed</th>
+            <th colspan="2" class="rpt-osy-col">OSY &mdash; Employed</th>
+            <th colspan="2" class="rpt-osy-col">OSY &mdash; Unemployed</th>
           </tr>
           <tr>
             <th>Male</th><th>Female</th>
-            <th>ISY</th><th>OSY</th>
-            <th>Male</th><th>Female</th>
-            <th>Male</th><th>Female</th>
+            <th>ISY</th><th class="rpt-osy-col">OSY</th>
+            <th class="rpt-osy-col">Male</th><th class="rpt-osy-col">Female</th>
+            <th class="rpt-osy-col">Male</th><th class="rpt-osy-col">Female</th>
           </tr>
         </thead>
         <tbody>
@@ -966,12 +1245,12 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
               <td><?= number_format($s['male']) ?></td>
               <td><?= number_format($s['female']) ?></td>
               <td><?= number_format($s['isy']) ?></td>
-              <td><?= number_format($s['osy']) ?></td>
+              <td class="rpt-osy-col"><?= number_format($s['osy']) ?></td>
               <td><?= number_format($s['total']) ?></td>
-              <td><?= number_format($s['osy_employed_male']) ?></td>
-              <td><?= number_format($s['osy_employed_female']) ?></td>
-              <td><?= number_format($s['osy_unemployed_male']) ?></td>
-              <td><?= number_format($s['osy_unemployed_female']) ?></td>
+              <td class="rpt-osy-col"><?= number_format($s['osy_employed_male']) ?></td>
+              <td class="rpt-osy-col"><?= number_format($s['osy_employed_female']) ?></td>
+              <td class="rpt-osy-col"><?= number_format($s['osy_unemployed_male']) ?></td>
+              <td class="rpt-osy-col"><?= number_format($s['osy_unemployed_female']) ?></td>
             </tr>
           <?php endforeach; ?>
           <tr class="rpt-total-row">
@@ -979,12 +1258,12 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
             <td><?= number_format($grand['male']) ?></td>
             <td><?= number_format($grand['female']) ?></td>
             <td><?= number_format($grand['isy']) ?></td>
-            <td><?= number_format($grand['osy']) ?></td>
+            <td class="rpt-osy-col"><?= number_format($grand['osy']) ?></td>
             <td><?= number_format($grand['total']) ?></td>
-            <td><?= number_format($grand['osy_employed_male']) ?></td>
-            <td><?= number_format($grand['osy_employed_female']) ?></td>
-            <td><?= number_format($grand['osy_unemployed_male']) ?></td>
-            <td><?= number_format($grand['osy_unemployed_female']) ?></td>
+            <td class="rpt-osy-col"><?= number_format($grand['osy_employed_male']) ?></td>
+            <td class="rpt-osy-col"><?= number_format($grand['osy_employed_female']) ?></td>
+            <td class="rpt-osy-col"><?= number_format($grand['osy_unemployed_male']) ?></td>
+            <td class="rpt-osy-col"><?= number_format($grand['osy_unemployed_female']) ?></td>
           </tr>
         </tbody>
       </table>
@@ -995,15 +1274,15 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     <?php if (empty($detailRecords)): ?>
       <div class="empty-state"><p>No out-of-school youth records<?= $selectedBarangay !== '' ? ' for ' . htmlspecialchars($selectedBarangay) : '' ?> yet.</p></div>
     <?php else: ?>
-      <table class="rpt-table">
+      <table class="rpt-table rpt-table-sk">
         <thead>
           <tr>
             <th>No.</th>
             <th>Name</th>
             <th>Age</th>
             <?php if ($selectedBarangay === ''): ?><th>Barangay</th><?php endif; ?>
-            <th>Address</th>
-            <th>OSY</th>
+            <th>Purok / Address</th>
+            <th class="rpt-osy-col">OSY</th>
           </tr>
         </thead>
         <tbody>
@@ -1014,7 +1293,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
               <td><?= (int) $r['age'] ?></td>
               <?php if ($selectedBarangay === ''): ?><td><?= htmlspecialchars($r['barangay'] ?? '—') ?></td><?php endif; ?>
               <td><?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?></td>
-              <td>&#10003;</td>
+              <td class="rpt-osy-col">&#10003;</td>
             </tr>
           <?php endforeach; ?>
         </tbody>
@@ -1030,7 +1309,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
       <div class="empty-state"><p>No youth records<?= $selectedBarangay !== '' ? ' for ' . htmlspecialchars($selectedBarangay) : '' ?> yet.</p></div>
     <?php else: ?>
       <div class="rpt-table-scroll">
-        <table class="rpt-table rpt-table-wide">
+        <table class="rpt-table rpt-table-wide rpt-table-sk">
           <thead>
             <tr>
               <th>No.</th><th>Name</th><th>Gender</th><th>Age</th>
@@ -1038,7 +1317,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
               <th>Address</th><th>Religion</th><th>Civil Status</th><th>Date of Birth</th>
               <th>Father</th><th>Mother</th><th>Siblings</th>
               <th>School Last Attended</th><th>Skills</th><th>Work Experience</th>
-              <th>Membership in Orgs/Clubs</th><th>ISY</th><th>OSY</th>
+              <th>Membership in Orgs/Clubs</th><th>ISY</th><th class="rpt-osy-col">OSY</th>
             </tr>
           </thead>
           <tbody>
@@ -1061,7 +1340,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
                 <td><?= htmlspecialchars(($r['work_experience'] ?? '') !== '' ? $r['work_experience'] : '—') ?></td>
                 <td><?= htmlspecialchars(($r['membership_orgs'] ?? '') !== '' ? $r['membership_orgs'] : '—') ?></td>
                 <td><?= ($r['category'] ?? '') === 'ISY' ? '✓' : '' ?></td>
-                <td><?= ($r['category'] ?? '') === 'OSY' ? '✓' : '' ?></td>
+                <td class="rpt-osy-col"><?= ($r['category'] ?? '') === 'OSY' ? '✓' : '' ?></td>
               </tr>
             <?php endforeach; ?>
           </tbody>
@@ -1102,13 +1381,131 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
 </div>
 
 <script>
-// Download chooser: PDF, Word and CSV all download directly from the server.
-// (The separate Print button still opens the browser print dialog.)
+// Download chooser. CSV downloads directly. PDF and Word are sent as a small
+// form post so the server can include the logos you added, any text you
+// retyped in the letterhead, and the signature names.
 function rptDownload() {
   var sel = document.getElementById('rpt-format');
   if (!sel) { return; }
-  window.location.href = sel.getAttribute('data-' + sel.value);
+  var url = sel.getAttribute('data-' + sel.value);
+  if (sel.value === 'csv') { window.location.href = url; return; }
+  rptPost(url);
 }
+
+// Logos are stored as PNG in the browser; the server wants JPEG (white background).
+function rptToJpeg(src, done) {
+  if (!src) { done(''); return; }
+  var im = new Image();
+  im.onload = function () {
+    var c = document.createElement('canvas');
+    c.width = im.width; c.height = im.height;
+    var x = c.getContext('2d');
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(im, 0, 0);
+    done(c.toDataURL('image/jpeg', 0.92));
+  };
+  im.onerror = function () { done(''); };
+  im.src = src;
+}
+
+function rptText(sel) {
+  var el = document.querySelector(sel);
+  return el ? el.innerText : '';
+}
+
+// Editable letterhead lines: Enter finishes the line instead of adding a new one.
+document.querySelectorAll('.rpt-letterhead-text [contenteditable]').forEach(function (el) {
+  el.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); }
+  });
+});
+
+function rptPost(url) {
+  var left = '', right = '';
+  try {
+    left = localStorage.getItem('rptLogo_left') || '';
+    right = localStorage.getItem('rptLogo_right') || '';
+  } catch (e) {}
+  rptToJpeg(left, function (l) {
+    rptToJpeg(right, function (r) {
+      var bold = document.querySelector('.rpt-lh-bold');
+      var office = document.querySelector('.rpt-lh-office');
+      var names = document.querySelectorAll('.rpt-sign-input');
+      var data = {
+        logo_left: l,
+        logo_right: r,
+        lh_l1: rptText('.rpt-lh-l1'),
+        lh_l2: rptText('.rpt-lh-l2'),
+        lh_l3: rptText('.rpt-lh-l3'),
+        lh_title: rptText('.rpt-lh-title'),
+        lh_asof: rptText('.rpt-lh-asof'),
+        lh_bold: bold ? bold.innerText : '',
+        lh_office: office ? office.innerText : '',
+        sign_prepared: names[0] ? names[0].value : '',
+        sign_noted: names[1] ? names[1].value : '',
+        sign_approved: names[2] ? names[2].value : ''
+      };
+      var f = document.createElement('form');
+      f.method = 'post'; f.action = url; f.style.display = 'none';
+      Object.keys(data).forEach(function (k) {
+        var i = document.createElement('input');
+        i.type = 'hidden'; i.name = k; i.value = data[k];
+        f.appendChild(i);
+      });
+      document.body.appendChild(f);
+      f.submit();
+    });
+  });
+}
+</script>
+
+<script>
+// Logo slots: pick an image, shrink it, remember it in this browser.
+(function () {
+  var MAX = 320;
+  ['left', 'right'].forEach(function (side) {
+    var key = 'rptLogo_' + side;
+    var slot = document.querySelector('.rpt-logo-slot[data-slot="' + side + '"]');
+    if (!slot) { return; }
+    var img = slot.querySelector('img');
+    var pick = slot.querySelector('.rpt-logo-pick');
+    var input = pick.querySelector('input');
+    var clear = slot.querySelector('.rpt-logo-clear');
+
+    function show(src) {
+      if (src) { img.src = src; img.hidden = false; pick.hidden = true; clear.hidden = false; }
+      else { img.removeAttribute('src'); img.hidden = true; pick.hidden = false; clear.hidden = true; }
+    }
+    try { show(localStorage.getItem(key)); } catch (e) { show(null); }
+
+    input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      if (!f) { return; }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var im = new Image();
+        im.onload = function () {
+          var s = Math.min(1, MAX / Math.max(im.width, im.height));
+          var c = document.createElement('canvas');
+          c.width = Math.round(im.width * s);
+          c.height = Math.round(im.height * s);
+          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+          var data = c.toDataURL('image/png');
+          try { localStorage.setItem(key, data); } catch (e) {}
+          show(data);
+        };
+        im.src = reader.result;
+      };
+      reader.readAsDataURL(f);
+      input.value = '';
+    });
+
+    clear.addEventListener('click', function () {
+      try { localStorage.removeItem(key); } catch (e) {}
+      show(null);
+    });
+  });
+})();
 </script>
 
 <script src="/dashboard/vendor/chart.umd.min.js"></script>
