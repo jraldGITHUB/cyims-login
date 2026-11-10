@@ -148,10 +148,24 @@ function accounts_set_banned(string $userId, bool $banned): array
 
 /**
  * Best-effort entry in the activity feed. Never blocks the real action.
+ * Records WHO did it (actor_id / actor_name) so the feed doesn't show
+ * "Unknown user".
  */
 function accounts_log_activity(string $accessToken, string $text, string $color = 'blue'): void
 {
-    supabase_insert($accessToken, 'activity_log', ['action' => $text, 'color' => $color]);
+    $actorId = (string) ($_SESSION['user']['id'] ?? $_SESSION['user']['user_id'] ?? '');
+    $actorName = (string) ($_SESSION['user']['name'] ?? 'MSWDO Head');
+
+    $row = [
+        'action' => $text,
+        'color' => $color,
+        'actor_name' => $actorName,
+    ];
+    if ($actorId !== '') {
+        $row['actor_id'] = $actorId;
+    }
+
+    supabase_insert($accessToken, 'activity_log', $row);
 }
 
 function accounts_csrf_token(): string

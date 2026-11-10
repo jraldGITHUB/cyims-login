@@ -115,6 +115,14 @@ $hasActiveFilter = $search !== '' || $filterBarangay !== '' || $filterCategory !
 // 500 rows. The full details (address, parents, skills...) are then fetched for
 // just the 10 youth shown on the current page (see $pageRecords below).
 const YR_INDEX_CHUNK = 200;
+
+// ---- AUTO-ARCHIVE ----
+// Moves every youth who has reached 30 into the youth_archive table (see
+// youth_archive.sql). Runs before the list is loaded, so archived youth never
+// show up below. Failures are ignored on purpose -- the page still works.
+$archiveRun = supabase_rpc($accessToken, 'archive_aged_out_youth');
+$autoArchived = ($archiveRun['ok'] && is_numeric($archiveRun['data'])) ? (int) $archiveRun['data'] : 0;
+
 $connectionError = null;
 $allRecords = [];
 // Keyset paging (id > last id, ordered by the primary key) instead of OFFSET: every
@@ -388,6 +396,15 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
         </div>
       <?php endif; ?>
 
+      <?php if ($autoArchived > 0): ?>
+        <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
+          <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
+            <strong><?= (int) $autoArchived ?> youth turned 30 and moved to the archive.</strong>
+            <a href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_archive.php" style="font-weight:700; color:var(--blue-700);">View archived records</a>
+          </p>
+        </div>
+      <?php endif; ?>
+
       <?php if (!empty($importSkipped)): ?>
         <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
           <p style="margin:0 0 0.5rem; font-size:0.85rem; font-weight:700; color:#8a6d00;">Rows skipped during import:</p>
@@ -421,6 +438,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
             <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, address, or barangay…" class="yr-search">
 
             <div class="yr-filters-actions">
+              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_archive.php">🗄 Archived Records</a>
               <?php if ($isFocal): ?>
                 <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
                 <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
