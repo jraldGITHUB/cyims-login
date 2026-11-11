@@ -19,7 +19,10 @@ $accessToken = $_SESSION['user']['access_token'] ?? '';
 $userId = $_SESSION['user']['id'] ?? null;
 $userRole = $_SESSION['user']['role'] ?? 'focal_person';
 $isFocal = $userRole === 'focal_person';
-$runAnalysis = isset($_GET['run']);
+// CHANGED: the head is VIEW ONLY on this page.
+$isHead = $userRole === 'head';
+// CHANGED: only the focal person may run Gemini. A head hitting ?run=1 just sees the saved results.
+$runAnalysis = isset($_GET['run']) && $isFocal;
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -170,13 +173,16 @@ function gemini_generate(string $prompt): array
  * every saved verdict's fingerprint, so a new version makes the next analysis
  * re-judge everything with the new rules instead of reusing old verdicts.
  */
-const REC_PROMPT_VERSION = 'skill-v3';
+const REC_PROMPT_VERSION = 'skill-v4'; // CHANGED: bumped (prompt now returns match_type)
 
 /** Judgments scored per Gemini call (keeps each answer small and reliable). */
 const REC_PAIRS_PER_CALL = 80;
 
 /** A verdict below this match % means "no genuine connection" and is never recommended. */
 const REC_MIN_MATCH_PERCENT = 15;
+
+/** Percentage points subtracted from the final score when the skill is only RELATED (not a direct match). */
+const REC_RELATED_PENALTY = 5; // CHANGED: new
 
 /** Seconds one request may spend on the AI (kept under typical 60s web-server timeouts). */
 const REC_AI_TIME_BUDGET = 45;
@@ -250,6 +256,8 @@ function normalize_verdict(array $entry): array
 
     return [
         'match_percent' => max(0, min(100, (int) ($entry['match_percent'] ?? 0))),
+        // CHANGED: "direct" (the program's own craft) or "related" (adjacent skill). Anything else = direct.
+        'match_type' => strtolower(trim((string) ($entry['match_type'] ?? 'direct'))) === 'related' ? 'related' : 'direct',
         'matched_skills' => $strings($entry['matched_skills'] ?? []),
         'matched_interests' => $strings($entry['matched_interests'] ?? []),
         'category_relevant' => !empty($entry['category_relevant']),
@@ -300,11 +308,17 @@ function build_pair_prompt(array $lines): string
         . "- match_percent: 70-100 for a direct, obvious match; 40-69 for a solid but partial fit (e.g. a closely "
         . "adjacent skill); 15-39 only for a real, minor connection you can explain in one sentence; 0 when there "
         . "is no genuine connection. Use 0 rather than a low score you cannot justify.\n"
+        // CHANGED: match_type guidance
+        . "- match_type: \"direct\" when the skill IS the program's own core craft or the obvious skill the program "
+        . "teaches (e.g. baking -> Bread and Pastry Production, sewing -> Dressmaking, welding -> Welding NC II). "
+        . "\"related\" when the skill is only an adjacent or transferable one (e.g. cooking -> Bread and Pastry "
+        . "Production, carpentry -> Construction). Use \"direct\" when match_percent is 0.\n"
         . "\n"
         . "ENTRIES:\n" . implode("\n", $lines) . "\n\n"
         . "Return a JSON array with EXACTLY one object per entry, in the same order. Each object has exactly these keys:\n"
         . "\"i\" (the entry number in square brackets),\n"
         . "\"match_percent\" (integer 0-100 as described above),\n"
+        . "\"match_type\" (either \"direct\" or \"related\" as described above),\n"
         . "\"matched_skills\" (exact substrings copied verbatim from THAT entry's skills text that support the match; "
         . "include conceptually related skills even if the words differ; empty array if none),\n"
         . "\"matched_interests\" (exact substrings copied verbatim from THAT entry's interests text; empty array if none),\n"
@@ -992,8 +1006,11 @@ if ($waitlistAvailable) {
         $waitPositions[$wPid] = ($waitPositions[$wPid] ?? 0) + 1;
         $waitlistByProgram[$wPid][$wYid] = $waitPositions[$wPid];
     }
-    foreach (array_slice($staleWaitRowIds, 0, 25) as $staleId) {
-        supabase_delete($accessToken, 'training_waitlist', $staleId);
+    // CHANGED: the head is view only, so only the focal person cleans up stale waitlist rows.
+    if ($isFocal) {
+        foreach (array_slice($staleWaitRowIds, 0, 25) as $staleId) {
+            supabase_delete($accessToken, 'training_waitlist', $staleId);
+        }
     }
 }
 
@@ -1077,7 +1094,8 @@ $demandFiltersActive = array_filter($demandFilters, static function ($v) {
 // its "Matched skills" chips. "Demand" here is literally how many of the
 // (filtered) youth pool have skills/interests connecting to that program --
 // that's why the program with the most matching youth is the one ranked #1.
-$programsForRanking = $programsList;
+// Completed programs are never recommended, so they are left out of the list.
+$programsForRanking = array_values(array_filter($programsList, static fn($p) => ($p['status'] ?? '') !== 'Completed'));
 if ($demandFilters['program'] !== '') {
     $programsForRanking = array_values(array_filter($programsForRanking, static fn($p) => (string) $p['id'] === $demandFilters['program']));
 }
@@ -1167,6 +1185,9 @@ if ($runAnalysis) {
         }
         $pairs = [];
         foreach ($programsList as $p) {
+            if (($p['status'] ?? '') === 'Completed') {
+                continue;   // completed programs are never recommended
+            }
             $pw = program_keywords($p['name']);
             foreach ($tokenOwner as $token => $ownerId) {
                 $token = (string) $token;
@@ -1275,6 +1296,9 @@ if ($runAnalysis) {
             // ---- 4. Recommend every youth who has at least one skill with a verified genuine match ----
             $recommendations = [];
             foreach ($programsList as $p) {
+                if (($p['status'] ?? '') === 'Completed') {
+                    continue;   // completed programs are never recommended
+                }
                 $pid = (string) $p['id'];
                 $programName = (string) $p['name'];
                 foreach ($youthList as $y) {
@@ -1282,12 +1306,13 @@ if ($runAnalysis) {
                     if (!isset($youthTokens[$yid])) {
                         continue;
                     }
-                    if (($inviteStateByProgram[$pid][$yid] ?? '') === 'declined') {
-                        continue;
-                    }
+                    // (Declined youth are NOT skipped any more: a youth who declined
+                    // an invitation can be recommended again in the next run.)
 
                     // Best verified skill for this program.
                     $bestPercent = 0;
+                    $bestAdjusted = 0;        // CHANGED: score used to pick the best skill (related skills count 5 lower)
+                    $bestRelated = false;     // CHANGED: is the chosen best skill only a "related" match?
                     $bestToken = '';
                     $bestExplanation = '';
                     foreach ($youthTokens[$yid] as $token) {
@@ -1306,8 +1331,13 @@ if ($runAnalysis) {
                         if (!$claimed) {
                             continue;   // the AI's claim isn't in the real skill text: ignore it
                         }
-                        if ((int) $entry['match_percent'] > $bestPercent) {
+                        // CHANGED: a direct skill beats an equally-scored related one
+                        $entryRelated = ($entry['match_type'] ?? 'direct') === 'related';
+                        $entryAdjusted = (int) $entry['match_percent'] - ($entryRelated ? REC_RELATED_PENALTY : 0);
+                        if ($entryAdjusted > $bestAdjusted) {
+                            $bestAdjusted = $entryAdjusted;
                             $bestPercent = (int) $entry['match_percent'];
+                            $bestRelated = $entryRelated;
                             $bestToken = $token;
                             $bestExplanation = $entry['explanation'];
                         }
@@ -1349,12 +1379,20 @@ if ($runAnalysis) {
                         $explanation .= ' (Capped at ' . $tierCap . '% for ' . $tier['label'] . ' priority.)';
                     }
 
+                    // CHANGED: a RELATED (non-obvious) skill shows lower than a DIRECT one.
+                    // Applied last, after boost and cap, so e.g. baking = 100% and cooking = 95%.
+                    if ($bestRelated) {
+                        $matchPercent = max(0, $matchPercent - REC_RELATED_PENALTY);
+                        $explanation .= ' (Related skill, not a direct match: -' . REC_RELATED_PENALTY . '%.)';
+                    }
+
                     $recommendations[] = [
                         'label' => $y['full_name'],
                         'program' => $programName,
                         'meta' => (int) $y['age'] . ' yrs · ' . ($y['sex'] ?? '—') . ' · ' . ($y['barangay'] ?? '—') . ' · ' . ($employmentStatus !== '' ? $employmentStatus : '—'),
                         'match_percent' => $matchPercent,
                         'base_match_percent' => $baseMatchPercent,
+                        'match_type' => $bestRelated ? 'related' : 'direct', // CHANGED
                         'explanation' => $explanation,
                         'initials' => initials($y['full_name']),
                         'is_osy' => $isOsy,
@@ -1371,19 +1409,25 @@ if ($runAnalysis) {
                 }
             }
 
-            // Rank by match_percent, then the six-tier priority table, then name and
-            // program -- a total ordering, so identical data always lists in the
-            // identical order.
+            // Rank by match_percent, then the six-tier priority table. Youth tied on
+            // BOTH are ordered randomly, so nobody is favored by name. The random
+            // number is drawn once per entry BEFORE sorting (drawing it inside the
+            // comparison would make the sort inconsistent), and the finished order is
+            // saved in History, so viewing an old run always shows the same order.
+            foreach ($recommendations as &$recTie) {
+                $recTie['tie_break'] = random_int(0, PHP_INT_MAX);
+            }
+            unset($recTie);
+
             usort($recommendations, static function ($a, $b) {
-                // Inline function: orders by match %, then priority tier, then name, then program name.
+                // Inline function: orders by match %, then priority tier, then the random tie-break.
                 if ($a['match_percent'] !== $b['match_percent']) {
                     return $b['match_percent'] <=> $a['match_percent'];
                 }
                 if ($a['priority_rank'] !== $b['priority_rank']) {
                     return $a['priority_rank'] <=> $b['priority_rank'];
                 }
-                $byName = strcasecmp((string) $a['label'], (string) $b['label']);
-                return $byName !== 0 ? $byName : strcasecmp((string) $a['program'], (string) $b['program']);
+                return $a['tie_break'] <=> $b['tie_break'];
             });
 
             // (The separate recommendation_log audit insert that used to be here was
@@ -1412,9 +1456,13 @@ if ($recommendations !== null) {
     ]]);
 }
 
+// CHANGED: focal person sees only their own runs; the head (view only) sees the
+// latest runs by anyone, i.e. the focal staff's. The head needs a SELECT policy
+// on recommendation_analysis_runs for this to return rows.
+$historyOwnerFilter = $isFocal ? '&created_by=eq.' . urlencode((string) $userId) : '';
 $historyRunsResult = supabase_select(
     $accessToken, 'recommendation_analysis_runs',
-    'select=id,recommendations,created_at&created_by=eq.' . urlencode((string) $userId) . '&order=created_at.desc&limit=10'
+    'select=id,recommendations,created_at,created_by' . $historyOwnerFilter . '&order=created_at.desc&limit=10'
 );
 $historyRuns = [];
 if ($historyRunsResult['ok']) {
@@ -1479,6 +1527,22 @@ if ($runAnalysis) {
     $redirectQuery = $recommendationsHistoryRunId !== null ? '?history_run=' . urlencode((string) $recommendationsHistoryRunId) : '';
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . $redirectQuery);
     exit;
+}
+
+// ---- Never show recommendations for Completed programs (also cleans old History runs) ----
+// Older saved runs were made before Completed programs were excluded, so they
+// still contain them. Filtering here, at display time, hides those rows without
+// touching the saved History itself.
+if ($recommendations !== null) {
+    $openProgramNames = [];
+    foreach ($programsList as $p) {
+        if (($p['status'] ?? '') !== 'Completed') {
+            $openProgramNames[(string) $p['name']] = true;
+        }
+    }
+    $recommendations = array_values(array_filter($recommendations, static function ($rec) use ($openProgramNames): bool {
+        return isset($openProgramNames[(string) ($rec['program'] ?? '')]);
+    }));
 }
 
 // ---- Leave out youth who are already in a DIFFERENT program ----
@@ -1853,12 +1917,16 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_
           </div>
         </div>
         <div class="rec-programs-head-actions">
+          <?php if ($isFocal): ?>
           <form method="get" class="rec-ai-trigger" style="margin:0;">
             <button type="submit" name="run" value="1" class="yr-btn yr-btn-primary rec-analyze-btn">
               <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><path d="M10 2l1.4 4.2L16 8l-4.6 1.8L10 14l-1.4-4.2L4 8l4.6-1.8z"/></svg>
               Find Best Matches
             </button>
           </form>
+          <?php else: ?>
+            <span class="rec-stale-chip" title="Only the focal person can run a new analysis">View only</span>
+          <?php endif; ?>
           <button type="button" class="rec-history-btn-sm" data-toggle-panel="analysis-history-panel" aria-expanded="false">
             <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
             History
@@ -1877,14 +1945,16 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_
             <span class="rec-stale-chip is-warn"><?= (int) $analysisAgeDays ?> days old</span>
           <?php endif; ?>
           <?php if ($analysisIsStale): ?>
-            <span class="rec-stale-chip is-warn">Run Find Best Matches again</span>
+            <span class="rec-stale-chip is-warn"><?= $isFocal ? 'Run Find Best Matches again' : 'Focal person should re-run the analysis' ?></span>
           <?php endif; ?>
         </div>
       <?php endif; ?>
 
       <div class="rec-history-panel" id="analysis-history-panel" hidden>
         <?php if (empty($historyRuns)): ?>
-          <p class="rec-history-empty">No saved analyses yet. Run <strong>Find Best Matches</strong> above to start building history.</p>
+          <p class="rec-history-empty"><?= $isFocal
+              ? 'No saved analyses yet. Run <strong>Find Best Matches</strong> above to start building history.'
+              : 'No saved analyses yet. The focal person has not run an analysis.' ?></p>
         <?php else: ?>
           <ul class="rec-history-list">
             <?php foreach ($historyRuns as $run): ?>
@@ -2317,7 +2387,7 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_
             <div class="rec-row-history-panel" id="<?= htmlspecialchars($rowDetailPanelId) ?>" hidden>
               <?php if ($rowDetailRecs === null): ?>
                 <div class="rec-history-panel" style="margin-top:0;">
-                  <p class="rec-history-empty">View Details shows this program's participants straight from your latest AI-verified analysis — it doesn't run a new AI call. Run <strong>Find Best Matches</strong> above first.</p>
+                  <p class="rec-history-empty">View Details shows this program's participants straight from your latest AI-verified analysis — it doesn't run a new AI call. <?= $isFocal ? 'Run <strong>Find Best Matches</strong> above first.' : 'The focal person has not run an analysis yet.' ?></p>
                 </div>
               <?php elseif (empty($rowDetailRecs)): ?>
                 <div class="rec-history-panel" style="margin-top:0;">
