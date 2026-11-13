@@ -173,16 +173,28 @@ function gemini_generate(string $prompt): array
  * every saved verdict's fingerprint, so a new version makes the next analysis
  * re-judge everything with the new rules instead of reusing old verdicts.
  */
-const REC_PROMPT_VERSION = 'skill-v4'; // CHANGED: bumped (prompt now returns match_type)
+const REC_PROMPT_VERSION = 'skill-v5'; // CHANGED: bumped (new match_type "minor" + stricter rules)
 
 /** Judgments scored per Gemini call (keeps each answer small and reliable). */
 const REC_PAIRS_PER_CALL = 80;
 
-/** A verdict below this match % means "no genuine connection" and is never recommended. */
+/** A verdict below this match % means "unrelated" and is never recommended. */
 const REC_MIN_MATCH_PERCENT = 15;
+
+/** CHANGED: score bands per match type. The code enforces them, whatever the AI answers. */
+const REC_DIRECT_MIN = 70;    // direct  : 70-100
+const REC_RELATED_MIN = 40;   // related : 40-69
+const REC_RELATED_MAX = 69;
+const REC_MINOR_MAX = 39;     // minor   : 15-39
 
 /** Percentage points subtracted from the final score when the skill is only RELATED (not a direct match). */
 const REC_RELATED_PENALTY = 5; // CHANGED: new
+
+/** CHANGED: points subtracted when PICKING a youth's best skill, so a direct skill beats an equal minor one. */
+const REC_MINOR_PENALTY = 10;
+
+/** CHANGED: highest % a youth can DISPLAY per match type (applied after the priority boost). */
+const REC_TYPE_CEILING = ['direct' => 100, 'related' => REC_RELATED_MAX, 'minor' => REC_MINOR_MAX];
 
 /** Seconds one request may spend on the AI (kept under typical 60s web-server timeouts). */
 const REC_AI_TIME_BUDGET = 45;
@@ -254,10 +266,36 @@ function normalize_verdict(array $entry): array
         return array_values(array_unique($out));
     };
 
+    // CHANGED: match_type is now "direct", "related" or "minor". Unrelated = percent 0 / type "none" (never recommended).
+    $percent = max(0, min(100, (int) ($entry['match_percent'] ?? 0)));
+    $type = strtolower(trim((string) ($entry['match_type'] ?? '')));
+    if (!in_array($type, ['direct', 'related', 'minor'], true)) {
+        // Missing / unknown type: derive it from the score.
+        $type = $percent >= REC_DIRECT_MIN ? 'direct' : ($percent >= REC_RELATED_MIN ? 'related' : 'minor');
+    }
+    if ($percent < REC_MIN_MATCH_PERCENT) {
+        // Unrelated: never recommended.
+        $percent = 0;
+        $type = 'none';
+    } else {
+        // Force the score and the type to agree (the AI may not push a weak match up).
+        if ($type === 'direct' && $percent < REC_DIRECT_MIN) {
+            $type = 'related';
+        }
+        if ($type === 'related' && $percent < REC_RELATED_MIN) {
+            $type = 'minor';
+        }
+        if ($type === 'related') {
+            $percent = min($percent, REC_RELATED_MAX);
+        }
+        if ($type === 'minor') {
+            $percent = min($percent, REC_MINOR_MAX);
+        }
+    }
+
     return [
-        'match_percent' => max(0, min(100, (int) ($entry['match_percent'] ?? 0))),
-        // CHANGED: "direct" (the program's own craft) or "related" (adjacent skill). Anything else = direct.
-        'match_type' => strtolower(trim((string) ($entry['match_type'] ?? 'direct'))) === 'related' ? 'related' : 'direct',
+        'match_percent' => $percent,
+        'match_type' => $type,
         'matched_skills' => $strings($entry['matched_skills'] ?? []),
         'matched_interests' => $strings($entry['matched_interests'] ?? []),
         'category_relevant' => !empty($entry['category_relevant']),
@@ -282,48 +320,58 @@ function normalize_verdict(array $entry): array
  */
 function build_pair_prompt(array $lines): string
 {
+    // CHANGED: new match_type "minor", per-program scopes and strict rules for generic skills.
     return "You are helping a Philippine municipal social welfare office (MSWDO) judge how well each candidate "
-        . "youth fits each livelihood/skills training program.\n\n"
+        . "youth skill fits each TESDA-style livelihood/skills training program.\n\n"
         . "SEMANTIC UNDERSTANDING REQUIRED, NOT JUST WORD MATCHING:\n"
-        . "Match skills to programs by real-world meaning and field relationships, NOT just whether the same words "
-        . "appear in both. A youth with cooking skills is a strong candidate for food processing programs even "
-        . "though 'cooking' and 'food processing' share no exact words. Common examples:\n"
-        . "- cooking / baking / food preparation -> Food Processing, Bread and Pastry, Catering\n"
-        . "- sewing / dressmaking / tailoring -> Garments NC II, Dressmaking, Fashion Design\n"
-        . "- carpentry / woodworking / construction -> Furniture Making, Cabinet Making, Construction NC\n"
-        . "- electrician / wiring -> Electrical Installation NC II\n"
-        . "- farming / agriculture / gardening -> Organic Farming, Crop Production\n"
-        . "- beauty / hair / salon / nails -> Beauty Care NC II, Hairdressing\n"
-        . "- welding / metal / fabrication -> Welding NC I or II\n"
-        . "- driving / mechanic / automotive -> Automotive Servicing NC II\n"
-        . "These are examples only -- apply the same reasoning to every skill and program below.\n\n"
-        . "HOW TO JUDGE:\n"
-        . "- Judge EACH numbered entry on its own, independently of every other entry. Do not compare candidates "
-        . "with each other and do not skip any entry.\n"
-        . "- Only give a score above 0 if there is a genuine, real-world connection you could defend to a caseworker "
-        . "in one concrete sentence. Do not invent, stretch, or force a tenuous link. Example of what NOT to do: do "
-        . "not connect carpentry to organic farming, welding to food processing, or cooking to crop production. "
-        . "Being generically 'a livelihood skill' is not a connection -- the actual craft, material, or knowledge "
-        . "must genuinely transfer to the program's subject matter.\n"
-        . "- match_percent: 70-100 for a direct, obvious match; 40-69 for a solid but partial fit (e.g. a closely "
-        . "adjacent skill); 15-39 only for a real, minor connection you can explain in one sentence; 0 when there "
-        . "is no genuine connection. Use 0 rather than a low score you cannot justify.\n"
-        // CHANGED: match_type guidance
-        . "- match_type: \"direct\" when the skill IS the program's own core craft or the obvious skill the program "
-        . "teaches (e.g. baking -> Bread and Pastry Production, sewing -> Dressmaking, welding -> Welding NC II). "
-        . "\"related\" when the skill is only an adjacent or transferable one (e.g. cooking -> Bread and Pastry "
-        . "Production, carpentry -> Construction). Use \"direct\" when match_percent is 0.\n"
-        . "\n"
+        . "Skills may be written in English, Filipino/Tagalog, or a mix (e.g. 'pagbe-bake ng tinapay', 'paggawa ng keyk', "
+        . "'nagre-repair ng motorcycle engine', 'pag-aayos ng makina'). Judge by real-world meaning, not shared words.\n\n"
+        . "STEP 1 - Think about what the program ACTUALLY TEACHES (its TESDA qualification content), then compare the skill to that.\n"
+        . "Program scopes to keep in mind:\n"
+        . "- Bread and Pastry Production NC II: baking bread, cakes, pastries, cake decorating, desserts, pastry.\n"
+        . "- Food Processing NC II: preserving, canning, drying, curing, packaging and processing meat, fish, fruit, vegetables "
+        . "(NOT baking). Baking/cake/dessert skills are only RELATED to it, never direct.\n"
+        . "- Welding NC I/II: welding, metal cutting, metal fabrication. Engine, motorcycle or bicycle repair is NOT welding "
+        . "(at most a minor connection through general metal/mechanical work).\n"
+        . "- Motorcycle/Small Engine Servicing, Automotive Servicing: engine, motorcycle, vehicle repair.\n"
+        . "- Organic Agriculture / Crop Production: farming, planting, gardening, soil, composting.\n"
+        . "- Dressmaking / Garments: sewing, tailoring. Beauty Care / Hairdressing: hair, nails, salon. "
+        . "Electrical Installation: wiring. Carpentry / Furniture: woodwork.\n"
+        . "Apply the same reasoning to every other program.\n\n"
+        . "STEP 2 - Choose ONE match_type:\n"
+        . "- \"direct\": the skill IS the program's own core craft (baking -> Bread and Pastry, sewing -> Dressmaking, "
+        . "welding -> Welding NC II, motorcycle repair -> Motorcycle/Small Engine Servicing). match_percent 70-100.\n"
+        . "- \"related\": a real, adjacent skill whose knowledge clearly transfers to the program (cooking -> Bread and Pastry, "
+        . "baking -> Food Processing, carpentry -> Construction). match_percent 40-69.\n"
+        . "- \"minor\": only a small, general connection that you can still explain in one concrete sentence "
+        . "(e.g. general 'using hand tools' -> a trades program such as Welding or Carpentry; general mechanical repair -> Welding). "
+        . "match_percent 15-39.\n"
+        . "- \"none\": UNRELATED. match_percent 0, matched_skills empty, explanation empty. Unrelated entries are dropped.\n\n"
+        . "STRICT RULES (these were wrong in earlier runs, do not repeat them):\n"
+        . "- Generic commerce or household activities have NO connection to a craft program: 'helping in a family store', "
+        . "'selling products', 'sari-sari store', 'vending', 'customer service', 'household chores'. Selling or minding a store is "
+        . "not baking, food processing, welding or farming. Return none.\n"
+        . "- 'Using hand tools' (generic) is at most \"minor\", and ONLY for trades programs (Welding, Carpentry, Construction, "
+        . "Electrical, Mechanic, Furniture). It has NO connection to Bread and Pastry, Food Processing, Organic Agriculture, "
+        . "Beauty Care or other non-trade programs. Return none for those.\n"
+        . "- Baking, cake decorating, desserts and pastry are DIRECT only for Bread and Pastry Production, and RELATED for "
+        . "Food Processing or Catering. Never direct for Food Processing.\n"
+        . "- Engine, motorcycle, bicycle or machine repair is DIRECT only for Motorcycle/Small Engine/Automotive Servicing. "
+        . "For Welding it is at most \"minor\", and for Food Processing, Agriculture, Beauty Care etc. it is none.\n"
+        . "- Being generically 'a livelihood skill', 'hardworking' or 'practical' is never a connection.\n"
+        . "- If you cannot defend the link to a caseworker in one concrete sentence, return none. When unsure between "
+        . "minor and none, choose none.\n"
+        . "- Judge EACH numbered entry on its own. Do not skip any entry.\n\n"
         . "ENTRIES:\n" . implode("\n", $lines) . "\n\n"
         . "Return a JSON array with EXACTLY one object per entry, in the same order. Each object has exactly these keys:\n"
         . "\"i\" (the entry number in square brackets),\n"
-        . "\"match_percent\" (integer 0-100 as described above),\n"
-        . "\"match_type\" (either \"direct\" or \"related\" as described above),\n"
+        . "\"match_type\" (\"direct\", \"related\", \"minor\" or \"none\" as described above),\n"
+        . "\"match_percent\" (integer: direct 70-100, related 40-69, minor 15-39, none 0),\n"
         . "\"matched_skills\" (exact substrings copied verbatim from THAT entry's skills text that support the match; "
         . "include conceptually related skills even if the words differ; empty array if none),\n"
         . "\"matched_interests\" (exact substrings copied verbatim from THAT entry's interests text; empty array if none),\n"
-        . "\"explanation\" (ONE sentence for a caseworker explaining the connection, e.g. 'Cooking skills are directly "
-        . "applicable to bread and pastry production.'; an empty string when match_percent is 0).\n"
+        . "\"explanation\" (ONE sentence for a caseworker explaining the connection, e.g. 'Baking skills are directly "
+        . "applicable to bread and pastry production.'; an empty string when match_type is none).\n"
         . "CRITICAL: matched_skills and matched_interests must be exact substrings literally present in that entry's "
         . "text. Respond with ONLY the JSON array.";
 }
@@ -1311,13 +1359,15 @@ if ($runAnalysis) {
 
                     // Best verified skill for this program.
                     $bestPercent = 0;
-                    $bestAdjusted = 0;        // CHANGED: score used to pick the best skill (related skills count 5 lower)
-                    $bestRelated = false;     // CHANGED: is the chosen best skill only a "related" match?
+                    $bestAdjusted = 0;        // CHANGED: score used to pick the best skill (related -5, minor -10)
+                    $bestType = 'direct';     // CHANGED: direct | related | minor
                     $bestToken = '';
                     $bestExplanation = '';
                     foreach ($youthTokens[$yid] as $token) {
                         $entry = $verdicts[$pid . '|' . token_fingerprint($programName, $token)] ?? null;
-                        if ($entry === null || (int) $entry['match_percent'] < REC_MIN_MATCH_PERCENT) {
+                        if ($entry === null
+                            || ($entry['match_type'] ?? 'none') === 'none'          // CHANGED: unrelated -> skip
+                            || (int) $entry['match_percent'] < REC_MIN_MATCH_PERCENT) {
                             continue;
                         }
                         // Cross-check the AI's claim against the real skill text.
@@ -1331,19 +1381,20 @@ if ($runAnalysis) {
                         if (!$claimed) {
                             continue;   // the AI's claim isn't in the real skill text: ignore it
                         }
-                        // CHANGED: a direct skill beats an equally-scored related one
-                        $entryRelated = ($entry['match_type'] ?? 'direct') === 'related';
-                        $entryAdjusted = (int) $entry['match_percent'] - ($entryRelated ? REC_RELATED_PENALTY : 0);
+                        // CHANGED: a direct skill beats an equally-scored related or minor one
+                        $entryType = (string) ($entry['match_type'] ?? 'minor');
+                        $entryPenalty = $entryType === 'related' ? REC_RELATED_PENALTY : ($entryType === 'minor' ? REC_MINOR_PENALTY : 0);
+                        $entryAdjusted = (int) $entry['match_percent'] - $entryPenalty;
                         if ($entryAdjusted > $bestAdjusted) {
                             $bestAdjusted = $entryAdjusted;
                             $bestPercent = (int) $entry['match_percent'];
-                            $bestRelated = $entryRelated;
+                            $bestType = $entryType;
                             $bestToken = $token;
                             $bestExplanation = $entry['explanation'];
                         }
                     }
                     if ($bestPercent === 0) {
-                        continue;   // no related skill: not listed
+                        continue;   // unrelated: not listed
                     }
 
                     $baseMatchPercent = $bestPercent;
@@ -1379,11 +1430,22 @@ if ($runAnalysis) {
                         $explanation .= ' (Capped at ' . $tierCap . '% for ' . $tier['label'] . ' priority.)';
                     }
 
+                    // CHANGED: the priority boost can never lift a weaker match type into a higher band
+                    // (a minor match stays <= 39%, a related one <= 69%).
+                    $typeCeiling = REC_TYPE_CEILING[$bestType] ?? 100;
+                    if ($matchPercent > $typeCeiling) {
+                        $matchPercent = $typeCeiling;
+                        $explanation .= ' (Limited to ' . $typeCeiling . '% because this is a ' . $bestType . ' match.)';
+                    }
+
                     // CHANGED: a RELATED (non-obvious) skill shows lower than a DIRECT one.
                     // Applied last, after boost and cap, so e.g. baking = 100% and cooking = 95%.
-                    if ($bestRelated) {
-                        $matchPercent = max(0, $matchPercent - REC_RELATED_PENALTY);
+                    // A MINOR connection is labelled as such (its ceiling already keeps it low).
+                    if ($bestType === 'related') {
+                        $matchPercent = max(REC_MIN_MATCH_PERCENT, $matchPercent - REC_RELATED_PENALTY);
                         $explanation .= ' (Related skill, not a direct match: -' . REC_RELATED_PENALTY . '%.)';
+                    } elseif ($bestType === 'minor') {
+                        $explanation .= ' (Minor connection only.)';
                     }
 
                     $recommendations[] = [
@@ -1392,7 +1454,7 @@ if ($runAnalysis) {
                         'meta' => (int) $y['age'] . ' yrs · ' . ($y['sex'] ?? '—') . ' · ' . ($y['barangay'] ?? '—') . ' · ' . ($employmentStatus !== '' ? $employmentStatus : '—'),
                         'match_percent' => $matchPercent,
                         'base_match_percent' => $baseMatchPercent,
-                        'match_type' => $bestRelated ? 'related' : 'direct', // CHANGED
+                        'match_type' => $bestType, // CHANGED: direct | related | minor
                         'explanation' => $explanation,
                         'initials' => initials($y['full_name']),
                         'is_osy' => $isOsy,
@@ -1927,11 +1989,12 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_
           <?php else: ?>
             <span class="rec-stale-chip" title="Only the focal person can run a new analysis">View only</span>
           <?php endif; ?>
+           <button type="button" class="rec-history-btn-sm" id="rec-suggest-all-btn" aria-expanded="false">✨ Suggest Programs</button>
           <button type="button" class="rec-history-btn-sm" data-toggle-panel="analysis-history-panel" aria-expanded="false">
             <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
             History
           </button>
-          <button type="button" class="rec-history-btn-sm" id="rec-suggest-all-btn" aria-expanded="false">✨ Suggest Programs</button>
+         
         </div>
       </div>
 
@@ -2468,6 +2531,15 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_
                             <?php endif; ?>
                             <?php if ($card['waitpos'] !== null && !$card['enrolled'] && !$card['pending']): ?>
                               <span class="pill gray" style="margin-left:0.4rem;">Waitlisted #<?= (int) $card['waitpos'] ?></span>
+                            <?php endif; ?>
+                            <?php /* CHANGED: match type pill (direct / related / minor connection) */ ?>
+                            <?php $recType = (string) ($rec['match_type'] ?? ''); ?>
+                            <?php if ($recType === 'direct'): ?>
+                              <span class="pill green" style="margin-left:0.4rem;" title="The skill is this program's own core craft">Direct</span>
+                            <?php elseif ($recType === 'related'): ?>
+                              <span class="pill gold" style="margin-left:0.4rem;" title="Adjacent skill that transfers to this program">Related</span>
+                            <?php elseif ($recType === 'minor'): ?>
+                              <span class="pill gray" style="margin-left:0.4rem;" title="Only a small, general connection">Minor connection</span>
                             <?php endif; ?>
                           </strong>
                           <span><?= htmlspecialchars($rec['meta']) ?><?php if (!empty($rec['priority_label'])): ?> · Priority: <?= htmlspecialchars($rec['priority_label']) ?><?php endif; ?></span>

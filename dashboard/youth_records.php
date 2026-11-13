@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/live_refresh.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 require_role(['focal_person', 'head']);
@@ -351,10 +352,10 @@ $formValues = $oldInput ?? $editRecord ?? [
 ];
 
 // Minimal record list for the live duplicate warning in the Add/Edit modal.
-// Only built when the modal is actually open, so normal page loads don't
-// carry it.
+// Built for the Focal Person on every load, because the Add modal now opens
+// in the browser without reloading the page.
 $dupCheckData = [];
-if ($showModal) {
+if ($isFocal) {
     foreach ($allRecords as $r) {
         $dupCheckData[] = [
             'id' => (string) $r['id'],
@@ -440,8 +441,8 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
             <div class="yr-filters-actions">
               <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_archive.php">🗄 Archived Records</a>
               <?php if ($isFocal): ?>
-                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
-                <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
+                <a class="yr-btn yr-btn-outline" data-modal-open="yr-import-modal-backdrop" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
+                <a class="yr-btn yr-btn-primary" data-modal-open="yr-modal-backdrop" data-modal-title="Add youth record" data-modal-submit="Add youth" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
               <?php endif; ?>
             </div>
           </div>
@@ -896,7 +897,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
   </div>
 </div>
 
-<?php if ($showModal): ?>
+<?php if ($isFocal): ?>
 <script>
 // Live duplicate check for the Add/Edit modal. While the person types, it
 // compares the form against every existing record using the same rules as
@@ -909,7 +910,6 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
   var box = document.getElementById('yr-dup-warning');
   if (!form || !box) { return; }
 
-  var editingId = form.querySelector('[name="record_id"]').value;
   var nameEl = form.querySelector('[name="full_name"]');
   var dobEl = form.querySelector('[name="date_of_birth"]');
   var mobEl = form.querySelector('[name="mobile_number"]');
@@ -927,6 +927,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
   // Returns every existing record (other than the one being edited) that
   // looks like the person currently typed into the form, with the reason.
   function findMatches() {
+    var editingId = form.querySelector('[name="record_id"]').value;  // read live: the same modal serves Add and Edit
     var n = normName(nameEl.value);
     var dob = dobEl.value.trim();
     var mob = normMobile(mobEl.value);
@@ -989,10 +990,25 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
     }
   });
 
+  // The Add button opens this modal in the browser: start from a clean warning.
+  var modalBox = document.getElementById('yr-modal-backdrop');
+  if (modalBox) {
+    modalBox.addEventListener('modal:opened', function () { render(); });
+  }
+
   render();
 })();
 </script>
 <?php endif; ?>
+
+<script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/modal_actions.js"></script>
+
+<?php
+// Realtime: shows a "New updates available -- Refresh" pill when youth records change.
+// 'banner' mode on purpose: this page loads every record, and a silent background
+// reload could wipe an open Add/Edit form or a duplicate warning.
+live_refresh_script(['youth_records'], '#live-region', 'banner');
+?>
 
 </body>
 </html>

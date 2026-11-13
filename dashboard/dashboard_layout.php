@@ -126,6 +126,25 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
     </div>
   </aside>
 
+  <script>
+(function () {
+  var sb = document.getElementById('sidebar');
+  if (!sb) { return; }
+  var nav = sb.querySelector('.sidebar-nav') || sb;
+  try {
+    var y = sessionStorage.getItem('sbScroll');
+    if (y !== null) { nav.scrollTop = parseInt(y, 10) || 0; }
+  } catch (e) {}
+  sb.addEventListener('click', function (e) {
+    var a = e.target.closest('a.nav-link');
+    if (!a) { return; }
+    try { sessionStorage.setItem('sbScroll', nav.scrollTop); } catch (e) {}
+    sb.querySelectorAll('.nav-link.is-active').forEach(function (n) { n.classList.remove('is-active'); });
+    a.classList.add('is-active');
+  });
+})();
+</script>
+
   <div class="app-main">
     <header class="topbar">
       <!-- Hamburger only visible on mobile, lives in topbar (not sidebar)

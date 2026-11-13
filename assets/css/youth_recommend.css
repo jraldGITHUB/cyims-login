@@ -635,9 +635,28 @@
 .rec-result-title strong {
   display: block;
   font-family: var(--font-display);
-  font-size: 1.02rem;
+  font-size: 0.88rem;
   font-weight: 560;
   color: var(--ink-900);
+}
+
+.rec-result-title strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.rec-result-title strong .pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  margin: 0 !important;
+  margin-top: 0;
+  padding: 0.18rem 0.6rem;
+  font-size: 0.68rem;
+  line-height: 1.2;
 }
 
 .rec-result-title span {
@@ -947,6 +966,8 @@
 .rec-history-btn-sm svg {
   flex-shrink: 0;
 }
+
+
 
 /* "See N more beyond this program's free slots" toggle inside the View
    Details dropdown -- same look/behavior as the other .rec-history-btn-sm

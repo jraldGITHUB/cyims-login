@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/../includes/live_refresh.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 require_role(['focal_person', 'head']);
@@ -17,12 +18,21 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $csrfToken = $_SESSION['csrf_token'];
 
-$flashError = $_SESSION['flash_error'] ?? null;
-$flashSuccess = $_SESSION['flash_success'] ?? null;
-unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+// Background refreshes (live_refresh.js) must NOT swallow a one-time message
+// or saved form input that a normal page load is meant to show.
+$isLiveRefresh = ($_SERVER['HTTP_X_LIVE_REFRESH'] ?? '') === '1';
+if ($isLiveRefresh) {
+    $flashError = null;
+    $flashSuccess = null;
+    $oldInput = null;
+} else {
+    $flashError = $_SESSION['flash_error'] ?? null;
+    $flashSuccess = $_SESSION['flash_success'] ?? null;
+    unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 
-$oldInput = $_SESSION['old_program_input'] ?? null;
-unset($_SESSION['old_program_input']);
+    $oldInput = $_SESSION['old_program_input'] ?? null;
+    unset($_SESSION['old_program_input']);
+}
 
 $search = trim((string) ($_GET['search'] ?? ''));
 $filterStatus = trim((string) ($_GET['status'] ?? ''));
@@ -187,7 +197,7 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
       </div>
       <?php if ($isFocal): ?>
         <div class="yr-filters-actions">
-          <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?add=1<?= $search !== '' || $filterStatus !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Program</a>
+          <a class="yr-btn yr-btn-primary" data-modal-open="tp-modal-backdrop" data-modal-title="Add training program" data-modal-submit="Add program" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?add=1<?= $search !== '' || $filterStatus !== '' ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Program</a>
         </div>
       <?php endif; ?>
     </div>
@@ -207,6 +217,10 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
   </form>
 </div>
 
+<!-- LIVE REGION: live_refresh.js replaces everything inside this div when a
+     program (or its enrollments) is added, changed or deleted, so no manual
+     refresh is needed. -->
+<div id="live-region">
 <?php if (empty($filtered)): ?>
   <div class="panel"><div class="empty-state"><p><?= empty($allPrograms) ? 'No training programs yet.' : 'No programs match your search or filter.' ?></p></div></div>
 <?php else: ?>
@@ -320,13 +334,14 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     <?php endforeach; ?>
   </div>
 <?php endif; ?>
+</div><!-- /#live-region -->
 
 <!-- Leaflet (OpenStreetMap) -- free, no API key -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
 <!-- Add / Edit modal -->
-<div class="yr-modal-backdrop <?= $showModal ? 'is-open' : '' ?>">
+<div class="yr-modal-backdrop <?= $showModal ? 'is-open' : '' ?>" id="tp-modal-backdrop">
   <div class="yr-modal">
     <div class="yr-modal-head">
       <h2><?= htmlspecialchars($modalTitle) ?></h2>
@@ -446,38 +461,28 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 </script>
 
 <script>
-// FUNCTION SUMMARY (map picker): sets up the Leaflet / OpenStreetMap map in the
-// Add/Edit modal so staff can search a place, click the map or drag the pin to
-// set the program's venue coordinates. Only runs when the modal is open.
-// Map picker (Leaflet + OpenStreetMap). Only initialised when the modal is open.
+// Map picker (Leaflet + OpenStreetMap).
+// Starts when the Add/Edit modal opens: on page load if PHP rendered it open
+// (Edit), or when the "Add Program" button opens it in the browser.
 (function () {
-  var backdrop = document.querySelector('.yr-modal-backdrop');
-  if (!backdrop || !backdrop.classList.contains('is-open')) { return; }
+  var backdrop = document.getElementById('tp-modal-backdrop');
   var mapEl = document.getElementById('tp-map');
   var hint = document.getElementById('tp-map-hint');
-  if (typeof L === 'undefined') {
-    if (hint) { hint.textContent = 'Map could not load (check your internet connection). You can still save without a pin.'; }
-    return;
-  }
-
   var latIn = document.getElementById('tp-lat');
   var lngIn = document.getElementById('tp-lng');
-  var hasPin = latIn.value !== '' && lngIn.value !== '' && !isNaN(parseFloat(latIn.value)) && !isNaN(parseFloat(lngIn.value));
+  var statusSelect = document.getElementById('tp-status-select');
+  var row = document.getElementById('tp-map-row');
+  if (!backdrop || !mapEl || !latIn || !lngIn) { return; }
+
   var LIBONA = [8.3269, 124.7458];
-  var start = hasPin ? [parseFloat(latIn.value), parseFloat(lngIn.value)] : LIBONA;
+  var DEFAULT_HINT = 'Click the map or drag the pin to set the exact spot.';
+  var map = null, marker = null;
 
-  var map = L.map(mapEl).setView(start, hasPin ? 17 : 13);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors'
-  }).addTo(map);
-
-  var marker = null;
-  // Places (or moves) the pin at the given coordinates, saves them into the
-  // hidden latitude/longitude fields, and makes the pin draggable.
+  // Places (or moves) the pin, saves the coordinates into the hidden fields.
   function setPin(lat, lng) {
     latIn.value = lat.toFixed(6);
     lngIn.value = lng.toFixed(6);
+    if (!map) { return; }
     if (!marker) {
       marker = L.marker([lat, lng], { draggable: true }).addTo(map);
       // When the pin is dropped after dragging, save its new position.
@@ -490,23 +495,37 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
     }
     hint.textContent = 'Pin set: ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
   }
-  // Removes the pin from the map and empties the hidden latitude/longitude fields.
+
+  // Removes the pin and empties the hidden latitude/longitude fields.
   function clearPin() {
-    if (marker) { map.removeLayer(marker); marker = null; }
+    if (marker && map) { map.removeLayer(marker); }
+    marker = null;
     latIn.value = '';
     lngIn.value = '';
     hint.textContent = 'Pin cleared. Click the map to set a new one.';
   }
 
-  if (hasPin) { setPin(start[0], start[1]); }
-  // Clicking anywhere on the map drops the pin there.
-  map.on('click', function (e) { setPin(e.latlng.lat, e.latlng.lng); });
+  function hasPinInInputs() {
+    return latIn.value !== '' && lngIn.value !== '' &&
+      !isNaN(parseFloat(latIn.value)) && !isNaN(parseFloat(lngIn.value));
+  }
 
-  // The modal was just revealed, so Leaflet must re-measure its size.
-  setTimeout(function () { map.invalidateSize(); }, 250);
+  // Points the map at whatever is in the hidden fields (the edited program's
+  // pin, or Libona with no pin for a new program).
+  function syncFromInputs() {
+    if (marker) { map.removeLayer(marker); marker = null; }
+    if (hasPinInInputs()) {
+      var la = parseFloat(latIn.value), ln = parseFloat(lngIn.value);
+      map.setView([la, ln], 17);
+      setPin(la, ln);
+    } else {
+      map.setView(LIBONA, 13);
+      hint.textContent = DEFAULT_HINT;
+    }
+  }
 
-  // Looks up the typed place name on OpenStreetMap (Nominatim, limited to the
-  // Philippines / Libona, Bukidnon), then moves the map and pin to the first result.
+  // Looks up the typed place on OpenStreetMap (Nominatim, limited to the
+  // Philippines / Libona, Bukidnon) and moves the map and pin to the first result.
   function search() {
     var q = document.getElementById('tp-map-q').value.trim();
     if (!q) { return; }
@@ -522,27 +541,53 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
       .catch(function () { hint.textContent = 'Search unavailable. Click the map instead.'; });
   }
 
-  document.getElementById('tp-map-go').addEventListener('click', search);
-  document.getElementById('tp-map-clear').addEventListener('click', clearPin);
-  // Pressing Enter in the map search box runs the search instead of submitting the form.
-  document.getElementById('tp-map-q').addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') { e.preventDefault(); search(); }
-  });
+  // Creates the map the first time, then just re-syncs it on later openings.
+  function init() {
+    if (typeof L === 'undefined') {
+      hint.textContent = 'Map could not load (check your internet connection). You can still save without a pin.';
+      return;
+    }
+    if (!map) {
+      map = L.map(mapEl);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      // Clicking anywhere on the map drops the pin there.
+      map.on('click', function (e) { setPin(e.latlng.lat, e.latlng.lng); });
+      document.getElementById('tp-map-go').addEventListener('click', search);
+      document.getElementById('tp-map-clear').addEventListener('click', clearPin);
+      // Enter in the map search box searches instead of submitting the form.
+      document.getElementById('tp-map-q').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); search(); }
+      });
+    }
+    syncFromInputs();
+    // The modal was just revealed, so Leaflet must re-measure its size.
+    setTimeout(function () { map.invalidateSize(); }, 250);
+  }
 
   // Inactive programs have no schedule, so hide the map picker for them.
-  var statusSelect = document.getElementById('tp-status-select');
-  var row = document.getElementById('tp-map-row');
-  // Hides the map row (and clears the pin) for Inactive programs; otherwise
-  // shows it and re-measures the map so it renders correctly.
   function syncMapVisibility() {
+    if (!statusSelect || !row) { return; }
     var inactive = statusSelect.value === 'Inactive';
     row.style.display = inactive ? 'none' : '';
-    if (inactive) { clearPin(); } else { setTimeout(function () { map.invalidateSize(); }, 50); }
+    if (inactive) { clearPin(); }
+    else if (map) { setTimeout(function () { map.invalidateSize(); }, 50); }
   }
-  statusSelect.addEventListener('change', syncMapVisibility);
+  if (statusSelect) { statusSelect.addEventListener('change', syncMapVisibility); }
   syncMapVisibility();
+
+  // Opened by the "Add Program" button (no page reload).
+  backdrop.addEventListener('modal:opened', init);
+  // Opened by PHP on page load (Edit, or a failed save).
+  if (backdrop.classList.contains('is-open')) { init(); }
 })();
 </script>
+
+<script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/modal_actions.js"></script>
+
+<?php live_refresh_script(['training_programs', 'training_enrollments'], '#live-region', 'swap'); ?>
 
 </body>
 </html>
