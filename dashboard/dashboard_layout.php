@@ -97,6 +97,12 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
         </a>
       </li>
       <li>
+        <a class="nav-link<?= $activeNav === 'graduate_monitoring' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/graduate_monitoring.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L2 7l8 4 8-4z"/><path d="M5 9v4c0 1.5 2.5 2.5 5 2.5s5-1 5-2.5V9"/></svg></span>
+          Graduate Monitoring
+        </a>
+      </li>
+      <li>
         <a class="nav-link<?= $activeNav === 'activity_log' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/activity_log.php">
           <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg></span>
           Activity Log

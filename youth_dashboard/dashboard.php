@@ -160,10 +160,16 @@ youth_header('My Dashboard', $displayName);
     <h1>Hi, <?= htmlspecialchars(explode(' ', trim($displayName))[0] ?: 'there') ?>!</h1>
     <p>Here's your profile, the training programs that fit you best, and where you stand.</p>
   </div>
-  <a class="yd-settings-link" href="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/settings.php">
-    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></svg>
-    Settings
-  </a>
+  <div style="display:flex; gap:.6rem; flex-wrap:wrap;">
+    <a class="yd-settings-link" href="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/my_followup.php">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
+      My Follow-up
+    </a>
+    <a class="yd-settings-link" href="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/settings.php">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></svg>
+      Settings
+    </a>
+  </div>
 </div>
 
 <?php if ($flashSuccess): ?>
