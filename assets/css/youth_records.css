@@ -58,6 +58,15 @@
   min-width: 200px;
 }
 
+/* Search box + Apply filters + Clear, side by side. */
+.yr-search-group {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 380px;
+  min-width: 0;
+}
+
 .yr-filters-row2 select {
   min-width: 150px;
 }
@@ -88,14 +97,17 @@
   background: var(--blue-800);
 }
 
+/* Outline buttons use the theme blue. */
 .yr-btn-outline {
   background: var(--white);
-  border-color: var(--line);
-  color: var(--ink-600);
+  border-color: var(--blue-700);
+  color: var(--blue-700);
 }
 
 .yr-btn-outline:hover {
-  background: var(--paper-50);
+  background: var(--blue-50);
+  border-color: var(--blue-800);
+  color: var(--blue-800);
 }
 
 /* ---------- Data table ---------- */
@@ -475,6 +487,21 @@
     flex: 1 1 auto;
     min-width: 0;
     width: 100%;
+  }
+
+  /* Search takes a full line; Apply filters / Clear sit underneath it. */
+  .yr-search-group {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .yr-search-group .yr-search {
+    flex: 1 1 100%;
+  }
+
+  .yr-search-group .yr-btn {
+    flex: 1;
   }
 
   .yr-filters-actions {

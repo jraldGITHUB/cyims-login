@@ -436,7 +436,14 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
       <div class="panel yr-filters-panel">
         <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
           <div class="yr-filters-row1">
-            <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, address, or barangay…" class="yr-search">
+            <!-- Search box, Apply filters and Clear sit together. -->
+            <div class="yr-search-group">
+              <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, address, or barangay…" class="yr-search">
+              <button type="submit" class="yr-btn yr-btn-primary">Apply filters</button>
+              <?php if ($hasActiveFilter): ?>
+                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
+              <?php endif; ?>
+            </div>
 
             <div class="yr-filters-actions">
               <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_archive.php">🗄 Archived Records</a>
@@ -474,11 +481,6 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
               <input type="checkbox" name="duplicates" value="1" <?= $filterDup ? 'checked' : '' ?>>
               Possible duplicates only<?= $dupCount > 0 ? ' (' . (int) $dupCount . ')' : '' ?>
             </label>
-
-            <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
-            <?php if ($hasActiveFilter): ?>
-              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
-            <?php endif; ?>
           </div>
         </form>
       </div>
@@ -491,7 +493,23 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
                 : 'No records match your search or filters.' ?>
           </p>
         <?php else: ?>
-          <div class="yr-table-scroll">
+          <!-- SCROLL BAR AT THE TOP: this table has 20 columns, so the real
+               scrollbar sits far down at the bottom. This copy stays at the top
+               (and sticks to the top of the screen while scrolling), with
+               left/right buttons. It is kept in sync with the table by the
+               script at the bottom of this file. Hidden if the table fits. -->
+          <div class="yr-scroll-top" id="yr-scroll-top">
+            <div class="yr-scroll-top-row">
+             
+              <span class="yr-scroll-btns">
+                <button type="button" class="yr-scroll-btn" data-yr-scroll="-1" aria-label="Scroll left" title="Scroll left">&#8249;</button>
+                <button type="button" class="yr-scroll-btn" data-yr-scroll="1" aria-label="Scroll right" title="Scroll right">&#8250;</button>
+              </span>
+            </div>
+            <div class="yr-topscroll" id="yr-topscroll" aria-hidden="true"><div class="yr-topscroll-inner"></div></div>
+          </div>
+
+          <div class="yr-table-scroll" id="yr-table-scroll">
             <table class="yr-table">
               <thead>
                 <tr>
@@ -675,7 +693,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
           </select>
         </label>
         <label>Age
-          <input type="number" name="age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
+          <input type="number" name="age" id="yr-age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
         </label>
       </div>
 
@@ -710,8 +728,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
 
       <div class="yr-form-row">
         <label>Date of birth
-          <input type="date" name="date_of_birth" value="<?= htmlspecialchars((string) ($formValues['date_of_birth'] ?? '')) ?>">
+          <input type="date" name="date_of_birth" id="yr-dob"
+                 max="<?= date('Y-m-d') ?>"
+                 min="<?= date('Y-m-d', (int) strtotime('-31 years +1 day')) ?>"
+                 value="<?= htmlspecialchars((string) ($formValues['date_of_birth'] ?? '')) ?>">
         </label>
+        <p id="yr-age-hint" style="margin:0.35rem 0 0; font-size:0.75rem; color:var(--ink-500);" hidden>Age is calculated automatically from the date of birth.</p>
       </div>
 
       <div class="yr-form-row yr-form-grid">
@@ -897,7 +919,182 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
   </div>
 </div>
 
+<!-- Easier sideways scrolling for the wide table (top bar, arrow buttons, drag). -->
+<style>
+  /* Sticks to the top of the screen while the table is on screen, so the
+     scrollbar is always within reach. Raise `top` if a fixed header covers it. */
+  .yr-scroll-top {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    margin: 0 0 0.5rem;
+    padding: 0.4rem 0 0.1rem;
+    background: var(--white, #fff);
+    border-bottom: 1px solid var(--line, #e3e7ee);
+  }
+  .yr-scroll-top.is-hidden { display: none; }
+  .yr-scroll-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.3rem;
+  }
+  .yr-scroll-hint { font-size: 0.74rem; color: var(--ink-500, #5b6472); }
+  .yr-scroll-btns { display: inline-flex; gap: 0.35rem; flex-shrink: 0; }
+  .yr-scroll-btn {
+    width: 34px;
+    height: 28px;
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line, #dcdfe6);
+    border-radius: 8px;
+    background: var(--white, #fff);
+    color: var(--blue-700, #0038a8);
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .yr-scroll-btn:hover { background: var(--blue-700, #0038a8); color: #fff; }
+  .yr-scroll-btn:focus-visible { outline: 3px solid rgba(0, 56, 168, 0.25); outline-offset: 2px; }
+
+  /* The copy of the scrollbar: a thick, easy-to-grab bar. */
+  .yr-topscroll { overflow-x: auto; overflow-y: hidden; height: 18px; }
+  .yr-topscroll-inner { height: 1px; }
+
+  /* Drag the table sideways with the mouse. */
+  .yr-table-scroll { cursor: grab; }
+  .yr-table-scroll.is-dragging { cursor: grabbing; user-select: none; }
+  .yr-table-scroll a, .yr-table-scroll button, .yr-table-scroll input, .yr-table-scroll select { cursor: pointer; }
+
+  @media screen and (max-width: 720px) {
+    .yr-scroll-hint { display: none; }
+    .yr-scroll-top-row { justify-content: flex-end; }
+  }
+</style>
+
+<script>
+// Wide-table helper: keeps the top scrollbar in step with the table, makes the
+// arrow buttons scroll it, lets the mouse drag the table sideways, and hides
+// the whole bar when the table already fits on screen.
+(function () {
+  var wrap = document.getElementById('yr-table-scroll');
+  var top = document.getElementById('yr-topscroll');
+  var bar = document.getElementById('yr-scroll-top');
+  if (!wrap || !top || !bar) { return; }
+  var inner = top.firstElementChild;
+
+  // Make the top bar exactly as wide as the table; hide it if nothing scrolls.
+  function size() {
+    inner.style.width = wrap.scrollWidth + 'px';
+    bar.classList.toggle('is-hidden', wrap.scrollWidth <= wrap.clientWidth + 1);
+  }
+
+  // Two-way sync. Only writes when the values differ, so no feedback loop.
+  top.addEventListener('scroll', function () {
+    if (wrap.scrollLeft !== top.scrollLeft) { wrap.scrollLeft = top.scrollLeft; }
+  });
+  wrap.addEventListener('scroll', function () {
+    if (top.scrollLeft !== wrap.scrollLeft) { top.scrollLeft = wrap.scrollLeft; }
+  });
+
+  // Arrow buttons: jump most of a screen width, smoothly.
+  bar.querySelectorAll('[data-yr-scroll]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var dir = Number(btn.getAttribute('data-yr-scroll')) || 1;
+      wrap.scrollBy({ left: dir * Math.max(300, wrap.clientWidth * 0.8), behavior: 'smooth' });
+    });
+  });
+
+  // Drag with the mouse (touch screens already scroll natively).
+  var dragging = false, moved = false, startX = 0, startLeft = 0;
+  wrap.addEventListener('mousedown', function (e) {
+    if (e.button !== 0 || e.target.closest('a, button, input, select, textarea, label')) { return; }
+    dragging = true; moved = false;
+    startX = e.pageX; startLeft = wrap.scrollLeft;
+  });
+  document.addEventListener('mousemove', function (e) {
+    if (!dragging) { return; }
+    var dx = e.pageX - startX;
+    if (!moved && Math.abs(dx) > 4) { moved = true; wrap.classList.add('is-dragging'); }
+    if (moved) { wrap.scrollLeft = startLeft - dx; e.preventDefault(); }
+  });
+  document.addEventListener('mouseup', function () {
+    dragging = false;
+    wrap.classList.remove('is-dragging');
+  });
+
+  window.addEventListener('resize', size);
+  window.addEventListener('load', size);
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(size);
+    ro.observe(wrap);
+    var table = wrap.querySelector('table');
+    if (table) { ro.observe(table); }
+  }
+  size();
+})();
+</script>
+
 <?php if ($isFocal): ?>
+<script>
+// Keeps Age and Date of birth in step. Once a birthday is picked, Age is
+// calculated from it and locked; a future date, or a date that makes the
+// youth younger than 15 or older than 30, is rejected. If the birthday is
+// cleared, Age can be typed by hand again.
+// UX only -- youth_save.php must enforce the same rule server-side.
+(function () {
+  var dob = document.getElementById('yr-dob');
+  var age = document.getElementById('yr-age');
+  var hint = document.getElementById('yr-age-hint');
+  if (!dob || !age) { return; }
+
+  // Whole years between the picked date and today (null if no valid date).
+  function calcAge(v) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    if (!m) { return null; }
+    var t = new Date();
+    var a = t.getFullYear() - Number(m[1]);
+    var tm = t.getMonth() + 1, td = t.getDate();
+    if (tm < Number(m[2]) || (tm === Number(m[2]) && td < Number(m[3]))) { a--; }
+    return a;
+  }
+
+  function sync() {
+    var a = calcAge(dob.value);
+    dob.setCustomValidity('');
+    if (a === null) {                    // no birthday: Age is typed by hand
+      age.readOnly = false;
+      if (hint) { hint.hidden = true; }
+      return;
+    }
+    if (hint) { hint.hidden = false; }
+    if (a < 0) {
+      age.readOnly = false;
+      dob.setCustomValidity('Date of birth cannot be in the future.');
+      return;
+    }
+    age.value = a;
+    age.readOnly = true;
+    if (a < 15 || a > 30) {
+      dob.setCustomValidity('That date of birth makes the youth ' + a + '. Youth records must be 15\u201330.');
+    }
+  }
+
+  dob.addEventListener('input', sync);
+  dob.addEventListener('change', sync);
+
+  // The Add button opens the modal without a reload, so re-sync each time.
+  var backdrop = document.getElementById('yr-modal-backdrop');
+  if (backdrop) {
+    backdrop.addEventListener('modal:opened', function () { setTimeout(sync, 0); });
+  }
+  sync();
+})();
+</script>
+
 <script>
 // Live duplicate check for the Add/Edit modal. While the person types, it
 // compares the form against every existing record using the same rules as

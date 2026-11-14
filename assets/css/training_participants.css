@@ -1,17 +1,17 @@
 /*
   training_participants.css -- page-specific styles for
   dashboard/training_participants.php. Loaded alongside
-  training_programs.css (see the extraStyles array in that page's
-  dashboard_header() call), not a replacement for it -- everything
-  reused from elsewhere (.panel, .yr-table, .yr-btn, .pill, .yr-icon-btn)
+  training_programs.css, not a replacement for it -- everything reused
+  from elsewhere (.panel, .yr-table, .yr-btn, .pill, .yr-icon-btn)
   stays as-is.
 
   Sections:
     1. Existing controls (status select, invite button, tooltip)
-    2. Capacity strip (the one big design moment on this page)
-    3. People rows: avatar, match bar, counts, empty states
-    4. "All Youth" backup dropdown
-    5. Phones: tables become stacked cards
+    2. Capacity hero (gradient banner at the top)
+    3. Panels: titles with spacing, accent bars, soft shadows
+    4. People rows: avatar, match bar, counts, empty states
+    5. "All Youth" backup dropdown
+    6. Phones: tables become stacked cards
 */
 
 /* ==================== 1. EXISTING CONTROLS ==================== */
@@ -39,8 +39,9 @@
 .tpp-enroll-btn {
   display: inline-flex;
   align-items: center;
-  padding: 0.4rem 0.8rem;
-  border-radius: var(--radius-sm);
+  gap: 0.3rem;
+  padding: 0.42rem 0.9rem;
+  border-radius: 999px;
   border: 1px solid var(--green-600);
   background: var(--white);
   color: var(--green-600);
@@ -49,12 +50,14 @@
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .tpp-enroll-btn:hover {
   background: var(--green-600);
   color: var(--white);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(47, 107, 70, 0.25);
 }
 
 .tpp-enroll-btn:focus-visible {
@@ -72,6 +75,8 @@
 .tpp-enroll-btn:disabled:hover {
   background: var(--paper-50);
   color: var(--ink-500);
+  transform: none;
+  box-shadow: none;
 }
 
 /* Invitation cell: "Invited" / "Declined" pill next to the button or the
@@ -138,17 +143,46 @@
   transform: translateY(0);
 }
 
-/* ==================== 2. CAPACITY STRIP ==================== */
-/* One look at the top of the page answers "how many slots are left to fill?".
-   Blue = enrolled, gold = invited and waiting, empty track = open. */
+/* ==================== 2. CAPACITY HERO ==================== */
+/* Dark blue gradient banner. One look answers "how many slots are left?".
+   Light blue = enrolled, gold = invited and waiting, empty track = open. */
 
 .tpp-summary {
-  margin-bottom: 1.5rem;
-  padding: 1.25rem 1.4rem 1.2rem;
-  background: var(--white);
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--blue-700);
-  border-radius: var(--radius-md);
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  margin-bottom: 1.75rem;
+  padding: 1.5rem 1.6rem 1.35rem;
+  color: #fff;
+  background: linear-gradient(135deg, var(--blue-900) 0%, var(--blue-700) 100%);
+  border-radius: 18px;
+  box-shadow: 0 14px 30px rgba(0, 56, 168, 0.22);
+}
+
+/* Soft circles for depth, same language as the program cards. */
+.tpp-summary::before,
+.tpp-summary::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.tpp-summary::before {
+  width: 240px;
+  height: 240px;
+  right: -70px;
+  top: -110px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.tpp-summary::after {
+  width: 150px;
+  height: 150px;
+  right: 110px;
+  bottom: -90px;
+  background: rgba(252, 209, 22, 0.14);
 }
 
 .tpp-summary-head {
@@ -156,47 +190,50 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.6rem 0.9rem;
-  margin-bottom: 0.9rem;
+  margin-bottom: 1.1rem;
 }
 
 .tpp-summary-dates {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.84rem;
+  gap: 0.45rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 0.8rem;
   font-weight: 600;
-  color: var(--ink-500);
+  color: rgba(255, 255, 255, 0.92);
 }
 
 .tpp-cap-line {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  margin: 0 0 0.7rem;
+  gap: 0.4rem;
+  margin: 0 0 0.85rem;
 }
 
 .tpp-cap-num {
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 600;
-  font-size: 2.6rem;
+  font-size: 3.2rem;
   line-height: 1;
-  color: var(--blue-900);
+  color: #fff;
   font-variant-numeric: tabular-nums;
 }
 
 .tpp-cap-of {
   font-size: 1rem;
-  color: var(--ink-500);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .tpp-cap-bar {
   display: flex;
-  height: 12px;
+  height: 14px;
   border-radius: 999px;
-  background: var(--paper-50);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18);
   overflow: hidden;
 }
 
@@ -207,7 +244,7 @@
   animation: tpp-fill 0.7s ease-out both;
 }
 
-.tpp-seg.is-enrolled { background: var(--blue-700); }
+.tpp-seg.is-enrolled { background: linear-gradient(90deg, #9fc0ff, #ffffff); }
 .tpp-seg.is-invited { background: #fcd116; }
 
 @keyframes tpp-fill {
@@ -218,26 +255,30 @@
 .tpp-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1.4rem;
-  margin: 0.8rem 0 0;
+  gap: 0.5rem 0.6rem;
+  margin: 1rem 0 0;
   padding: 0;
   list-style: none;
-  font-size: 0.82rem;
-  color: var(--ink-500);
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.82);
 }
 
+/* Each legend item is a small glass chip. */
 .tpp-legend li {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
+  padding: 0.28rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .tpp-legend strong {
-  color: var(--ink-900);
+  color: #fff;
   font-variant-numeric: tabular-nums;
 }
 
-.tpp-legend .is-muted { color: var(--ink-400, var(--ink-500)); }
+.tpp-legend .is-muted { color: rgba(255, 255, 255, 0.6); }
 
 .tpp-dot {
   width: 10px;
@@ -246,58 +287,147 @@
   flex-shrink: 0;
 }
 
-.tpp-dot.is-enrolled { background: var(--blue-700); }
+.tpp-dot.is-enrolled { background: #cfe0ff; }
 .tpp-dot.is-invited { background: #fcd116; }
 .tpp-dot.is-open {
-  background: var(--paper-50);
-  box-shadow: inset 0 0 0 2px var(--line);
+  background: transparent;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.65);
 }
 
-/* ==================== 3. PEOPLE ROWS ==================== */
+/* ==================== 3. PANELS + TITLES ==================== */
+/* Page-scoped: every panel gets a gradient accent line, a softer shadow and
+   a title with real breathing room above the content. */
 
-/* Title-to-table spacing on the enrolled panel (shared .yr-table-panel base
-   styling isn't edited here, so this is a page-scoped override). */
-.yr-table-panel > .panel-title {
-  margin-bottom: 0.85rem;
+.yr-table-panel,
+.tpp-recommended-panel,
+.tpp-backup-panel {
+  position: relative;
+  overflow: hidden;
+  padding-top: 1.6rem;
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.05);
 }
 
+.yr-table-panel::before,
+.tpp-recommended-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--blue-700), #fcd116);
+}
+
+/* The title: display font, accent bar on the left, space below. */
+.yr-table-panel > .panel-title,
+.tpp-recommended-panel > .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  padding-left: 0.85rem;
+  position: relative;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--blue-900);
+}
+
+.yr-table-panel > .panel-title::before,
+.tpp-recommended-panel > .panel-title::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  height: 1.3em;
+  transform: translateY(-50%);
+  border-radius: 4px;
+  background: var(--blue-700);
+}
+
+/* Enrolled panel has no subtitle, so give the table its own gap. */
 .yr-table-panel .yr-table-scroll {
-  margin-top: 0;
+  margin-top: 1rem;
+}
+
+/* Subtitle under a title. */
+.tpp-recommended-panel > .panel-sub {
+  margin: 0 0 1.1rem;
+  padding-left: 0.85rem;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--ink-500);
+  max-width: 78ch;
+}
+
+/* Recommended panel: soft blue wash so it stands apart from the others. */
+.tpp-recommended-panel {
+  background: linear-gradient(180deg, #f4f7ff 0%, var(--white) 140px);
+}
+
+.tpp-panel-icon {
+  flex-shrink: 0;
+  display: inline-block;
+  padding: 5px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--blue-700);
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(0, 56, 168, 0.3);
 }
 
 /* Small count next to a panel title */
 .tpp-count {
   display: inline-block;
-  margin-left: 0.45rem;
-  padding: 0.05rem 0.55rem;
+  margin-left: 0.2rem;
+  padding: 0.1rem 0.6rem;
   border-radius: 999px;
-  background: var(--paper-50);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--ink-500);
+  background: var(--blue-700);
+  color: #fff;
   font-family: var(--font-body);
   font-style: normal;
   font-size: 0.74rem;
   font-weight: 700;
-  vertical-align: 2px;
+  line-height: 1.4;
+}
+
+/* ==================== 4. PEOPLE ROWS ==================== */
+
+.tpp-table thead th {
+  background: var(--paper-50);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+  border-bottom: 1px solid var(--line);
+}
+
+.tpp-table tbody td {
+  vertical-align: middle;
 }
 
 /* Avatar + name */
 .tpp-person {
   display: inline-flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.7rem;
   min-width: 0;
 }
 
 .tpp-avatar {
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--blue-50, #e8efff);
+  background: linear-gradient(135deg, #dbe6ff, #b9ccf5);
   color: var(--blue-700);
+  border: 2px solid var(--white);
+  box-shadow: 0 2px 6px rgba(0, 56, 168, 0.18);
   font-family: var(--font-body);
   font-size: 0.72rem;
   font-weight: 700;
@@ -321,7 +451,7 @@
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 600;
-  font-size: 1rem;
+  font-size: 1.05rem;
   line-height: 1;
   color: var(--blue-900);
   font-variant-numeric: tabular-nums;
@@ -331,7 +461,7 @@
 .tpp-match-bar {
   display: block;
   width: 100%;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
   background: var(--paper-50);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -342,23 +472,22 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--blue-700);
+  background: linear-gradient(90deg, var(--blue-700), #5b8def);
 }
 
-/* Recommended Participants panel */
-.tpp-recommended-panel .panel-title {
-  display: flex;
-  align-items: center;
-}
+/* Desktop only: soft zebra rows + hover highlight. */
+@media screen and (min-width: 721px) {
+  .tpp-table tbody tr {
+    transition: background 0.15s ease;
+  }
 
-.tpp-panel-icon {
-  margin-right: 0.4rem;
-  flex-shrink: 0;
-  color: var(--blue-700);
-}
+  .tpp-table tbody tr:nth-child(even) {
+    background: rgba(244, 247, 255, 0.55);
+  }
 
-.tpp-recommended-panel .yr-table-scroll {
-  margin-top: 0.85rem;
+  .tpp-table tbody tr:hover {
+    background: #eaf0ff;
+  }
 }
 
 /* Empty states: say what's missing and what to do next */
@@ -367,12 +496,23 @@
   flex-direction: column;
   align-items: center;
   gap: 0.6rem;
-  padding: 1.6rem 1rem 1.3rem;
+  margin-top: 0.75rem;
+  padding: 1.8rem 1rem 1.5rem;
   text-align: center;
   color: var(--ink-500);
+  border: 1.5px dashed var(--line);
+  border-radius: 14px;
+  background: var(--paper-50);
 }
 
-.tpp-empty svg { color: var(--ink-400, var(--ink-500)); }
+.tpp-empty svg {
+  box-sizing: content-box;
+  padding: 10px;
+  border-radius: 50%;
+  background: var(--white);
+  color: var(--blue-700);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
 
 .tpp-empty p {
   margin: 0;
@@ -381,11 +521,13 @@
   line-height: 1.5;
 }
 
-/* ==================== 4. ALL YOUTH BACKUP DROPDOWN ==================== */
+/* ==================== 5. ALL YOUTH BACKUP DROPDOWN ==================== */
 /* Dashed outline marks it as the secondary, fallback list. */
 
 .tpp-backup-panel {
   border-style: dashed;
+  padding-top: 1.25rem;
+  background: var(--paper-50);
 }
 
 .tpp-backup-toggle {
@@ -414,14 +556,14 @@
 .tpp-backup-title {
   display: block;
   font-family: var(--font-display);
-  font-size: 1.05rem;
+  font-size: 1.15rem;
   font-weight: 600;
   color: var(--blue-900);
 }
 
 .tpp-backup-sub {
   display: block;
-  margin-top: 0.15rem;
+  margin-top: 0.3rem;
   font-size: 0.82rem;
   line-height: 1.4;
   color: var(--ink-500);
@@ -435,7 +577,7 @@
 }
 
 .tpp-backup-need {
-  padding: 0.22rem 0.65rem;
+  padding: 0.25rem 0.7rem;
   border: 1px solid #f3dfa8;
   border-radius: 20px;
   background: #fff9e0;
@@ -446,6 +588,11 @@
 }
 
 .tpp-backup-chevron {
+  box-sizing: content-box;
+  padding: 6px;
+  border-radius: 50%;
+  background: var(--white);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
   color: var(--ink-500);
   transition: transform 0.2s ease;
 }
@@ -455,20 +602,23 @@
 }
 
 .tpp-backup-body {
-  margin-top: 1.1rem;
-  padding-top: 1.1rem;
-  border-top: 1px solid var(--line);
+  margin-top: 1.2rem;
+  padding-top: 1.2rem;
+  border-top: 1px dashed var(--line);
 }
 
 .tpp-backup-body[hidden] { display: none; }
 
-/* ==================== 5. PHONES ==================== */
+/* ==================== 6. PHONES ==================== */
 /* Tables turn into stacked cards: the name on top, then one labelled line
    per detail, with the action at the bottom. */
 
 @media screen and (max-width: 720px) {
-  .tpp-summary { padding: 1.1rem 1rem; }
-  .tpp-cap-num { font-size: 2.2rem; }
+  .tpp-summary { padding: 1.25rem 1.05rem; border-radius: 16px; }
+  .tpp-cap-num { font-size: 2.6rem; }
+
+  .yr-table-panel > .panel-title,
+  .tpp-recommended-panel > .panel-title { font-size: 1.1rem; }
 
   .yr-table.tpp-table,
   .yr-table.tpp-table tbody,
@@ -486,6 +636,7 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
     background: var(--white);
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
   }
 
   .yr-table.tpp-table td {
@@ -559,5 +710,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tpp-seg { animation: none; }
-  .tpp-backup-chevron { transition: none; }
+  .tpp-backup-chevron,
+  .tpp-enroll-btn,
+  .tpp-table tbody tr { transition: none; }
+  .tpp-enroll-btn:hover { transform: none; }
 }

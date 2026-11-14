@@ -941,6 +941,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
         }
     }
 
+       // Programs that already exist in training_programs are left out of the suggestions.
+    $normProgram = static fn($v): string => strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $v)));
+    $existingProgramNames = [];
+    $existingRes = supabase_select($accessToken, 'training_programs', 'select=name');
+    foreach ($existingRes['rows'] ?? [] as $exRow) {
+        $existingProgramNames[$normProgram($exRow['name'] ?? '')] = true;
+    }
+
     $suggestRows = [];
     $suggestRemaining = 0;
     $programDemand = [];   // lowercase program name => ['name' => shown name, 'youth' => [ids], 'rank' => sum of positions]
@@ -950,7 +958,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
             $suggestRemaining++;
             continue;
         }
+        // Drop suggestions that match an existing program name.
+        $names = array_values(array_filter($names, static fn($nm) => !isset($existingProgramNames[$normProgram($nm)])));
+        if (empty($names)) {
+            continue;   // every suggestion for this skill already exists: skip the row
+        }
         $suggestRows[] = ['skill' => (string) $sk, 'youth' => (int) $n, 'programs' => $names];
+        
         foreach ($names as $pos => $pname) {
             $pk = strtolower(trim((string) preg_replace('/\s+/', ' ', $pname)));
             if (!isset($programDemand[$pk])) {

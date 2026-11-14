@@ -229,17 +229,16 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
       <?php
         $summary = $summaryByName[$p['name']] ?? null;
         // active_enrolled -> capacity bar (a drop frees a slot).
-        // total_enrolled  -> Implemented badge (anyone ever engaged).
-        $enrolled = $summary['active_enrolled'] ?? 0;
-        $everEnrolled = $summary['total_enrolled'] ?? 0;
+        $enrolled = (int) ($summary['active_enrolled'] ?? 0);
         $slots = (int) $p['slots'];
-        $pct = $slots > 0 ? min(100, round($enrolled / $slots * 100)) : 0;
-        $implemented = $everEnrolled > 0;
+        $pct = $slots > 0 ? min(100, (int) round($enrolled / $slots * 100)) : 0;
+        $slotsLeft = max(0, $slots - $enrolled);
+        $isFull = $slots > 0 && $enrolled >= $slots;
         $statusKey = strtolower($p['status'] ?? '');
         $statusColor = $statusColors[$p['status']] ?? 'gray';
         $visual = program_visual($p['name']);
 
-        // NEW: time label + map link for the card
+        // Time label + map link for the card
         $timeLabel = '';
         if (!empty($p['start_time'])) {
             $timeLabel = date('g:i A', (int) strtotime($p['start_time']));
@@ -251,85 +250,93 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         $mapUrl = $hasPin
             ? 'https://www.google.com/maps/search/?api=1&query=' . urlencode($p['latitude'] . ',' . $p['longitude'])
             : '';
+        $hasMeta = !empty($p['start_date']) || $timeLabel !== '' || !empty($p['location']);
       ?>
-      <div class="tp-card tp-status-<?= htmlspecialchars($statusKey) ?>">
-        <div class="tp-card-top">
-          <div class="tp-badges">
-            <span class="pill <?= $statusColor ?>"><?= htmlspecialchars($p['status']) ?></span>
-            <?php if (!empty($p['focus_skill'])): ?>
-              <span class="tp-focus-pill <?= htmlspecialchars($visual[1]) ?>"><?= htmlspecialchars($p['focus_skill']) ?></span>
-            <?php endif; ?>
-            <?php if (($p['status'] ?? '') !== 'Completed'): ?>
-              <span class="tp-impl-badge <?= $implemented ? 'is-yes' : 'is-no' ?>" title="<?= $implemented ? 'Youth have actually enrolled in this program' : 'No youth have enrolled in this program yet' ?>">
-                <?php if ($implemented): ?>
-                  <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M6.5 10.3l2.3 2.3 4.7-5"/></svg>
-                  Implemented
-                <?php else: ?>
-                  <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5" stroke-dasharray="2.2 2.2"/></svg>
-                  Not yet implemented
-                <?php endif; ?>
-              </span>
+      <div class="tp-card <?= htmlspecialchars($visual[1]) ?> tp-status-<?= htmlspecialchars($statusKey) ?>">
+
+        <!-- Colored banner: status on the left, edit/delete on the right -->
+        <div class="tp-banner">
+          <div class="tp-card-top">
+            <div class="tp-badges">
+              <span class="pill <?= $statusColor ?>"><?= htmlspecialchars($p['status']) ?></span>
+            </div>
+            <?php if ($isFocal): ?>
+              <div class="tp-card-actions">
+                <a class="yr-icon-btn" title="Edit" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?edit=<?= urlencode($p['id']) ?><?= '&' . ltrim(qs(), '?') ?>">
+                  <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5l3 3-9 9-3.5.5.5-3.5z"/></svg>
+                </a>
+                <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_program_delete.php" onsubmit="return confirm('Delete <?= htmlspecialchars(addslashes($p['name'])) ?>? This can\'t be undone.');" style="display:inline;">
+                  <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                  <input type="hidden" name="program_id" value="<?= htmlspecialchars($p['id']) ?>">
+                  <input type="hidden" name="name" value="<?= htmlspecialchars($p['name']) ?>">
+                  <button type="submit" class="yr-icon-btn yr-icon-btn-danger" title="Delete">
+                    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M8 6V4.5a1 1 0 011-1h2a1 1 0 011 1V6M6 6l.6 9.4a1 1 0 001 .9h4.8a1 1 0 001-.9L14 6"/></svg>
+                  </button>
+                </form>
+              </div>
             <?php endif; ?>
           </div>
-          <?php if ($isFocal): ?>
-            <div class="tp-card-actions">
-              <a class="yr-icon-btn" title="Edit" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php?edit=<?= urlencode($p['id']) ?><?= '&' . ltrim(qs(), '?') ?>">
-                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5l3 3-9 9-3.5.5.5-3.5z"/></svg>
-              </a>
-              <form method="post" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_program_delete.php" onsubmit="return confirm('Delete <?= htmlspecialchars(addslashes($p['name'])) ?>? This can\'t be undone.');" style="display:inline;">
-                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-                <input type="hidden" name="program_id" value="<?= htmlspecialchars($p['id']) ?>">
-                <input type="hidden" name="name" value="<?= htmlspecialchars($p['name']) ?>">
-                <button type="submit" class="yr-icon-btn yr-icon-btn-danger" title="Delete">
-                  <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M8 6V4.5a1 1 0 011-1h2a1 1 0 011 1V6M6 6l.6 9.4a1 1 0 001 .9h4.8a1 1 0 001-.9L14 6"/></svg>
-                </button>
-              </form>
-            </div>
-          <?php endif; ?>
+          <span class="tp-banner-art" aria-hidden="true"><?= $visual[0] ?></span>
         </div>
 
-        <div class="tp-title-row">
-          <div class="tp-avatar <?= htmlspecialchars($visual[1]) ?>"><?= $visual[0] ?></div>
-          <p class="tp-name"><?= htmlspecialchars($p['name']) ?></p>
-        </div>
-        <?php if (!empty($p['description'])): ?><p class="tp-desc"><?= htmlspecialchars($p['description']) ?></p><?php endif; ?>
+        <div class="tp-body">
+          <div class="tp-title-row">
+            <div class="tp-avatar"><?= $visual[0] ?></div>
+            <div class="tp-title-text">
+              <p class="tp-name"><?= htmlspecialchars($p['name']) ?></p>
+              <?php if (!empty($p['focus_skill'])): ?>
+                <span class="tp-focus-pill"><?= htmlspecialchars($p['focus_skill']) ?></span>
+              <?php endif; ?>
+            </div>
+          </div>
 
-        <div class="tp-meta-grid">
-          <?php if (!empty($p['start_date'])): ?>
-            <div class="tp-meta-item">
-              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="14" height="12" rx="1.5"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg></span>
-              <span><span class="tp-meta-label">Duration</span><span class="tp-meta-value"><?= htmlspecialchars(date('M j, Y', (int) strtotime($p['start_date']))) ?><?= !empty($p['end_date']) ? ' – ' . htmlspecialchars(date('M j, Y', (int) strtotime($p['end_date']))) : '' ?></span></span>
+          <?php if (!empty($p['description'])): ?><p class="tp-desc"><?= htmlspecialchars($p['description']) ?></p><?php endif; ?>
+
+          <?php if ($hasMeta): ?>
+            <div class="tp-meta-grid">
+              <?php if (!empty($p['start_date'])): ?>
+                <div class="tp-meta-item">
+                  <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="14" height="12" rx="1.5"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg></span>
+                  <span><span class="tp-meta-label">Duration</span><span class="tp-meta-value"><?= htmlspecialchars(date('M j, Y', (int) strtotime($p['start_date']))) ?><?= !empty($p['end_date']) ? ' – ' . htmlspecialchars(date('M j, Y', (int) strtotime($p['end_date']))) : '' ?></span></span>
+                </div>
+              <?php endif; ?>
+              <?php if ($timeLabel !== ''): ?>
+                <div class="tp-meta-item">
+                  <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4.2l2.8 1.8"/></svg></span>
+                  <span><span class="tp-meta-label">Time</span><span class="tp-meta-value"><?= htmlspecialchars($timeLabel) ?></span></span>
+                </div>
+              <?php endif; ?>
+              <?php if (!empty($p['location'])): ?>
+                <div class="tp-meta-item is-wide">
+                  <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg></span>
+                  <span>
+                    <span class="tp-meta-label">Location</span>
+                    <span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span>
+                    <?php if ($mapUrl !== ''): ?>
+                      <a class="tp-map-link" href="<?= htmlspecialchars($mapUrl) ?>" target="_blank" rel="noopener">View on map</a>
+                    <?php endif; ?>
+                  </span>
+                </div>
+              <?php endif; ?>
             </div>
           <?php endif; ?>
-          <?php if ($timeLabel !== ''): ?>
-            <div class="tp-meta-item">
-              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4.2l2.8 1.8"/></svg></span>
-              <span><span class="tp-meta-label">Time</span><span class="tp-meta-value"><?= htmlspecialchars($timeLabel) ?></span></span>
-            </div>
-          <?php endif; ?>
-          <?php if (!empty($p['location'])): ?>
-            <div class="tp-meta-item">
-              <span class="tp-meta-icon"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg></span>
-              <span>
-                <span class="tp-meta-label">Location</span>
-                <span class="tp-meta-value"><?= htmlspecialchars($p['location']) ?></span>
-                <?php if ($mapUrl !== ''): ?>
-                  <a class="tp-map-link" href="<?= htmlspecialchars($mapUrl) ?>" target="_blank" rel="noopener">View on map</a>
-                <?php endif; ?>
-              </span>
-            </div>
-          <?php endif; ?>
-        </div>
 
-        <div class="tp-progress">
-          <div class="tp-progress-head"><span>Participants</span><span><?= (int) $enrolled ?> / <?= $slots ?> <span class="tp-progress-pct">(<?= $pct ?>%)</span></span></div>
-          <div class="tp-progress-track"><div class="tp-progress-fill" style="width: <?= $pct ?>%;"></div></div>
-        </div>
+          <div class="tp-progress">
+            <div class="tp-progress-head">
+              <span>Participants</span>
+              <span><strong><?= $enrolled ?></strong> / <?= $slots ?> <span class="tp-progress-pct">(<?= $pct ?>%)</span></span>
+            </div>
+            <div class="tp-progress-track"><div class="tp-progress-fill<?= $isFull ? ' is-full' : '' ?>" style="width: <?= $pct ?>%;"></div></div>
+            <?php if ($slots > 0): ?>
+              <p class="tp-progress-note<?= $isFull ? ' is-full' : '' ?>"><?= $isFull ? 'Fully booked' : $slotsLeft . ' slot' . ($slotsLeft === 1 ? '' : 's') . ' left' ?></p>
+            <?php endif; ?>
+          </div>
 
-        <a class="yr-btn yr-btn-outline" style="margin-top:0.9rem; width:100%; justify-content:center;" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participants.php?program_id=<?= urlencode($p['id']) ?>">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><circle cx="7" cy="6.5" r="2.6"/><path d="M2.3 16c0-2.7 2.1-4.7 4.7-4.7s4.7 2 4.7 4.7"/><circle cx="14.5" cy="7" r="1.9"/><path d="M12.6 11.9c1.9.4 3.2 1.9 3.2 4.1"/></svg>
-          Manage participants
-        </a>
+          <a class="yr-btn tp-manage-btn" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_participants.php?program_id=<?= urlencode($p['id']) ?>">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="2.6"/><path d="M2.3 16c0-2.7 2.1-4.7 4.7-4.7s4.7 2 4.7 4.7"/><circle cx="14.5" cy="7" r="1.9"/><path d="M12.6 11.9c1.9.4 3.2 1.9 3.2 4.1"/></svg>
+            Manage participants
+          </a>
+        </div>
       </div>
     <?php endforeach; ?>
   </div>
@@ -371,14 +378,14 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         <label>End date<input type="date" name="end_date" id="tp-end-date" value="<?= htmlspecialchars((string) ($formValues['end_date'] ?? '')) ?>"></label>
       </div>
 
-      <!-- NEW: daily time -->
+      <!-- Daily time -->
       <div class="yr-form-row yr-form-grid">
         <label>Start time<input type="time" name="start_time" id="tp-start-time" value="<?= htmlspecialchars(substr((string) ($formValues['start_time'] ?? ''), 0, 5)) ?>"></label>
         <label>End time<input type="time" name="end_time" id="tp-end-time" value="<?= htmlspecialchars(substr((string) ($formValues['end_time'] ?? ''), 0, 5)) ?>"></label>
       </div>
       <p class="tp-dates-hint" id="tp-dates-hint" hidden></p>
 
-      <!-- NEW: venue name + map picker -->
+      <!-- Venue name + map picker -->
       <div class="yr-form-row">
         <label>Location
           <input type="text" name="location" id="tp-location" placeholder="e.g. Libona Gymnasium" value="<?= htmlspecialchars((string) ($formValues['location'] ?? '')) ?>">
