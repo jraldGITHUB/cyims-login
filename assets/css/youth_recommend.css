@@ -640,24 +640,7 @@
   color: var(--ink-900);
 }
 
-.rec-result-title strong {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.3rem;
-}
 
-.rec-result-title strong .pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: auto;
-  margin: 0 !important;
-  margin-top: 0;
-  padding: 0.18rem 0.6rem;
-  font-size: 0.68rem;
-  line-height: 1.2;
-}
 
 .rec-result-title span {
   display: block;

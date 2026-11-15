@@ -11,6 +11,9 @@ require_role(['head', 'focal_person']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 
+// Focal person can record/edit follow-ups. Head is view-only.
+$canEdit = (($_SESSION['user']['role'] ?? '') === 'focal_person');
+
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
@@ -80,7 +83,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $nextDate = trim((string) ($_POST['next_followup_date'] ?? ''));
     $markDone = ($_POST['mark_completed'] ?? '') === '1';
 
-    if (!hash_equals($csrfToken, (string) ($_POST['csrf_token'] ?? ''))) {
+    if (!$canEdit) {
+        // Server-side enforcement: head is view-only, even if the form is posted manually.
+        $err = 'Only the focal person can record follow-ups.';
+    } elseif (!hash_equals($csrfToken, (string) ($_POST['csrf_token'] ?? ''))) {
         $err = 'Your session expired. Please try again.';
     } elseif (!gm_uuid($enrollmentId)) {
         $err = 'Invalid training record.';
@@ -197,7 +203,7 @@ if ($isDetail) {
     }));
 }
 
-dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of training graduates');
+dashboard_header('graduate_monitoring', 'Graduate Monitoring', $canEdit ? 'Follow-up of training graduates' : 'Follow-up of training graduates (view only)');
 ?>
 <style>
   .gm-badge { display:inline-block; padding:.18rem .6rem; border-radius:999px; font-size:.72rem; font-weight:600; white-space:nowrap; }
@@ -226,6 +232,7 @@ dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of tra
   .gm-banner { padding:.75rem 1rem; border-radius:8px; margin-bottom:1.2rem; font-size:.86rem; }
   .gm-banner.ok { background:#e1f4e7; color:#17693a; border:1px solid #b9e3c8; }
   .gm-banner.err { background:#fbe9eb; color:#a90f21; border:1px solid #f3c6c6; }
+  .gm-banner.info { background:#e8eefc; color:#0038a8; border:1px solid #c5d3f5; }
   .gm-muted { color:#6b7280; font-size:.84rem; }
   .gm-row-overdue td { background:#fff8f8; }
   .gm-stat-link { text-decoration:none; color:inherit; }
@@ -234,6 +241,7 @@ dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of tra
 <?php if ($flashSuccess): ?><div class="gm-banner ok" role="status"><?= gm_h($flashSuccess) ?></div><?php endif; ?>
 <?php if ($flashError): ?><div class="gm-banner err" role="alert"><?= gm_h($flashError) ?></div><?php endif; ?>
 <?php if ($loadError): ?><div class="gm-banner err" role="alert"><?= gm_h($loadError) ?></div><?php endif; ?>
+<?php if (!$canEdit): ?><div class="gm-banner info" role="status">You have view-only access. Only the focal person can record follow-ups.</div><?php endif; ?>
 
 <?php if ($isDetail): ?>
   <p><a class="gm-link" href="<?= gm_h($selfUrl) ?>">&larr; Back to all graduates</a></p>
@@ -299,6 +307,7 @@ dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of tra
       </div>
     </div>
 
+    <?php if ($canEdit): ?>
     <div class="panel" id="record-form" style="margin-bottom:1.5rem;">
       <p class="panel-title">Record a follow-up</p>
       <p class="panel-sub">Log a contact attempt. Leave the schedule on “Additional attempt” to add another contact without creating a new scheduled follow-up.</p>
@@ -342,6 +351,7 @@ dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of tra
         <button type="submit" class="gm-btn" id="gm-save">Save follow-up</button>
       </form>
     </div>
+    <?php endif; ?>
 
     <div class="panel yr-table-panel">
       <div class="section-heading" style="margin:0; padding:1.3rem 1.4rem 0;"><h2 style="font-size:.95rem;">Contact history</h2></div>
@@ -369,6 +379,7 @@ dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of tra
       <?php endif; ?>
     </div>
 
+    <?php if ($canEdit): ?>
     <script>
     (function () {
       var f = document.getElementById('gm-record-form');
@@ -390,6 +401,7 @@ dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of tra
       });
     })();
     </script>
+    <?php endif; ?>
   <?php endif; ?>
 
 <?php else: ?>
@@ -466,7 +478,7 @@ dashboard_header('graduate_monitoring', 'Graduate Monitoring', 'Follow-up of tra
               <td><?= gm_badge((string) $g['monitoring_status'], !empty($g['is_overdue'])) ?></td>
               <td>
                 <a class="gm-link" href="<?= gm_h($selfUrl . '?id=' . urlencode((string) $g['enrollment_id'])) ?>">View Details</a>
-                <?php if ($g['monitoring_status'] !== 'completed'): ?>
+                <?php if ($canEdit && $g['monitoring_status'] !== 'completed'): ?>
                   <a class="gm-link" href="<?= gm_h($selfUrl . '?id=' . urlencode((string) $g['enrollment_id'])) ?>#record-form">Record Follow-up</a>
                 <?php endif; ?>
               </td>

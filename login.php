@@ -42,7 +42,7 @@ unset($_SESSION['old_email']);
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/auth.css">
-<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/skeleton.css">
+
 </head>
 <body>
 <div class="auth-shell">

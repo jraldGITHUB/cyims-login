@@ -12,9 +12,7 @@ require_role(['head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 
-// Display name for the hero banner greeting only -- falls back gracefully
-// if the session doesn't carry a full_name/name field, so this never
-// throws even if the auth payload shape changes.
+
 $headDisplayName = $_SESSION['user']['full_name']
     ?? $_SESSION['user']['name']
     ?? $_SESSION['user']['email']

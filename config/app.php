@@ -9,7 +9,7 @@ declare(strict_types=1);
  * subfolder instead (e.g. https://example.com/cyims/login.php),
  * set it to '/cyims'.
  */
-define('BASE_URL', 'https://libona-youth-livelihood-programs.great-site.net/landing.php');
+define('BASE_URL', '');
 
 /**
  * How long a signed-in session may sit idle before the user is

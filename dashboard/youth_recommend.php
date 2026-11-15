@@ -3,6 +3,20 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../config/gemini.php';
+// NEW: optional Llama (Groq) fallback settings. If config/openai.php is missing
+// or has no key, the page behaves exactly as before (Gemini only).
+if (is_file(__DIR__ . '/../config/openai.php')) {
+    require_once __DIR__ . '/../config/openai.php';
+}
+if (!defined('OPENAI_API_KEY')) {
+    define('OPENAI_API_KEY', (string) (getenv('OPENAI_API_KEY') ?: ''));
+}
+if (!defined('OPENAI_BASE_URL')) {
+    define('OPENAI_BASE_URL', 'https://api.groq.com/openai/v1');
+}
+if (!defined('OPENAI_MODEL')) {
+    define('OPENAI_MODEL', 'llama-3.3-70b-versatile');
+}
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/dashboard_layout.php';
@@ -50,31 +64,43 @@ if ($runAnalysis || isset($_GET['history_run'])) {
 }
 $activeResultMode = $_SESSION['rec_active_mode'] ?? null;
 
+// =====================================================================
+// AI PROVIDERS: Gemini first, Llama (Groq) as the fallback.
+// Only ONE model is ever called at a time: Llama is contacted only AFTER
+// Gemini has finished failing for that prompt, never in parallel.
+// =====================================================================
+
+/** Seconds Gemini is skipped after it failed (only when Llama is configured as a fallback). */
+const AI_GEMINI_COOLDOWN_SECONDS = 300;
+
 /**
- * FUNCTION SUMMARY: Sends one prompt to Google's Gemini API and returns the
- * raw JSON text it answers with (or a plain-English error). Retries busy /
- * rate-limited responses up to 3 times before giving up.
- *
- * Calls the Gemini API (the single model named by GEMINI_MODEL in
- * config/gemini.php) and returns the raw text response.
- *
- * There is no backup model: if GEMINI_MODEL is busy, this retries the SAME
- * model up to 3 times with growing pauses (503/500/502/504/429 and network
- * hiccups are usually short-lived), then gives up with a plain-English error
- * that includes Google's own message. Errors that retrying can't fix (wrong
- * model name, bad key, bad request) are returned immediately.
+ * FUNCTION SUMMARY: True when a real Llama (Groq) key has been set, i.e. the fallback exists.
+ */
+function openai_configured(): bool
+{
+    return OPENAI_API_KEY !== '' && OPENAI_API_KEY !== 'YOUR-OPENAI-API-KEY';
+}
+
+/**
+ * FUNCTION SUMMARY: True when a real Gemini key has been set.
+ */
+function gemini_configured(): bool
+{
+    return GEMINI_API_KEY !== '' && GEMINI_API_KEY !== 'YOUR-GEMINI-API-KEY';
+}
+
+/**
+ * FUNCTION SUMMARY: Calls Google's Gemini API ONLY (no fallback inside here).
+ * Retries busy / rate-limited responses up to $maxAttempts times, then returns
+ * a plain-English error. The fallback decision lives in ai_generate().
  *
  * @return array{ok: bool, text: string, error: ?string}
  */
-function gemini_generate(string $prompt): array
+function gemini_call(string $prompt, int $maxAttempts = 3): array
 {
-    if (GEMINI_API_KEY === '' || GEMINI_API_KEY === 'YOUR-GEMINI-API-KEY') {
+    if (!gemini_configured()) {
         return ['ok' => false, 'text' => '', 'error' => 'Gemini API key is not set. Edit config/gemini.php with your real key from https://aistudio.google.com/apikey.'];
     }
-
-    // 3 attempts x up to 35s each, plus pauses -- the default php.ini
-    // max_execution_time (often 30s) would kill the request mid-retry.
-    set_time_limit(150);
 
     $body = json_encode([
         'contents' => [['parts' => [['text' => $prompt]]]],
@@ -94,7 +120,7 @@ function gemini_generate(string $prompt): array
     // Key goes in a header, not the URL, so it can't leak into web-server
     // or proxy access logs.
     $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . GEMINI_MODEL . ':generateContent';
-    $pauses = [0, 3, 6]; // seconds to wait before attempt #1, #2, #3
+    $pauses = array_slice([0, 3, 6], 0, max(1, $maxAttempts)); // seconds to wait before each attempt
     $retryableStatuses = [429, 500, 502, 503, 504];
 
     $lastStatus = 0;
@@ -137,7 +163,7 @@ function gemini_generate(string $prompt): array
         }
 
         // Anything else that isn't success (404 model not found, 400 bad request,
-        // 403 key problem...) won't fix itself -- show Google's real message now.
+        // 403 key problem...) won't fix itself -- return Google's real message now.
         if ($status < 200 || $status >= 300) {
             return ['ok' => false, 'text' => '', 'error' => ($message !== '' ? $message : ('Gemini API returned HTTP ' . $status . '.'))
                 . ' (model: ' . GEMINI_MODEL . ')'];
@@ -155,17 +181,172 @@ function gemini_generate(string $prompt): array
 
     // All attempts failed -- explain it in plain English.
     if ($lastStatus === 429) {
-        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s rate limit was hit on ' . GEMINI_MODEL . '. Wait a minute and click Find Best Matches again.'];
+        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s rate limit was hit on ' . GEMINI_MODEL . '.'];
     }
     if (in_array($lastStatus, [500, 502, 503, 504], true)) {
         return ['ok' => false, 'text' => '', 'error' => 'Google\'s ' . GEMINI_MODEL . ' is overloaded right now (HTTP ' . $lastStatus . ': '
-            . ($lastMessage !== '' ? $lastMessage : 'no details given')
-            . '). The system retried 3 times. This is on Google\'s side and usually clears within a few minutes -- wait a moment and click Find Best Matches again.'];
+            . ($lastMessage !== '' ? $lastMessage : 'no details given') . ').'];
     }
     if ($lastMessage !== '') {
         return ['ok' => false, 'text' => '', 'error' => $lastMessage . ' (model: ' . GEMINI_MODEL . ')'];
     }
     return ['ok' => false, 'text' => '', 'error' => $lastCurlError !== '' ? $lastCurlError : 'Could not reach the Gemini API.'];
+}
+
+/**
+ * FUNCTION SUMMARY: Calls the Groq (Llama) API ONLY and returns the raw JSON text
+ * it answers with (or a plain-English error). Retries busy / rate-limited
+ * responses once. Markdown code fences around the JSON are stripped.
+ *
+ * @return array{ok: bool, text: string, error: ?string}
+ */
+function openai_call(string $prompt): array
+{
+    if (!openai_configured()) {
+        return ['ok' => false, 'text' => '', 'error' => 'Llama API key is not set (config/openai.php).'];
+    }
+
+    $body = json_encode([
+        'model' => OPENAI_MODEL,
+        'messages' => [
+            ['role' => 'system', 'content' => 'You are a precise assistant. Reply with valid JSON only: no markdown, no code fences, no commentary.'],
+            ['role' => 'user', 'content' => $prompt],
+        ],
+        // No temperature on purpose (some newer models only accept the default).
+        // Verdicts are cached, so repeated analyses stay identical anyway.
+        'max_tokens' => 4096,
+    ]);
+
+    $url = rtrim(defined('OPENAI_BASE_URL') ? OPENAI_BASE_URL : 'https://api.groq.com/openai/v1', '/') . '/chat/completions';
+    $pauses = [0, 15]; // 2 attempts; the longer pause lets the free tier's per-minute limit reset
+    $retryableStatuses = [429, 500, 502, 503, 504];
+
+    $lastStatus = 0;
+    $lastMessage = '';
+    $lastCurlError = '';
+
+    foreach ($pauses as $pause) {
+        if ($pause > 0) {
+            sleep($pause);
+        }
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . OPENAI_API_KEY],
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT => 60,
+        ]);
+        $response = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false) {
+            $lastCurlError = $curlError;
+            continue;
+        }
+
+        $data = json_decode($response, true);
+        $message = (string) ($data['error']['message'] ?? '');
+        $lastStatus = $status;
+        $lastMessage = $message;
+
+        if (in_array($status, $retryableStatuses, true)) {
+            continue;
+        }
+        if ($status < 200 || $status >= 300) {
+            return ['ok' => false, 'text' => '', 'error' => ($message !== '' ? $message : ('Llama API returned HTTP ' . $status . '.'))
+                . ' (model: ' . OPENAI_MODEL . ')'];
+        }
+
+        $text = trim((string) ($data['choices'][0]['message']['content'] ?? ''));
+        if ($text === '') {
+            $lastStatus = 0;
+            $lastMessage = 'Llama returned an empty response.';
+            continue;
+        }
+
+        // Strip ```json fences, then fall back to the first [ ... last ] slice if needed.
+        $text = trim((string) preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $text));
+        if (json_decode($text, true) === null) {
+            $start = strpos($text, '[');
+            $end = strrpos($text, ']');
+            if ($start !== false && $end !== false && $end > $start) {
+                $text = substr($text, $start, $end - $start + 1);
+            }
+        }
+
+        return ['ok' => true, 'text' => $text, 'error' => null];
+    }
+
+    if ($lastStatus === 429) {
+        return ['ok' => false, 'text' => '', 'error' => 'Llama\'s rate limit or quota was hit on ' . OPENAI_MODEL . ($lastMessage !== '' ? ' (' . $lastMessage . ')' : '') . '.'];
+    }
+    if (in_array($lastStatus, [500, 502, 503, 504], true)) {
+        return ['ok' => false, 'text' => '', 'error' => 'Llama ' . OPENAI_MODEL . ' is overloaded right now (HTTP ' . $lastStatus . ').'];
+    }
+    if ($lastMessage !== '') {
+        return ['ok' => false, 'text' => '', 'error' => $lastMessage . ' (model: ' . OPENAI_MODEL . ')'];
+    }
+    return ['ok' => false, 'text' => '', 'error' => $lastCurlError !== '' ? $lastCurlError : 'Could not reach the Llama API.'];
+}
+
+/**
+ * FUNCTION SUMMARY: THE single entry point for every AI call on this page.
+ * Tries Gemini first. Only if Gemini has completely failed does it try Llama.
+ * The two are never called at the same time: exactly one provider answers each prompt.
+ * After Gemini fails (and Llama is configured) Gemini is skipped for
+ * AI_GEMINI_COOLDOWN_SECONDS so later batches don't waste time re-trying it.
+ *
+ * @return array{ok: bool, text: string, error: ?string, provider: ?string, model: ?string}
+ */
+function ai_generate(string $prompt): array
+{
+    // Gemini (up to 2 tries) + Llama (up to 2 tries) can run longer than the default 30s limit.
+    set_time_limit(200);
+
+    $hasFallback = openai_configured();
+    $skipGemini = $hasFallback && (int) ($_SESSION['ai_gemini_down_until'] ?? 0) > time();
+    $errors = [];
+
+    if (gemini_configured() && !$skipGemini) {
+        $res = gemini_call($prompt, $hasFallback ? 2 : 3);
+        if ($res['ok']) {
+            unset($_SESSION['ai_gemini_down_until']);
+            $GLOBALS['ai_providers_used']['gemini'] = true;
+            return $res + ['provider' => 'gemini', 'model' => GEMINI_MODEL];
+        }
+        $errors[] = 'Gemini: ' . $res['error'];
+        if ($hasFallback) {
+            $_SESSION['ai_gemini_down_until'] = time() + AI_GEMINI_COOLDOWN_SECONDS;
+        }
+    } elseif ($skipGemini) {
+        $errors[] = 'Gemini was skipped because it recently failed';
+    }
+
+    // Gemini is not configured, is skipped, or just failed -> Llama answers instead (alone).
+    if ($hasFallback) {
+        $res = openai_call($prompt);
+        if ($res['ok']) {
+            $GLOBALS['ai_providers_used']['openai'] = true;
+            return $res + ['provider' => 'openai', 'model' => OPENAI_MODEL];
+        }
+        $errors[] = 'Llama: ' . $res['error'];
+    }
+
+    if (empty($errors)) {
+        $errors[] = 'No AI provider is configured. Set a key in config/gemini.php and/or config/openai.php.';
+    }
+    return [
+        'ok' => false,
+        'text' => '',
+        'error' => implode(' | ', $errors) . ' Wait a moment and try again.',
+        'provider' => null,
+        'model' => null,
+    ];
 }
 
 /**
@@ -175,8 +356,8 @@ function gemini_generate(string $prompt): array
  */
 const REC_PROMPT_VERSION = 'skill-v5'; // CHANGED: bumped (new match_type "minor" + stricter rules)
 
-/** Judgments scored per Gemini call (keeps each answer small and reliable). */
-const REC_PAIRS_PER_CALL = 80;
+/** Judgments scored per AI call (keeps each answer small and reliable). */
+const REC_PAIRS_PER_CALL = 25;
 
 /** A verdict below this match % means "unrelated" and is never recommended. */
 const REC_MIN_MATCH_PERCENT = 15;
@@ -237,6 +418,8 @@ function skill_tokens(array $youth): array
  * Fingerprint of everything an AI verdict for one (program, single skill)
  * judgment depends on. If none of it changed, the saved verdict is reused --
  * which is what makes repeated analyses identical and fast.
+ * (Kept on GEMINI_MODEL on purpose: a verdict saved by the Llama fallback is
+ * reused later exactly like a Gemini one, so results stay stable.)
  */
 function token_fingerprint(string $programName, string $token): string
 {
@@ -305,7 +488,7 @@ function normalize_verdict(array $entry): array
 }
 
 /**
- * FUNCTION SUMMARY: Writes the full instruction text sent to Gemini for one
+ * FUNCTION SUMMARY: Writes the full instruction text sent to the AI for one
  * batch: the judging rules, the numbered program/skill entries, and the exact
  * JSON format the AI must answer in.
  *
@@ -377,22 +560,24 @@ function build_pair_prompt(array $lines): string
 }
 
 /**
- * FUNCTION SUMMARY: Asks Gemini to judge a whole batch of (program, skill) pairs
- * and collects the verdicts, re-asking once for any entries the AI skipped.
+ * FUNCTION SUMMARY: Asks the AI (Gemini, or Llama if Gemini is down) to judge a
+ * whole batch of (program, skill) pairs and collects the verdicts, re-asking once
+ * for any entries the AI skipped.
  *
  * Gets an AI verdict for every judgment in $batch. If the answer comes back
  * missing some entries, asks once more for just those. Returns whatever verdicts
  * were obtained (so completed work can still be saved) and ok=false if any
- * entry is still without one.
+ * entry is still without one. 'model' is the model that actually answered.
  *
  * @param array<int, array{program: array, youth: array}> $batch
- * @return array{ok: bool, verdicts: array<int, array>, error: ?string}  verdicts are keyed by $batch index
+ * @return array{ok: bool, verdicts: array<int, array>, error: ?string, model: string}  verdicts are keyed by $batch index
  */
 function analyze_pair_batch(array $batch): array
 {
     $verdicts = [];
     $pending = array_keys($batch);   // batch indexes still waiting for a verdict
     $lastError = null;
+    $usedModel = GEMINI_MODEL;
 
     for ($round = 1; $round <= 2 && !empty($pending); $round++) {
         $lines = [];
@@ -411,14 +596,15 @@ function analyze_pair_batch(array $batch): array
             );
         }
 
-        $result = gemini_generate(build_pair_prompt($lines));
+        $result = ai_generate(build_pair_prompt($lines));
         if (!$result['ok']) {
             $lastError = $result['error'];
             break;
         }
+        $usedModel = (string) ($result['model'] ?? $usedModel);
         $parsed = json_decode($result['text'], true);
         if (!is_array($parsed)) {
-            $lastError = 'Gemini\'s response could not be understood. Try again.';
+            $lastError = 'The AI\'s response could not be understood. Try again.';
             break;
         }
         foreach ($parsed as $entry) {
@@ -438,10 +624,11 @@ function analyze_pair_batch(array $batch): array
         return [
             'ok' => false,
             'verdicts' => $verdicts,
-            'error' => $lastError ?? 'Gemini did not return a verdict for every candidate. Please click Find Best Matches again.',
+            'error' => $lastError ?? 'The AI did not return a verdict for every candidate. Please click Find Best Matches again.',
+            'model' => $usedModel,
         ];
     }
-    return ['ok' => true, 'verdicts' => $verdicts, 'error' => null];
+    return ['ok' => true, 'verdicts' => $verdicts, 'error' => null, 'model' => $usedModel];
 }
 
 /**
@@ -572,7 +759,7 @@ function age_bucket(int $age): string
  * Powers the "Filter Recommendations" panel. Narrows the youth pool used
  * only by the free, instant "Recommended Programs" demand list (and its
  * supporting age chart) below. This is entirely additive, standalone
- * logic: it never touches $youthList itself or the Gemini prompt in the
+ * logic: it never touches $youthList itself or the AI prompt in the
  * AI-verified pipeline -- that pipeline keeps matching against the full,
  * unfiltered youth population exactly as before, since it must not change.
  */
@@ -705,7 +892,7 @@ function priority_tier(string $category, bool $isUnemployed): array
  *
  * Highest match % a candidate may DISPLAY, by priority tier (rank from
  * priority_tier(): 0 = Very High ... 5 = Minimal, 99 = Unranked).
- * Applied AFTER the AI verdict, so it never changes what is sent to Gemini,
+ * Applied AFTER the AI verdict, so it never changes what is sent to the AI,
  * what is cached, or which candidates are considered. Edit the numbers freely.
  */
 function priority_percent_cap(int $rank): int
@@ -778,15 +965,15 @@ function filter_recommendations_for_program(array $recommendations, string $prog
 // =====================================================================
 // ADD-ON: "Suggest Programs" (display only, one button for ALL youth)
 // Reads the skills already loaded from youth_records, groups them (same
-// skill_tokens() splitting the analysis uses), and asks Gemini for the 3
-// best training PROGRAM NAMES per distinct skill -- even if those programs
-// don't exist in training_programs yet. Writes nothing to the database and
-// does not touch any matching logic. Answers are cached per skill in the
-// session so repeat clicks are instant.
+// skill_tokens() splitting the analysis uses), and asks the AI (Gemini, or
+// Llama if Gemini is down) for the 3 best training PROGRAM NAMES per
+// distinct skill -- even if those programs don't exist in training_programs
+// yet. Writes nothing to the database and does not touch any matching
+// logic. Answers are cached per skill in the session so repeat clicks are instant.
 // =====================================================================
 
 /**
- * Asks Gemini for 3 program names for each skill in $skills (one call).
+ * Asks the AI for 3 program names for each skill in $skills (one call).
  * @param string[] $skills
  * @return array{ok: bool, programs: array<string, string[]>, error: ?string}
  */
@@ -808,13 +995,13 @@ function suggest_programs_for_skill_batch(array $skills): array
         . "\"i\" (the number in square brackets) and \"programs\" (array of exactly 3 short strings). "
         . "Respond with ONLY the JSON array.";
 
-    $result = gemini_generate($prompt);
+    $result = ai_generate($prompt);
     if (!$result['ok']) {
         return ['ok' => false, 'programs' => [], 'error' => $result['error']];
     }
     $parsed = json_decode($result['text'], true);
     if (!is_array($parsed)) {
-        return ['ok' => false, 'programs' => [], 'error' => 'Gemini\'s response could not be understood. Try again.'];
+        return ['ok' => false, 'programs' => [], 'error' => 'The AI\'s response could not be understood. Try again.'];
     }
     $out = [];
     foreach ($parsed as $entry) {
@@ -838,7 +1025,7 @@ function suggest_programs_for_skill_batch(array $skills): array
 $connectionError = null;
 // A fresh analyze attempt redirects to a clean URL right after running
 // (see the Post-Redirect-Get block further down) so a page refresh can't
-// resubmit ?run=1 and silently trigger another Gemini call / another
+// resubmit ?run=1 and silently trigger another AI call / another
 // History entry. If that attempt hit an error, it's stashed here for
 // exactly one request so it still shows up after the redirect.
 if (isset($_SESSION['rec_flash_error'])) {
@@ -902,7 +1089,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
         echo json_encode(['ok' => false, 'rows' => [], 'remaining' => 0, 'error' => 'Session expired. Reload the page.']);
         exit;
     }
-    set_time_limit(150);
+    set_time_limit(200);
 
     // Distinct skills and how many youth list each (skill_tokens() is unique per youth).
     $skillCounts = [];
@@ -977,7 +1164,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
         }
     }
     // Top 3 by demand = how many different youth have a skill that points to that program.
-    // Ties go to the program Gemini ranked higher (lower position sum).
+    // Ties go to the program the AI ranked higher (lower position sum).
     uasort($programDemand, static function ($a, $b) {
         $byYouth = count($b['youth']) <=> count($a['youth']);
         return $byYouth !== 0 ? $byYouth : $a['rank'] <=> $b['rank'];
@@ -1114,7 +1301,7 @@ $ageBracketOptions = ['15-17', '18-20', '21-24', '25-30', '31+'];
 // "category" / "employment" / "barangay" / "age" / "skills" narrow the
 // youth pool behind the free, instant "Recommended Programs" demand list
 // and its age chart (via apply_demand_filters() above). None of these ever
-// reach the Gemini prompt or the AI-verified pipeline, which keeps
+// reach the AI prompt or the AI-verified pipeline, which keeps
 // matching against the full, unfiltered youth population and every
 // program exactly as before -- this only ever changes what gets
 // displayed afterward.
@@ -1210,7 +1397,8 @@ usort($programRanking, static fn($a, $b) => $b['qualified_count'] <=> $a['qualif
 // ---- AI-verified matching across ALL programs and ALL youth at once ----
 // One button ("Find Best Matches") runs a single AI-verified pass
 // over the whole dataset and returns the strongest youth-program matches
-// overall.
+// overall. The AI is Gemini, or Llama automatically if Gemini is down
+// (see ai_generate(); never both at once).
 //
 // HOW IT SCALES: the AI judges each distinct SKILL against each program (not
 // each youth), and the answers are saved in recommendation_pair_verdicts. Every
@@ -1319,7 +1507,7 @@ if ($runAnalysis) {
                     'youth_id' => $pair['youth_id'],
                     'fingerprint' => $pair['fp'],
                     'verdict' => $verdict,
-                    'model' => GEMINI_MODEL,
+                    'model' => $got['model'] ?? GEMINI_MODEL,   // the model that ACTUALLY answered (Gemini or Llama)
                 ];
             }
             if (!$got['ok']) {
@@ -1341,6 +1529,13 @@ if ($runAnalysis) {
         if (!$cacheReadable || !$cacheWritable) {
             // One-time notice shown after the redirect below.
             $_SESSION['flash_error'] = 'Analysis results are not being saved, so running Find Best Matches again may give different matches. Run sql/recommendation_verdict_cache.sql in Supabase to fix this.';
+        }
+
+        // Tell the focal person when the Llama fallback had to be used (shown after the redirect).
+        if (!empty($GLOBALS['ai_providers_used']['openai'])) {
+            $_SESSION['flash_success'] = empty($GLOBALS['ai_providers_used']['gemini'])
+                ? 'Gemini was unavailable, so Llama (' . OPENAI_MODEL . ') was used for this analysis.'
+                : 'Gemini became unavailable part-way, so Llama (' . OPENAI_MODEL . ') finished this analysis.';
         }
 
         // Out of time but still making progress: carry straight on in a fresh request
@@ -1593,7 +1788,7 @@ if ($recommendations !== null) {
 // browser's address bar no longer has ?run=1 in it -- refreshing the
 // resulting page just reloads the History run saved above (or, on
 // failure, reloads whatever was last saved) instead of silently firing
-// another Gemini call and adding another duplicate History entry every
+// another AI call and adding another duplicate History entry every
 // time the page is reloaded. Any error is preserved across the redirect
 // via the one-time flash consumed near the top of the file.
 if ($runAnalysis) {
@@ -1686,7 +1881,7 @@ if ($recommendations !== null) {
 // useful as a default/starting view, but on its own it never changes no
 // matter how many times "Find Best Matches" is run. Once real
 // AI data exists for a program, replace that program's count with the
-// actual number of distinct youth Gemini found a genuine, verified
+// actual number of distinct youth the AI found a genuine, verified
 // connection for.
 //
 // BUG FIX: this used to count every AI-verified youth for a program
@@ -1694,7 +1889,7 @@ if ($recommendations !== null) {
 // analysis had ever been run, Category/Employment/Barangay/Age/Skills
 // filters stopped visibly changing anything -- the AI-verified number
 // silently replaced the filtered one every time. It's still the same
-// verified youth ids Gemini found (nothing about matching or verification
+// verified youth ids the AI found (nothing about matching or verification
 // changes here), but now only the ones who are ALSO in the currently
 // filtered youth pool get counted, so the filters actually affect what's
 // on screen again.
@@ -3046,7 +3241,7 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
 // progress" overlay with rotating status messages when "Find Best Matches" is
 // submitted.
 // Loading overlay -- shown only for "Find Best Matches", the
-// one action left on this page that triggers a real Gemini call and can
+// one action left on this page that triggers a real AI call and can
 // take a few seconds. View Details, pagination, sorting, and filtering
 // are all instant PHP-side operations and don't need it.
 (function () {
@@ -3092,7 +3287,7 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   forms.forEach(function (form) { form.addEventListener('submit', startLoading); });
 })();
 
-// "Suggest Programs": one button for ALL youth. Asks Gemini (via this same page) for the
+// "Suggest Programs": one button for ALL youth. Asks the AI (via this same page) for the
 // 3 best training program names per distinct skill and lists them in its own table.
 // Display only; it keeps asking until every skill has an answer.
 (function () {

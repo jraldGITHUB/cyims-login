@@ -177,7 +177,7 @@ youth_header('My Follow-up', $displayName);
 <?php
 // CHANGE THIS to the filename of your youth dashboard page (the one you pasted),
 // e.g. 'index.php' or 'dashboard.php'. Check the address bar while on that page.
-$dashboardFile = 'index.php';
+$dashboardFile = 'dashboard.php';
 ?>
 <p><a class="yd-settings-link" href="<?= mf_h(BASE_URL) ?>/youth_dashboard/<?= mf_h($dashboardFile) ?>">&larr; Back to my dashboard</a></p>
 
