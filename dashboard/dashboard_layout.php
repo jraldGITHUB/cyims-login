@@ -16,11 +16,10 @@ declare(strict_types=1);
  * Opens the document, sidebar, topbar, and <main class="content">.
  * Every dashboard page's own markup goes right after calling this.
  *
- * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records' | 'training_programs' | 'recommend' | 'activity_log' | 'accounts' | 'youth_reports'
+ * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records' | 'training_programs' | 'recommend' | 'graduate_monitoring' | 'activity_log' | 'accounts' | 'youth_reports'
  * @param string $pageTitle Big topbar heading, e.g. "Dashboard" or "Youth Records"
  * @param string $pageSubtitle Small text under the heading (optional)
- * @param array<string> $extraStylesheets Extra CSS paths this page needs, relative to BASE_URL,
- *                                       
+ * @param array<string> $extraStylesheets Extra CSS paths this page needs, relative to BASE_URL
  */
 function dashboard_header(string $activeNav, string $pageTitle, string $pageSubtitle = '', array $extraStylesheets = []): void
 {
@@ -208,5 +207,7 @@ function dashboard_footer(): void
     </main>
   </div>
 </div>
+<!-- "Matching in progress" notification for Find Best Matches (shown on every dashboard page) -->
+<script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/rec_background.js" defer></script>
 <?php
 }

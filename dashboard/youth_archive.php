@@ -82,7 +82,7 @@ dashboard_header(
       <div class="panel yr-table-panel">
         <?php if (empty($pageRows)): ?>
           <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">
-            <?= $search !== '' ? 'No archived records match your search.' : 'No archived records yet. Youth are moved here automatically when they turn 30.' ?>
+            <?= $search !== '' ? 'No archived records match your search.' : 'No archived records yet. Youth are moved here automatically when they turn 31.' ?>
           </p>
         <?php else: ?>
           <div class="yr-table-scroll">

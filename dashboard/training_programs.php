@@ -468,6 +468,47 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
 </script>
 
 <script>
+// Start/end validation: end date can't be before the start date, and the
+// daily end time must be later than the start time. Shows the browser's
+// own error bubble on the offending field and blocks submit.
+// UX only -- training_program_save.php must enforce the same rule.
+(function () {
+  var sd = document.getElementById('tp-start-date');
+  var ed = document.getElementById('tp-end-date');
+  var st = document.getElementById('tp-start-time');
+  var et = document.getElementById('tp-end-time');
+  if (!sd || !ed || !st || !et) { return; }
+
+  function check() {
+    ed.setCustomValidity('');
+    et.setCustomValidity('');
+
+    // Stops the end-date picker from offering days before the start date.
+    ed.min = sd.value || '';
+
+    if (sd.value && ed.value && ed.value < sd.value) {
+      ed.setCustomValidity('End date cannot be earlier than the start date.');
+    }
+    if (st.value && et.value && et.value <= st.value) {
+      et.setCustomValidity('End time must be later than the start time.');
+    }
+  }
+
+  [sd, ed, st, et].forEach(function (el) {
+    el.addEventListener('input', check);
+    el.addEventListener('change', check);
+  });
+
+  // The modal can open without a reload, so re-check each time.
+  var backdrop = document.getElementById('tp-modal-backdrop');
+  if (backdrop) {
+    backdrop.addEventListener('modal:opened', function () { setTimeout(check, 0); });
+  }
+  check();
+})();
+</script>
+
+<script>
 // Map picker (Leaflet + OpenStreetMap).
 // Starts when the Add/Edit modal opens: on page load if PHP rendered it open
 // (Edit), or when the "Add Program" button opens it in the browser.

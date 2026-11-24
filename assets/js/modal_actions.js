@@ -47,6 +47,16 @@
     backdrop.querySelectorAll('.yr-modal-error').forEach(function (n) { n.remove(); });
   }
 
+  // The address bar without ?add= / ?edit= / ?import=. Built from the CURRENT
+  // address (not the close link's href), so filters changed by live search or
+  // the dropdowns are kept instead of snapping back to the filters the page
+  // had when it first loaded.
+  function currentUrlWithoutModalParams() {
+    var url = new URL(window.location.href);
+    ['add', 'edit', 'import'].forEach(function (k) { url.searchParams.delete(k); });
+    return url.pathname + url.search;
+  }
+
   document.addEventListener('click', function (e) {
     if (!e.target || !e.target.closest) { return; }
 
@@ -87,10 +97,9 @@
       e.preventDefault();
       box.classList.remove('is-open');
       // Drop ?add= / ?edit= / ?import= from the address bar so a later
-      // refresh doesn't reopen the modal.
-      var href = closer.getAttribute('href');
-      if (href && window.history && history.replaceState) {
-        history.replaceState(null, '', href);
+      // refresh doesn't reopen the modal, but keep the current filters.
+      if (window.history && history.replaceState) {
+        history.replaceState(null, '', currentUrlWithoutModalParams());
       }
       box.dispatchEvent(new CustomEvent('modal:closed', { bubbles: true }));
     }

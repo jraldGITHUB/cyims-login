@@ -114,13 +114,29 @@
 
 .yr-table-panel {
   padding: 0;
-  overflow: hidden;
+  /* clip (not hidden) keeps the rounded corners but does NOT break
+     position: sticky on the scroll bar inside. */
+  overflow: clip;
 }
 
 /* The "no records" message sits directly in the padding-less panel, so it
    needs its own padding or it hugs the card edge. */
 .yr-table-panel > p {
   padding: 1.25rem 1.4rem;
+}
+
+/* The compact "N records found" line: overrides the big message padding above. */
+.yr-table-panel > p.yr-count {
+  margin: 0;
+  padding: 0.7rem 1.1rem 0.4rem;
+  font-size: 0.8rem;
+  color: var(--ink-500);
+}
+
+/* Line the scroll buttons up with the count and the table text. */
+.yr-table-panel .yr-scroll-top {
+  padding-left: 1.1rem;
+  padding-right: 1.1rem;
 }
 
 .yr-table-scroll {
@@ -565,6 +581,15 @@
 
   .yr-table-panel > p {
     padding: 1rem;
+  }
+
+  .yr-table-panel > p.yr-count {
+    padding: 0.6rem 0.8rem 0.3rem;
+  }
+
+  .yr-table-panel .yr-scroll-top {
+    padding-left: 0.8rem;
+    padding-right: 0.8rem;
   }
 
   /* --- Pagination: let the capsule wrap instead of overflowing --- */

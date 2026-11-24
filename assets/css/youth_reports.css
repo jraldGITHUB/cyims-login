@@ -230,8 +230,9 @@
   min-width: 0;
 }
 
+/* Small gap only: the e-signature slot below supplies the vertical room. */
 .rpt-sign-caption {
-  margin: 0 0 1.9rem;
+  margin: 0 0 0.4rem;
   font-size: 0.78rem;
   color: var(--ink-500);
 }
@@ -286,6 +287,88 @@
   }
 }
 
+/* ---------- E-signatures (draw / upload) ---------- */
+
+/* The slot that sits above each signature line. */
+.rpt-esig {
+  position: relative;
+  min-height: 52px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.rpt-esig img {
+  max-height: 52px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.rpt-esig-add {
+  font: inherit;
+  font-size: 0.72rem;
+  color: #0038a8;
+  background: none;
+  border: 1px dashed #9aa3b2;
+  border-radius: 6px;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+
+.rpt-esig-add:hover {
+  background: #f3f6fd;
+}
+
+.rpt-esig-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border: none;
+  background: #fff;
+  color: #a90f21;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+/* Signature pad modal */
+.rpt-esig-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.45);
+  display: grid;
+  place-items: center;
+}
+
+.rpt-esig-modal[hidden] {
+  display: none;
+}
+
+.rpt-esig-box {
+  background: #fff;
+  border-radius: 12px;
+  padding: 1rem;
+  width: 460px;
+  max-width: 94vw;
+}
+
+#rpt-esig-canvas {
+  width: 100%;
+  height: auto;
+  border: 1px dashed #9aa3b2;
+  border-radius: 8px;
+  touch-action: none;
+  cursor: crosshair;
+  background: #fff;
+}
+
+.rpt-esig-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 /* ---------- Print letterhead text (shown only on paper) ---------- */
 
 .rpt-eyebrow {
@@ -325,24 +408,21 @@
     padding: 1rem;
   }
 
-  /* --- Header: title on top, Print / Download Word side by side --- */
+  /* --- Header: title on top, format / Download / Print below --- */
   .rpt-head {
     flex-direction: column;
     align-items: stretch;
-
   }
-  .rpt-actions select.yr-btn {
-  font-family: var(--font-body);
-  font-size: 0.85rem;
-  cursor: pointer;
-  padding-right: 1.6rem;
-}
 
-.rpt-actions {
-  flex-wrap: wrap;
-}
+  .rpt-actions select.yr-btn {
+    font-family: var(--font-body);
+    font-size: 0.85rem;
+    cursor: pointer;
+    padding-right: 1.6rem;
+  }
 
   .rpt-actions {
+    flex-wrap: wrap;
     width: 100%;
   }
 
@@ -406,7 +486,7 @@
   }
 
   .rpt-sign-caption {
-    margin-bottom: 1.4rem;
+    margin-bottom: 0.4rem;
   }
 
   .rpt-sign-input {
@@ -502,11 +582,22 @@
 
   .rpt-footer {
     margin-top: 2rem;
+    break-inside: avoid;
+  }
+
+  .rpt-sign {
+    break-inside: avoid;
   }
 
   .rpt-sign-input {
     border-bottom: none;
     color: #000 !important;
+  }
+
+  /* Keep the signature image's room on paper; the add/remove buttons are
+     already hidden by .no-print. */
+  .rpt-esig {
+    min-height: 52px;
   }
 
   @page {

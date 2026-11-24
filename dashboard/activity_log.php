@@ -7,9 +7,9 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
-// Only the head can view the full activity log. focal_person users are
-// denied by require_role().
-require_role(['head']);
+// Both the head and the focal person can view the activity log. Any other
+// role is denied by require_role().
+require_role(['focal_person', 'head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 

@@ -143,8 +143,8 @@ function rpt_select_all(string $accessToken, string $table, string $columns): ar
  * ---- Download helpers (CSV and Word) ----
  * No Composer packages or PHP extensions needed. CSV is plain text; the
  * "Word" file is an HTML document saved with a .doc extension, which
- * Word (and LibreOffice) open and let you edit. PDF is handled in the
- * browser via the print dialog's "Save as PDF" (see rptDownload() below).
+ * Word (and LibreOffice) open and let you edit. PDF is built by the
+ * dependency-free writer below.
  */
 
 /** Streams rows as a CSV download and ends the request. Includes a UTF-8
@@ -311,7 +311,7 @@ function rpt_clean_text($v, int $max = 200): string
     return function_exists('mb_substr') ? mb_substr($v, 0, $max, 'UTF-8') : substr($v, 0, $max);
 }
 
-/** Reads a logo the page posted as a "data:image/jpeg;base64,..." string.
+/** Reads a logo (or e-signature) the page posted as a "data:image/jpeg;base64,..." string.
  * Returns null if it's missing or isn't a real JPEG. */
 function rpt_parse_logo($dataUrl): ?array
 {
@@ -330,8 +330,16 @@ function rpt_parse_logo($dataUrl): ?array
     return ['bytes' => $bytes, 'w' => (int) $info[0], 'h' => (int) $info[1], 'channels' => (int) ($info['channels'] ?? 3)];
 }
 
-/** Builds and streams a styled PDF (letterhead with logos, blue/orange
- * table like the SK sheets, signature block), then ends the request. */
+/** Builds and streams a styled PDF (letterhead with logos, plain
+ * black-and-white table, signature block with optional e-signatures),
+ * then ends the request.
+ *
+ * $layout is only used by the Monitoring Tool: it describes the grouped
+ * (merged) header rows, the tall merged cells (President, Organized PYAP,
+ * PAPs, Budget) and the column widths of the paper form. When it is empty
+ * the plain one-header-row table is drawn.
+ *
+ * $signImgs: up to three parsed JPEGs (prepared / noted / approved). */
 function pdf_table_response(
     string $filename,
     array $lh,
@@ -343,7 +351,9 @@ function pdf_table_response(
     string $generated,
     bool $landscape,
     array $osyCols,
-    array $signNames
+    array $signNames,
+    array $layout = [],
+    array $signImgs = []
 ): void {
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -368,16 +378,20 @@ function pdf_table_response(
     };
 
     // ---- Letterhead: logo left, logo right, centered text ----
-    $logoBox = 64.0;
+    // Up to three logos: two on the left (ImL, ImL2) and one on the right (ImR).
     $imgs = [];
-    if (!empty($lh['logoL'])) {
-        $imgs['ImL'] = $lh['logoL'];
+    foreach (['ImL' => 'logoL', 'ImL2' => 'logoL2', 'ImR' => 'logoR'] as $imKey => $lhKey) {
+        if (!empty($lh[$lhKey])) {
+            $imgs[$imKey] = $lh[$lhKey];
+        }
     }
-    if (!empty($lh['logoR'])) {
-        $imgs['ImR'] = $lh['logoR'];
-    }
+    $logoBox = isset($imgs['ImL2']) ? 54.0 : 64.0;
+    $logoGap = 6.0;
+    $leftN = isset($imgs['ImL2']) ? 2 : (isset($imgs['ImL']) ? 1 : 0);
+    $leftW = $leftN > 0 ? $leftN * $logoBox + ($leftN - 1) * $logoGap : 0.0;
+    $sideW = max($leftW, isset($imgs['ImR']) ? $logoBox : 0.0, $logoBox);
     $top0 = $y;
-    foreach ([['ImL', $m], ['ImR', $pw - $m - $logoBox]] as [$imName, $lx]) {
+    foreach ([['ImL', $m], ['ImL2', $m + $logoBox + $logoGap], ['ImR', $pw - $m - $logoBox]] as [$imName, $lx]) {
         if (!isset($imgs[$imName])) {
             continue;
         }
@@ -395,21 +409,31 @@ function pdf_table_response(
         );
     }
 
-    $textW = $avail - 2 * ($logoBox + 12);
+    $textW = $avail - 2 * ($sideW + 12);
     $cx = $pw / 2;
+    $plain = !empty($lh['plain']);   // Monitoring Tool letterhead (office name bold, no italics, title above the PYAP line)
     $lhLines = [
         [pdf_enc($lh['l1']), 10.0, 'F1', 0.0, false],
-        [pdf_enc($lh['l2']), 10.0, 'F3', 0.0, false],
-        [pdf_enc($lh['l3']), 10.0, 'F3', 0.0, false],
+        [pdf_enc($lh['l2']), 10.0, $plain ? 'F2' : 'F3', 0.0, false],
+        [pdf_enc($lh['l3']), 10.0, $plain ? 'F1' : 'F3', 0.0, false],
     ];
-    if (($lh['bold'] ?? '') !== '') {
-        $lhLines[] = [pdf_enc($lh['bold']), 10.5, 'F2', 1.0, false];
+    if ($plain) {
+        $lhLines[] = [pdf_enc($lh['title']), 10.5, 'F2', 4.0, false];
+        if (($lh['bold'] ?? '') !== '') {
+            $lhLines[] = [pdf_enc($lh['bold']), 10.5, 'F2', 4.0, false];
+        }
+    } else {
+        if (($lh['bold'] ?? '') !== '') {
+            $lhLines[] = [pdf_enc($lh['bold']), 10.5, 'F2', 1.0, false];
+        }
+        if (($lh['office'] ?? '') !== '') {
+            $lhLines[] = [pdf_enc($lh['office']), 10.0, 'F2', 5.0, false];
+        }
+        $lhLines[] = [pdf_enc($lh['title']), 14.0, 'F4', 9.0, true];
     }
-    if (($lh['office'] ?? '') !== '') {
-        $lhLines[] = [pdf_enc($lh['office']), 10.0, 'F2', 5.0, false];
+    if (($lh['asof'] ?? '') !== '') {
+        $lhLines[] = [pdf_enc($lh['asof']), 8.5, 'F1', 2.0, false];
     }
-    $lhLines[] = [pdf_enc($lh['title']), 14.0, 'F4', 9.0, true];
-    $lhLines[] = [pdf_enc($lh['asof']), 8.5, 'F1', 2.0, false];
 
     $yt = $y;
     foreach ($lhLines as [$txt, $size, $font, $gap, $ul]) {
@@ -426,11 +450,129 @@ function pdf_table_response(
     }
     $y = min($yt, $top0 - $logoBox) - 12;
 
+    // ---- Info lines (Monitoring Tool: No. of Brgys, Focal Person, Contact number) ----
+    if (!empty($lh['info'])) {
+        $lblW = 0.0;
+        foreach ($lh['info'] as [$lab, $val]) {
+            $lblW = max($lblW, pdf_text_width(pdf_enc($lab), 8.0, true));
+        }
+        foreach ($lh['info'] as [$lab, $val]) {
+            $y -= 11;
+            $T($m, $y, pdf_enc($lab), 8.0, 'F2');
+            $T($m + $lblW + 10, $y, pdf_enc((string) $val), 8.0, 'F1');
+        }
+        $y -= 8;
+    }
+
     // ---- Table (or empty message) ----
     if ($emptyMsg !== null) {
         $y -= 10;
         $T($m, $y, pdf_enc($emptyMsg), 9.0, 'F1');
         $y -= 6;
+    } elseif (!empty($layout)) {
+        // ---- Monitoring Tool: grouped header + tall merged cells ----
+        $fs = 6.5;
+        $lineH = $fs + 2.2;
+        $pad = 3.0;
+        $rowH = $lineH + 2 * $pad;
+        $sumW = array_sum($layout['w']);
+        $w = [];
+        $xs = [];
+        $xx = $m;
+        foreach ($layout['w'] as $c => $wt) {
+            $w[$c] = $wt * $avail / $sumW;
+            $xs[$c] = $xx;
+            $xx += $w[$c];
+        }
+        $osySet = array_flip($osyCols);
+        // Plain white table (no blue / orange fills).
+        $hb = [1, 1, 1];
+        $ho = [1, 1, 1];
+        $bb = [1, 1, 1];
+        $bo = [1, 1, 1];
+        $tb = [1, 1, 1];
+
+        // One bordered, filled cell with centered (wrapped) text.
+        $box = static function (float $x, float $top, float $wd, float $h, array $rgb, string $txt, bool $bold) use (&$cur, $fs, $lineH, $pad, $T): void {
+            $cur .= sprintf("%.3F %.3F %.3F rg %.2F %.2F %.2F %.2F re f\n", $rgb[0], $rgb[1], $rgb[2], $x, $top - $h, $wd, $h);
+            $cur .= sprintf("0 g 0.122 0.161 0.216 RG 0.6 w %.2F %.2F %.2F %.2F re S\n", $x, $top - $h, $wd, $h);
+            $lines = pdf_wrap($txt, max(4.0, $wd - 2 * $pad), $fs, $bold);
+            $oy = ($h - count($lines) * $lineH) / 2;
+            foreach ($lines as $li => $line) {
+                $lw = pdf_text_width($line, $fs, $bold);
+                $T($x + ($wd - $lw) / 2, $top - $oy - $fs - $li * $lineH + 1.8, $line, $fs, $bold ? 'F2' : 'F1');
+            }
+        };
+        $span = static function (int $c0, int $cs) use ($xs, $w): array {
+            $wd = 0.0;
+            for ($i = $c0; $i < $c0 + $cs; $i++) {
+                $wd += $w[$i];
+            }
+            return [$xs[$c0], $wd];
+        };
+        $headH = $layout['headH'];
+        $drawHead = static function () use (&$y, $layout, $box, $span, $osySet, $headH, $hb, $ho): void {
+            foreach ($layout['head'] as $ri => $cells) {
+                $top = $y - array_sum(array_slice($headH, 0, $ri));
+                foreach ($cells as [$txt, $c0, $cs, $rs]) {
+                    [$x, $wd] = $span($c0, $cs);
+                    $h = array_sum(array_slice($headH, $ri, $rs));
+                    $box($x, $top, $wd, $h, isset($osySet[$c0]) ? $ho : $hb, pdf_enc($txt), true);
+                }
+            }
+            $y -= array_sum($headH);
+        };
+
+        // Tall merged cells are drawn once per page segment after its rows.
+        $segTop = 0.0;
+        $segFirst = true;
+        $flushSeg = static function () use (&$y, &$segTop, &$segFirst, $layout, $xs, $w, $box, $bb): void {
+            if ($y < $segTop - 0.01) {
+                foreach ($layout['merged'] as $c => $txt) {
+                    $box($xs[$c], $segTop, $w[$c], $segTop - $y, $bb, $segFirst ? pdf_enc((string) $txt) : '', false);
+                }
+            }
+            $segFirst = false;
+        };
+
+        $enc = static fn(array $r): array => array_map(static fn($v) => pdf_enc((string) $v), array_values($r));
+        $body = array_map($enc, $rows);
+        $tot = $totalRow !== null ? $enc($totalRow) : null;
+        $map = [0, 3, 4, 5, 6, 7, 8, 9, 10, 11];   // data value k -> table column
+
+        $drawHead();
+        $segTop = $y;
+        foreach ($body as $r) {
+            if ($y - $rowH < $bottom) {
+                $flushSeg();
+                $newPage();
+                $drawHead();
+                $segTop = $y;
+            }
+            foreach ($map as $k => $c) {
+                $box($xs[$c], $y, $w[$c], $rowH, isset($osySet[$c]) ? $bo : $bb, $r[$k] ?? '', false);
+            }
+            $y -= $rowH;
+        }
+        $flushSeg();
+
+        if ($tot !== null) {
+            if ($y - $rowH < $bottom) {
+                $newPage();
+                $drawHead();
+            }
+            $box($xs[0], $y, $w[0] + $w[1] + $w[2], $rowH, $tb, $tot[0] ?? '', true);
+            foreach ($map as $k => $c) {
+                if ($k === 0) {
+                    continue;
+                }
+                $box($xs[$c], $y, $w[$c], $rowH, isset($osySet[$c]) ? $ho : $tb, $tot[$k] ?? '', true);
+            }
+            foreach ([12, 13] as $c) {
+                $box($xs[$c], $y, $w[$c], $rowH, $tb, '', true);
+            }
+            $y -= $rowH;
+        }
     } else {
         $cols = count($header);
         $fs = $cols > 10 ? 6.0 : ($cols > 6 ? 7.0 : 8.5);
@@ -460,11 +602,11 @@ function pdf_table_response(
             $w[$c] = $v * $avail / $sum;
         }
 
-        // Colors from the paper SK sheets: blue table, orange OSY columns.
+        // Plain white table (no blue / orange fills).
         $palette = [
-            'head' => [[0.812, 0.890, 0.953], [0.953, 0.710, 0.584]],
-            'body' => [[0.863, 0.922, 0.965], [0.976, 0.863, 0.804]],
-            'total' => [[0.725, 0.831, 0.918], [0.953, 0.710, 0.584]],
+            'head' => [[1, 1, 1], [1, 1, 1]],
+            'body' => [[1, 1, 1], [1, 1, 1]],
+            'total' => [[1, 1, 1], [1, 1, 1]],
         ];
         $osySet = array_flip($osyCols);
 
@@ -533,7 +675,7 @@ function pdf_table_response(
     }
 
     // ---- Signature block ----
-    if ($y - 80 < $bottom) {
+    if ($y - 92 < $bottom) {
         $newPage();
     }
     $y -= 22;
@@ -544,7 +686,19 @@ function pdf_table_response(
         $x1 = $m + ($i + 1) * $colW - 16;
         $mid = ($x0 + $x1) / 2;
         $T($x0, $y, $cap, 8.0, 'F1');
-        $ly = $y - 34;
+        $ly = $y - 46;
+
+        // E-signature image, sitting just above the name.
+        $sg = $signImgs[$i] ?? null;
+        if (is_array($sg)) {
+            $imName = 'ImS' . $i;
+            $imgs[$imName] = $sg;   // registered so the PDF assembly embeds it
+            $sc = min(min(110.0, $x1 - $x0) / max(1, $sg['w']), 32.0 / max(1, $sg['h']));
+            $dw = $sg['w'] * $sc;
+            $dh = $sg['h'] * $sc;
+            $cur .= sprintf("q %.2F 0 0 %.2F %.2F %.2F cm /%s Do Q\n", $dw, $dh, $mid - $dw / 2, $ly + 13, $imName);
+        }
+
         $nm = pdf_enc((string) ($signNames[$i] ?? ''));
         if ($nm !== '') {
             $nw = pdf_text_width($nm, 9.0, true);
@@ -554,7 +708,7 @@ function pdf_table_response(
         $rw = pdf_text_width($role, 8.0);
         $T($mid - $rw / 2, $ly - 11, $role, 8.0, 'F1');
     }
-    $y -= 58;
+    $y -= 70;
 
     // ---- Generated stamp ----
     if ($y - 14 < $bottom) {
@@ -714,6 +868,7 @@ $reportType = (string) ($_GET['type'] ?? 'monitoring');
 if (!array_key_exists($reportType, $reportTypeLabels)) {
     $reportType = 'monitoring';
 }
+$isMon = $reportType === 'monitoring';
 
 // "classification" isn't a selectable report on its own anymore, but its
 // ISY/OSY colors are still reused by the Monitoring Tool's chart below --
@@ -768,11 +923,25 @@ if ($needsBarangayFilter) {
 $reportDate = date('F j, Y');
 $generatedAt = date('F j, Y g:i A');
 
+// Footnote printed under the OSY Profile Update table (same wording as the paper form).
+$osyNote = 'The information presented herein is based on the profiled data collected by the Sangguniang Kabataan of the fourteen (14) barangays of Libona, covering the period up to ' . $reportDate . '. Notwithstanding, this document reflects an ongoing data collection process.';
+
 $printTitles = [
-    'monitoring' => 'Monitoring Tool (Youth Sector)',
-    'osy_profile' => 'Youth Profile Update: Data Collection on Out-of-School Youth',
+    'monitoring' => 'MONITORING TOOL (YOUTH SECTOR)',
+    'osy_profile' => 'Youth Profile Update: Data Collection on Out-of-School Youth in Libona',
     'osy_names' => 'Out-of-School Youth' . ($selectedBarangay !== '' ? ' — Barangay ' . $selectedBarangay : ' — All Barangays'),
     'listing' => 'Youth Listing' . ($selectedBarangay !== '' ? ' — Barangay ' . $selectedBarangay : ' — All Barangays'),
+];
+
+$upper = static fn(string $s): string => function_exists('mb_strtoupper') ? mb_strtoupper($s, 'UTF-8') : strtoupper($s);
+
+// Logos built into the system -- shown in the "Add logo" picker so nobody has to
+// browse the computer's files. To add another logo, put the image in
+// /assets/img/logos/ and add one line here.
+$rptLogos = [
+    ['id' => 'pyap', 'label' => 'PYAP', 'src' => BASE_URL . '/assets/images/logos/pyap.jpg'],
+    ['id' => 'libona', 'label' => 'Municipality of Libona', 'src' => BASE_URL . '/assets/images/logos/libona.jpg'],
+    ['id' => 'bagong_pilipinas', 'label' => 'Bagong Pilipinas', 'src' => BASE_URL . '/assets/images/logos/bagong_pilipinas.jpg'],
 ];
 
 // ---- Download (CSV or Word): bypasses dashboard chrome, matches whatever
@@ -787,21 +956,21 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
 
     if ($reportType === 'osy_profile') {
         $cfg = $seriesConfig['osy_profile'];
-        $header = ['Barangay', $cfg['labelA'], $cfg['labelB'], 'Total'];
+        $header = ['BARANGAY', 'MALE', 'FEMALE', 'TOTAL'];
         foreach ($barangayStats as $barangay => $s) {
             $dataRows[] = [$barangay, $s[$cfg['a']], $s[$cfg['b']], $s['osy_male'] + $s['osy_female']];
         }
         $totalRow = ['TOTAL', $grand[$cfg['a']], $grand[$cfg['b']], $grand['osy_male'] + $grand['osy_female']];
     } elseif ($reportType === 'monitoring') {
-        $header = ['Barangay', 'Male', 'Female', 'ISY', 'OSY', 'Total', 'OSY Employed (M)', 'OSY Employed (F)', 'OSY Unemployed (M)', 'OSY Unemployed (F)'];
+        $header = ['Barangay', 'Male', 'Female', 'ISY', 'OSY', 'Total No. of ISY/OSY', 'OSY Working/self employed (M)', 'OSY Working/self employed (F)', 'OSY not working (M)', 'OSY not working (F)'];
         foreach ($barangayStats as $barangay => $s) {
             $dataRows[] = [
-                $barangay, $s['male'], $s['female'], $s['isy'], $s['osy'], $s['total'],
+                $upper($barangay), $s['male'], $s['female'], $s['isy'], $s['osy'], $s['isy'] + $s['osy'],
                 $s['osy_employed_male'], $s['osy_employed_female'], $s['osy_unemployed_male'], $s['osy_unemployed_female'],
             ];
         }
         $totalRow = [
-            'GRAND TOTAL', $grand['male'], $grand['female'], $grand['isy'], $grand['osy'], $grand['total'],
+            'GRAND TOTAL', $grand['male'], $grand['female'], $grand['isy'], $grand['osy'], $grand['isy'] + $grand['osy'],
             $grand['osy_employed_male'], $grand['osy_employed_female'], $grand['osy_unemployed_male'], $grand['osy_unemployed_female'],
         ];
     } elseif ($reportType === 'osy_names') {
@@ -852,27 +1021,40 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
         $notes[] = '* ' . $unplaced . ' record' . ($unplaced === 1 ? '' : 's') . ' with a missing or unrecognized barangay ' . ($unplaced === 1 ? 'is' : 'are') . ' included in the totals, but not in the per-barangay table.';
     }
     if ($reportType === 'osy_profile') {
-        $notes[] = 'The information presented herein is based on the profiled data encoded in this system for the fourteen (14) barangays of Libona, covering the period up to ' . $reportDate . '. Notwithstanding, this document reflects an ongoing data collection process.';
+        $notes[] = $osyNote;
     }
 
     // Plain title lines -- used by the CSV only.
-    $titleLines = [
-        'Republic of the Philippines · Province of Bukidnon · Municipality of Libona',
-        'Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)',
-        $printTitles[$reportType],
-        'As of ' . $reportDate,
-    ];
+    $titleLines = $isMon
+        ? [
+            'Republic of the Philippines',
+            'MUNICIPAL SOCIAL WELFARE AND DEVELOPMENT OFFICE',
+            'Municipality of Libona',
+            $printTitles[$reportType],
+            'PAG-ASA YOUTH ASSOCIATION OF THE PHILIPPINES (PYAP) LIBONA CHAPTER',
+        ]
+        : [
+            'Republic of the Philippines · Province of Bukidnon · Municipality of Libona',
+            'Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)',
+            $printTitles[$reportType],
+            'As of ' . $reportDate,
+        ];
     $baseName = 'youth_report_' . $reportType . '_' . date('Y-m-d');
 
     $isWide = in_array($reportType, ['monitoring', 'listing'], true);
 
     // ---- Letterhead details for the styled PDF / Word files. The page
     // posts the logos (as JPEG), any text the user retyped in the
-    // letterhead, and the signature names; CSV ignores all of this. ----
+    // letterhead, the signature names and the e-signature images; CSV
+    // ignores all of this. ----
     $isNameReportDl = in_array($reportType, ['osy_names', 'listing'], true);
-    $lhBold = ($isNameReportDl && $selectedBarangay !== '')
-        ? 'BARANGAY ' . $selectedBarangay
-        : 'Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)';
+    if ($isNameReportDl && $selectedBarangay !== '') {
+        $lhBold = 'BARANGAY ' . $selectedBarangay;
+    } elseif ($isMon) {
+        $lhBold = 'Pag-asa Youth Association of the Philippines (PYAP) Libona Chapter';
+    } else {
+        $lhBold = 'Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)';
+    }
     $lhOffice = ($isNameReportDl && $selectedBarangay !== '') ? 'Office of the Sangguniang Kabataan' : '';
     if (rpt_clean_text($_POST['lh_bold'] ?? null) !== '') {
         $lhBold = rpt_clean_text($_POST['lh_bold']);
@@ -880,20 +1062,39 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
     if (isset($_POST['lh_office'])) {
         $lhOffice = rpt_clean_text($_POST['lh_office']);
     }
-    $lhBold = function_exists('mb_strtoupper') ? mb_strtoupper($lhBold, 'UTF-8') : strtoupper($lhBold);
+    $lhBold = $upper($lhBold);
     $pick = static function (string $key, string $default): string {
         $v = rpt_clean_text($_POST[$key] ?? null);
         return $v !== '' ? $v : $default;
     };
+
+    // Monitoring Tool extras: info lines + the merged cells of the paper form.
+    $focal = rpt_clean_text($_POST['info_focal'] ?? null, 120);
+    if ($focal === '') {
+        $focal = $upper((string) $userName);
+    }
+    $monInfo = $isMon ? [
+        ['No. of Brgys:', (string) count(LIBONA_BARANGAYS)],
+        ['Name of Youth Focal Person/Section Head:', $focal],
+        ['Contact number:', rpt_clean_text($_POST['info_contact'] ?? null, 60)],
+    ] : [];
+    $monPres = rpt_clean_text($_POST['mon_president'] ?? null, 120);
+    $monOrgs = rpt_clean_text($_POST['mon_orgs'] ?? null, 60);
+    $monPaps = rpt_clean_text($_POST['mon_paps'] ?? null, 400);
+    $monBudget = rpt_clean_text($_POST['mon_budget'] ?? null, 120);
+
     $lh = [
         'l1' => $pick('lh_l1', 'Republic of the Philippines'),
-        'l2' => $pick('lh_l2', 'Province of Bukidnon'),
-        'l3' => $pick('lh_l3', 'Municipality of Libona'),
+        'l2' => $pick('lh_l2', $isMon ? 'MUNICIPAL SOCIAL WELFARE AND DEVELOPMENT OFFICE' : 'Province of Bukidnon'),
+        'l3' => $pick('lh_l3', $isMon ? 'Municipality of Libona' : 'Municipality of Libona'),
         'bold' => $lhBold,
         'office' => $lhOffice,
         'title' => $pick('lh_title', $printTitles[$reportType]),
-        'asof' => $pick('lh_asof', 'As of ' . $reportDate),
+        'asof' => $isMon ? '' : $pick('lh_asof', 'As of ' . $reportDate),
+        'plain' => $isMon,
+        'info' => $monInfo,
         'logoL' => rpt_parse_logo($_POST['logo_left'] ?? null),
+        'logoL2' => rpt_parse_logo($_POST['logo_left2'] ?? null),
         'logoR' => rpt_parse_logo($_POST['logo_right'] ?? null),
     ];
     $signNames = [
@@ -901,24 +1102,55 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
         rpt_clean_text($_POST['sign_noted'] ?? null, 120),
         rpt_clean_text($_POST['sign_approved'] ?? null, 120),
     ];
+    // E-signature images (prepared / noted / approved), each a JPEG or null.
+    $signImgs = [
+        rpt_parse_logo($_POST['sign_img_prepared'] ?? null),
+        rpt_parse_logo($_POST['sign_img_noted'] ?? null),
+        rpt_parse_logo($_POST['sign_img_approved'] ?? null),
+    ];
 
-    // Which columns get the orange "OSY" color.
-    if ($reportType === 'monitoring') {
-        $osyCols = [4, 6, 7, 8, 9];
+    // Which columns are the OSY columns (no longer colored, but kept for the writers).
+    if ($isMon) {
+        $osyCols = [6, 8, 9, 10, 11];   // table columns of the paper form (OSY, then the four OSY employment columns)
     } elseif ($reportType === 'osy_profile') {
         $osyCols = [3];
     } else {
         $osyCols = [max(0, count($header) - 1)];
     }
 
+    // Paper layout of the Monitoring Tool (used by the PDF writer).
+    $layout = [];
+    if ($isMon) {
+        $layout = [
+            'w' => [1.5, 1.7, 1.1, 0.8, 0.8, 0.7, 0.7, 1.0, 0.9, 0.9, 0.9, 0.9, 2.2, 1.2],
+            'headH' => [16.0, 16.0, 34.0],
+            'head' => [
+                [
+                    ['Name of Barangay', 0, 1, 3], ['Name of President', 1, 1, 3], ['No. of Brgys. with Organized PYAP', 2, 1, 3],
+                    ['MEMBERSHIP (aged 15-30 Y.O)', 3, 9, 1],
+                    ['Programs/Activities/Projects (PAPs)/Line-Up Activities', 12, 1, 3], ['BUDGET', 13, 1, 3],
+                ],
+                [['No. of Members', 3, 5, 1], ['OSY-Working/self employed', 8, 2, 1], ['OSY-not working', 10, 2, 1]],
+                [
+                    ['Male', 3, 1, 1], ['Female', 4, 1, 1], ['ISY', 5, 1, 1], ['OSY', 6, 1, 1], ['TOTAL No. of ISY/OSY', 7, 1, 1],
+                    ['Male', 8, 1, 1], ['Female', 9, 1, 1], ['Male', 10, 1, 1], ['Female', 11, 1, 1],
+                ],
+            ],
+            'merged' => [1 => $monPres, 2 => $monOrgs, 12 => $monPaps, 13 => $monBudget],
+        ];
+    }
+
     if ($downloadFormat === 'pdf') {
-        pdf_table_response($baseName . '.pdf', $lh, $header, $dataRows, $totalRow, $emptyMsg, $notes, 'Generated ' . $generatedAt, $isWide, $osyCols, $signNames);
+        pdf_table_response($baseName . '.pdf', $lh, $header, $dataRows, $totalRow, $emptyMsg, $notes, 'Generated ' . $generatedAt, $isWide, $osyCols, $signNames, $layout, $signImgs);
     }
 
     if ($downloadFormat === 'csv') {
         $out = [];
         foreach ($titleLines as $t) {
             $out[] = [$t];
+        }
+        foreach ($monInfo as $inf) {
+            $out[] = [$inf[0], $inf[1]];
         }
         $out[] = [];
         if ($emptyMsg !== null) {
@@ -946,44 +1178,118 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
     // ---- Word ----
     $e = static fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
     $images = [];
-    if ($lh['logoL']) {
-        $images['logoL'] = $lh['logoL'];
-    }
-    if ($lh['logoR']) {
-        $images['logoR'] = $lh['logoR'];
-    }
-    $logoTag = static function (?array $lg, string $name): string {
-        if ($lg === null) {
-            return '&nbsp;';
+    foreach (['logoL', 'logoL2', 'logoR'] as $imgKey) {
+        if ($lh[$imgKey]) {
+            $images[$imgKey] = $lh[$imgKey];
         }
-        $sc = 80 / max(1, $lg['w'], $lg['h']);
+    }
+    // E-signature images embedded in the .doc as well.
+    $signKeys = ['signP', 'signN', 'signA'];
+    foreach ($signImgs as $si => $sg) {
+        if ($sg) {
+            $images[$signKeys[$si]] = $sg;
+        }
+    }
+    $logoSize = $lh['logoL2'] ? 62 : 80;
+    $logoTag = static function (?array $lg, string $name) use ($logoSize): string {
+        if ($lg === null) {
+            return '';
+        }
+        $sc = $logoSize / max(1, $lg['w'], $lg['h']);
         return '<img src="' . $name . '.jpg" width="' . (int) round($lg['w'] * $sc) . '" height="' . (int) round($lg['h'] * $sc) . '">';
     };
+    $leftTag = $logoTag($lh['logoL'], 'logoL') . ($lh['logoL2'] ? ' ' . $logoTag($lh['logoL2'], 'logoL2') : '');
+    if ($leftTag === '') {
+        $leftTag = '&nbsp;';
+    }
+    $rightTag = $logoTag($lh['logoR'], 'logoR');
+    if ($rightTag === '') {
+        $rightTag = '&nbsp;';
+    }
+    $sideWidth = $lh['logoL2'] ? 150 : 90;
+
+    $pL1 = '<p class="c" style="font-size:10pt">' . $e($lh['l1']) . '</p>';
+    $pL2 = $isMon
+        ? '<p class="c" style="font-size:10pt"><b>' . $e($lh['l2']) . '</b></p>'
+        : '<p class="c" style="font-size:10pt"><i>' . $e($lh['l2']) . '</i></p>';
+    $pL3 = $isMon
+        ? '<p class="c" style="font-size:10pt">' . $e($lh['l3']) . '</p>'
+        : '<p class="c" style="font-size:10pt"><i>' . $e($lh['l3']) . '</i></p>';
+    $pBold = $lh['bold'] !== '' ? '<p class="c" style="font-size:10.5pt"><b>' . $e($lh['bold']) . '</b></p>' : '';
+    $pOffice = $lh['office'] !== '' ? '<p class="c" style="font-size:10pt;margin-top:6pt"><b>' . $e($lh['office']) . '</b></p>' : '';
+    $pTitle = $isMon
+        ? '<p class="c" style="font-size:10.5pt;margin-top:4pt"><b>' . $e($lh['title']) . '</b></p>'
+        : '<p class="c" style="font-size:15pt;margin-top:10pt"><b><i><u>' . $e($lh['title']) . '</u></i></b></p>';
+    $pAsof = $lh['asof'] !== '' ? '<p class="c" style="font-size:9pt;color:#5b6472">' . $e($lh['asof']) . '</p>' : '';
+    $lhBlock = $isMon
+        ? $pL1 . $pL2 . $pL3 . $pTitle . $pBold . $pAsof
+        : $pL1 . $pL2 . $pL3 . $pBold . $pOffice . $pTitle . $pAsof;
 
     $html = '<table border="0" cellspacing="0" cellpadding="0" style="width:100%;border:none;border-collapse:collapse"><tr>'
-        . '<td style="width:90pt;border:none;text-align:center">' . $logoTag($lh['logoL'], 'logoL') . '</td>'
-        . '<td style="border:none;text-align:center">'
-        . '<p class="c" style="font-size:10pt">' . $e($lh['l1']) . '</p>'
-        . '<p class="c" style="font-size:10pt"><i>' . $e($lh['l2']) . '</i></p>'
-        . '<p class="c" style="font-size:10pt"><i>' . $e($lh['l3']) . '</i></p>'
-        . ($lh['bold'] !== '' ? '<p class="c" style="font-size:10.5pt"><b>' . $e($lh['bold']) . '</b></p>' : '')
-        . ($lh['office'] !== '' ? '<p class="c" style="font-size:10pt;margin-top:6pt"><b>' . $e($lh['office']) . '</b></p>' : '')
-        . '<p class="c" style="font-size:15pt;margin-top:10pt"><b><i><u>' . $e($lh['title']) . '</u></i></b></p>'
-        . '<p class="c" style="font-size:9pt;color:#5b6472">' . $e($lh['asof']) . '</p>'
-        . '</td>'
-        . '<td style="width:90pt;border:none;text-align:center">' . $logoTag($lh['logoR'], 'logoR') . '</td>'
+        . '<td style="width:' . $sideWidth . 'pt;border:none;text-align:center">' . $leftTag . '</td>'
+        . '<td style="border:none;text-align:center">' . $lhBlock . '</td>'
+        . '<td style="width:' . $sideWidth . 'pt;border:none;text-align:center">' . $rightTag . '</td>'
         . '</tr></table><p>&nbsp;</p>';
+
+    foreach ($monInfo as $inf) {
+        $html .= '<p style="font-size:9pt;margin:1pt 0"><b>' . $e($inf[0]) . '</b> ' . $e($inf[1]) . '</p>';
+    }
+    if ($monInfo) {
+        $html .= '<p style="margin:2pt 0">&nbsp;</p>';
+    }
+
+    // Plain white table (no blue / orange fills).
+    $bg = ['head' => ['#ffffff', '#ffffff'], 'body' => ['#ffffff', '#ffffff'], 'total' => ['#ffffff', '#ffffff']];
+    $cell = static function (string $tag, $value, string $kind, bool $osy, string $attrs = '') use ($bg, $e): string {
+        $c = $bg[$kind][$osy ? 1 : 0];
+        return '<' . $tag . $attrs . ' bgcolor="' . $c . '" style="background:' . $c . ';text-align:center;border:1px solid #1f2937;'
+            . ($kind === 'body' ? '' : 'font-weight:bold;') . '">' . $e($value) . '</' . $tag . '>';
+    };
 
     if ($emptyMsg !== null) {
         $html .= '<p>' . $e($emptyMsg) . '</p>';
+    } elseif ($isMon) {
+        // Monitoring Tool: grouped header + merged President / Organized PYAP / PAPs / Budget cells.
+        $nb = count($dataRows);
+        $osyIdx = [3, 5, 6, 7, 8];   // position among the 9 number columns
+        $html .= '<table class="t"><tr>'
+            . $cell('th', 'Name of Barangay', 'head', false, ' rowspan="3"')
+            . $cell('th', 'Name of President', 'head', false, ' rowspan="3"')
+            . $cell('th', 'No. of Brgys. with Organized PYAP', 'head', false, ' rowspan="3"')
+            . $cell('th', 'MEMBERSHIP (aged 15-30 Y.O)', 'head', false, ' colspan="9"')
+            . $cell('th', 'Programs/Activities/Projects (PAPs)/Line-Up Activities', 'head', false, ' rowspan="3"')
+            . $cell('th', 'BUDGET', 'head', false, ' rowspan="3"')
+            . '</tr><tr>'
+            . $cell('th', 'No. of Members', 'head', false, ' colspan="5"')
+            . $cell('th', 'OSY-Working/self employed', 'head', true, ' colspan="2"')
+            . $cell('th', 'OSY-not working', 'head', true, ' colspan="2"')
+            . '</tr><tr>';
+        foreach (['Male', 'Female', 'ISY', 'OSY', 'TOTAL No. of ISY/OSY', 'Male', 'Female', 'Male', 'Female'] as $hi => $hl) {
+            $html .= $cell('th', $hl, 'head', in_array($hi, $osyIdx, true));
+        }
+        $html .= '</tr>';
+        foreach ($dataRows as $ri => $row) {
+            $row = array_values($row);
+            $html .= '<tr>' . $cell('td', $row[0], 'body', false);
+            if ($ri === 0) {
+                $rs = ' rowspan="' . $nb . '"';
+                $html .= $cell('td', $monPres, 'body', false, $rs) . $cell('td', $monOrgs, 'body', false, $rs);
+            }
+            foreach (array_slice($row, 1) as $ni => $v) {
+                $html .= $cell('td', $v, 'body', in_array($ni, $osyIdx, true));
+            }
+            if ($ri === 0) {
+                $rs = ' rowspan="' . $nb . '"';
+                $html .= $cell('td', $monPaps, 'body', false, $rs) . $cell('td', $monBudget, 'body', false, $rs);
+            }
+            $html .= '</tr>';
+        }
+        $html .= '<tr>' . $cell('td', 'GRAND TOTAL', 'total', false, ' colspan="3"');
+        foreach (array_slice(array_values($totalRow), 1) as $ni => $v) {
+            $html .= $cell('td', $v, 'total', in_array($ni, $osyIdx, true));
+        }
+        $html .= $cell('td', '', 'total', false) . $cell('td', '', 'total', false) . '</tr></table>';
     } else {
-        // Same blue table / orange OSY columns as the paper sheets.
-        $bg = ['head' => ['#cfe3f3', '#f3b595'], 'body' => ['#dcebf6', '#f9dccd'], 'total' => ['#b9d4ea', '#f3b595']];
-        $cell = static function (string $tag, $value, string $kind, bool $osy) use ($bg, $e): string {
-            $c = $bg[$kind][$osy ? 1 : 0];
-            return '<' . $tag . ' bgcolor="' . $c . '" style="background:' . $c . ';text-align:center;border:1px solid #1f2937;'
-                . ($kind === 'body' ? '' : 'font-weight:bold;') . '">' . $e($value) . '</' . $tag . '>';
-        };
         $html .= '<table class="t"><tr>';
         foreach ($header as $ci => $h) {
             $html .= $cell('th', $h, 'head', in_array($ci, $osyCols, true));
@@ -1012,9 +1318,16 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
     $html .= '<p>&nbsp;</p><table border="0" cellspacing="0" style="width:100%;border:none"><tr>';
     foreach ([['Prepared by:', 'Youth Focal Person'], ['Noted by:', 'MSWDO'], ['Approved by:', 'Municipal Mayor']] as $si => [$cap, $role]) {
         $nm = (string) ($signNames[$si] ?? '');
+        $sg = $signImgs[$si] ?? null;
+        $sigTag = '&nbsp;';
+        if ($sg) {
+            $sc = min(110 / max(1, $sg['w']), 40 / max(1, $sg['h']));
+            $sigTag = '<img src="' . $signKeys[$si] . '.jpg" width="' . (int) round($sg['w'] * $sc) . '" height="' . (int) round($sg['h'] * $sc) . '">';
+        }
         $html .= '<td style="width:33%;border:none;padding:0 14pt;text-align:center">'
             . '<p style="text-align:left;font-size:9pt;margin:0">' . $e($cap) . '</p>'
-            . '<p style="font-size:10pt;margin:14pt 0 0 0"><b>' . ($nm !== '' ? $e($nm) : '&nbsp;') . '</b></p>'
+            . '<p style="margin:4pt 0 0 0;text-align:center">' . $sigTag . '</p>'
+            . '<p style="font-size:10pt;margin:2pt 0 0 0"><b>' . ($nm !== '' ? $e($nm) : '&nbsp;') . '</b></p>'
             . '<p style="border-top:1px solid #1f2937;font-size:9pt;margin:0">' . $e($role) . '</p>'
             . '</td>';
     }
@@ -1122,52 +1435,61 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     <style media="print">@page { size: landscape; margin: 1.4cm; }</style>
   <?php endif; ?>
 
-  <!-- ===== LETTERHEAD (all four reports) =====
-       Logo slots left and right. Users click "+ Add logo" to pick an
-       image; it is remembered in their browser. The barangay/office
-       lines are editable in place before printing. -->
-  <?php
-    $isNameReport = in_array($reportType, ['osy_names', 'listing'], true);
-    $lhBarangayLine = $selectedBarangay !== '' ? 'BARANGAY ' . strtoupper($selectedBarangay) : '';
-  ?>
-  <div class="rpt-letterhead">
-    <div class="rpt-logo-slot" data-slot="left">
-      <img alt="Logo" hidden>
-      <label class="rpt-logo-pick no-print">＋ Add logo
-        <input type="file" accept="image/*" hidden>
-      </label>
-      <button type="button" class="rpt-logo-clear no-print" title="Remove logo" hidden>✕</button>
-    </div>
+  <!-- Small helpers for the editable (contenteditable) fields of the Monitoring Tool. -->
+  <style>
+    [data-placeholder]:empty::before { content: attr(data-placeholder); color: #9aa3b2; }
+    @media print { [data-placeholder]:empty::before { content: ''; } }
+    .rpt-info { margin: 0 0 0.75rem; font-size: 0.82rem; color: #1f2937; }
+    .rpt-info p { margin: 0 0 0.2rem; }
+    .rpt-info [contenteditable] { display: inline-block; min-width: 8rem; outline: none; }
+    .rpt-merge { min-height: 2rem; outline: none; white-space: pre-wrap; text-align: center; }
 
-    <div class="rpt-letterhead-text">
-      <p class="rpt-lh-l1" contenteditable="true">Republic of the Philippines</p>
-      <p class="rpt-lh-l2" contenteditable="true"><em>Province of Bukidnon</em></p>
-      <p class="rpt-lh-l3" contenteditable="true"><em>Municipality of Libona</em></p>
-      <?php if ($isNameReport && $lhBarangayLine !== ''): ?>
-        <p class="rpt-lh-bold" contenteditable="true"><?= htmlspecialchars($lhBarangayLine) ?></p>
-        <p class="rpt-lh-office" contenteditable="true">Office of the Sangguniang Kabataan</p>
-      <?php else: ?>
-        <p class="rpt-lh-bold" contenteditable="true">Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)</p>
-      <?php endif; ?>
-      <p class="rpt-lh-title" contenteditable="true"><?= htmlspecialchars($printTitles[$reportType]) ?></p>
-      <p class="rpt-lh-asof" contenteditable="true">As of <?= htmlspecialchars($reportDate) ?></p>
-    </div>
+    /* Letterhead: two logos on the left, one on the right, text in the middle. */
+    .rpt-letterhead { display: flex; align-items: center; gap: 1rem; }
+    .rpt-letterhead-text { flex: 1 1 auto; min-width: 0; }
+    .rpt-logo-group { display: flex; align-items: center; gap: 0.5rem; flex: 0 0 auto; min-width: 188px; }
+    .rpt-logo-group-right { justify-content: flex-end; }
+    .rpt-logo-group .rpt-logo-slot { position: relative; width: 90px; height: 90px; display: grid; place-items: center; flex: 0 0 auto; }
+    .rpt-logo-group .rpt-logo-slot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .rpt-logo-pick { cursor: pointer; }
+    @media print { .rpt-logo-group { min-width: 0; } }
 
-    <div class="rpt-logo-slot" data-slot="right">
-      <img alt="Logo" hidden>
-      <label class="rpt-logo-pick no-print">＋ Add logo
-        <input type="file" accept="image/*" hidden>
-      </label>
-      <button type="button" class="rpt-logo-clear no-print" title="Remove logo" hidden>✕</button>
-    </div>
-  </div>
+    /* Logo picker */
+    .rpt-logo-menu { position: absolute; z-index: 60; width: 330px; max-width: 92vw; padding: 0.7rem; background: #fff; border: 1px solid #dcdfe6; border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18); }
+    .rpt-logo-menu[hidden] { display: none; }
+    .rpt-logo-menu-title { margin: 0 0 0.5rem; font-size: 0.78rem; font-weight: 700; color: #2b3340; }
+    .rpt-logo-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+    .rpt-logo-option { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; padding: 0.45rem 0.25rem; background: #fff; border: 1px solid #dcdfe6; border-radius: 8px; cursor: pointer; font: inherit; font-size: 0.68rem; line-height: 1.2; color: #4a5361; text-align: center; }
+    .rpt-logo-option:hover, .rpt-logo-option:focus-visible { border-color: #0038a8; background: #f3f6fd; outline: none; }
+    .rpt-logo-option img { width: 64px; height: 64px; object-fit: contain; }
 
+    /* Plain table: no blue / orange fills */
+    .rpt-table th,
+    .rpt-table td,
+    .rpt-table-sk th,
+    .rpt-table-sk td,
+    .rpt-table .rpt-osy-col,
+    .rpt-table-sk .rpt-osy-col,
+    .rpt-total-row td {
+      background: #fff !important;
+      color: #111 !important;
+    }
+    .rpt-table-sk th,
+    .rpt-table-sk td {
+      border: 1px solid #1f2937 !important;
+      text-align: center;
+    }
+    .rpt-table-sk .rpt-barangay { text-align: left; }
+    .rpt-total-row td { font-weight: 700; border-top: 2px solid #111 !important; }
+    .rpt-table tbody tr:hover { background: #fff !important; }
+  </style>
+
+  <!-- ===== CHARTS (screen only, shown at the top of the report) ===== -->
   <?php if ($reportType === 'osy_profile'): ?>
     <?php
       $cfg = $seriesConfig['osy_profile'];
       $chartGrandTotal = $grand['osy_male'] + $grand['osy_female'];
     ?>
-
     <div class="rpt-chart-row no-print">
       <div class="rpt-chart-card rpt-chart-card-wide">
         <p class="panel-title" style="margin:0 0 0.15rem;">Per-barangay breakdown</p>
@@ -1180,14 +1502,96 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
         <div class="rpt-chart-wrap"><canvas id="rpt-chart-donut"></canvas></div>
       </div>
     </div>
+  <?php elseif ($isMon): ?>
+    <div class="rpt-chart-row rpt-chart-row-single no-print">
+      <div class="rpt-chart-card">
+        <p class="panel-title" style="margin:0 0 0.15rem;">ISY vs OSY per barangay</p>
+        <p class="panel-sub" style="margin:0 0 0.5rem;">Feeds the Total No. of ISY/OSY column below</p>
+        <div class="rpt-chart-wrap"><canvas id="rpt-chart-bar"></canvas></div>
+      </div>
+    </div>
+  <?php endif; ?>
+
+  <!-- ===== LETTERHEAD (all four reports) =====
+       Logo slots left and right. Users click "+ Add logo" to pick an
+       image; it is remembered in their browser. The barangay/office
+       lines are editable in place before printing. -->
+  <?php
+    $isNameReport = in_array($reportType, ['osy_names', 'listing'], true);
+    $lhBarangayLine = $selectedBarangay !== '' ? 'BARANGAY ' . strtoupper($selectedBarangay) : '';
+  ?>
+  <div class="rpt-letterhead">
+    <div class="rpt-logo-group">
+      <div class="rpt-logo-slot" data-slot="left">
+        <img alt="Logo" hidden>
+        <label class="rpt-logo-pick no-print" role="button" tabindex="0">＋ Add logo</label>
+        <button type="button" class="rpt-logo-clear no-print" title="Remove logo" hidden>✕</button>
+      </div>
+      <div class="rpt-logo-slot" data-slot="left2">
+        <img alt="Logo" hidden>
+        <label class="rpt-logo-pick no-print" role="button" tabindex="0">＋ Add logo</label>
+        <button type="button" class="rpt-logo-clear no-print" title="Remove logo" hidden>✕</button>
+      </div>
+    </div>
+
+    <div class="rpt-letterhead-text">
+      <?php if ($isMon): ?>
+        <!-- Monitoring Tool letterhead, same lines as the paper form -->
+        <p class="rpt-lh-l1" contenteditable="true">Republic of the Philippines</p>
+        <p class="rpt-lh-l2" contenteditable="true" style="font-style:normal; font-weight:700;">MUNICIPAL SOCIAL WELFARE AND DEVELOPMENT OFFICE</p>
+        <p class="rpt-lh-l3" contenteditable="true" style="font-style:normal;">Municipality of Libona</p>
+        <p class="rpt-lh-title" contenteditable="true" style="font-style:normal; text-decoration:none; font-size:0.95rem;"><?= htmlspecialchars($printTitles[$reportType]) ?></p>
+        <p class="rpt-lh-bold" contenteditable="true">PAG-ASA YOUTH ASSOCIATION OF THE PHILIPPINES (PYAP) LIBONA CHAPTER</p>
+      <?php else: ?>
+        <p class="rpt-lh-l1" contenteditable="true">Republic of the Philippines</p>
+        <p class="rpt-lh-l2" contenteditable="true"><em>Province of Bukidnon</em></p>
+        <p class="rpt-lh-l3" contenteditable="true"><em>Municipality of Libona</em></p>
+        <?php if ($isNameReport && $lhBarangayLine !== ''): ?>
+          <p class="rpt-lh-bold" contenteditable="true"><?= htmlspecialchars($lhBarangayLine) ?></p>
+          <p class="rpt-lh-office" contenteditable="true">Office of the Sangguniang Kabataan</p>
+        <?php else: ?>
+          <p class="rpt-lh-bold" contenteditable="true">Pag-asa Youth Association of the Philippines Incorporated (PYAP – Libona)</p>
+        <?php endif; ?>
+        <p class="rpt-lh-title" contenteditable="true"><?= htmlspecialchars($printTitles[$reportType]) ?></p>
+        <p class="rpt-lh-asof" contenteditable="true">As of <?= htmlspecialchars($reportDate) ?></p>
+      <?php endif; ?>
+    </div>
+
+    <div class="rpt-logo-group rpt-logo-group-right">
+      <div class="rpt-logo-slot" data-slot="right">
+        <img alt="Logo" hidden>
+        <label class="rpt-logo-pick no-print" role="button" tabindex="0">＋ Add logo</label>
+        <button type="button" class="rpt-logo-clear no-print" title="Remove logo" hidden>✕</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Logo picker: opens under the "Add logo" button that was clicked. -->
+  <div id="rpt-logo-menu" class="rpt-logo-menu no-print" hidden>
+    <p class="rpt-logo-menu-title">Choose a logo</p>
+    <div class="rpt-logo-options">
+      <?php foreach ($rptLogos as $lg): ?>
+        <button type="button" class="rpt-logo-option" data-logo="<?= htmlspecialchars($lg['id']) ?>" title="<?= htmlspecialchars($lg['label']) ?>">
+          <img src="<?= htmlspecialchars($lg['src']) ?>" alt="">
+          <span><?= htmlspecialchars($lg['label']) ?></span>
+        </button>
+      <?php endforeach; ?>
+    </div>
+  </div>
+
+  <?php if ($reportType === 'osy_profile'): ?>
+    <?php
+      $cfg = $seriesConfig['osy_profile'];
+      $chartGrandTotal = $grand['osy_male'] + $grand['osy_female'];
+    ?>
 
     <table class="rpt-table rpt-table-sk">
       <thead>
         <tr>
-          <th>Barangay</th>
-          <th><?= htmlspecialchars($cfg['labelA']) ?></th>
-          <th><?= htmlspecialchars($cfg['labelB']) ?></th>
-          <th class="rpt-osy-col">Total OSY</th>
+          <th>BARANGAY</th>
+          <th><?= htmlspecialchars(strtoupper($cfg['labelA'])) ?></th>
+          <th><?= htmlspecialchars(strtoupper($cfg['labelB'])) ?></th>
+          <th class="rpt-osy-col">TOTAL</th>
         </tr>
       </thead>
       <tbody>
@@ -1208,62 +1612,79 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
       </tbody>
     </table>
 
-    <p class="rpt-note">The information presented herein is based on the profiled data encoded in this system for the fourteen (14) barangays of Libona, covering the period up to <?= htmlspecialchars($reportDate) ?>. Notwithstanding, this document reflects an ongoing data collection process.</p>
+    <p class="rpt-note"><?= htmlspecialchars($osyNote) ?></p>
 
   <?php elseif ($reportType === 'monitoring'): ?>
 
-    <div class="rpt-chart-row rpt-chart-row-single no-print">
-      <div class="rpt-chart-card">
-        <p class="panel-title" style="margin:0 0 0.15rem;">ISY vs OSY per barangay</p>
-        <p class="panel-sub" style="margin:0 0 0.5rem;">Feeds the Total No. of ISY/OSY column below</p>
-        <div class="rpt-chart-wrap"><canvas id="rpt-chart-bar"></canvas></div>
-      </div>
+    <!-- Info lines at the top of the paper form -->
+    <div class="rpt-info">
+      <p><strong>No. of Brgys:</strong> <span><?= count(LIBONA_BARANGAYS) ?></span></p>
+      <p><strong>Name of Youth Focal Person/Section Head:</strong> <span contenteditable="true" data-field="info_focal" data-placeholder="Full name"><?= htmlspecialchars($upper((string) $userName)) ?></span></p>
+      <p><strong>Contact number:</strong> <span contenteditable="true" data-field="info_contact" data-placeholder="09XXXXXXXXX"></span></p>
     </div>
 
     <div class="rpt-table-scroll">
       <table class="rpt-table rpt-table-wide rpt-table-sk">
         <thead>
           <tr>
-            <th rowspan="2">Barangay</th>
-            <th colspan="2">No. of Members</th>
-            <th colspan="2">Classification</th>
-            <th rowspan="2">Total</th>
-            <th colspan="2" class="rpt-osy-col">OSY &mdash; Employed</th>
-            <th colspan="2" class="rpt-osy-col">OSY &mdash; Unemployed</th>
+            <th rowspan="3">Name of Barangay</th>
+            <th rowspan="3">Name of President</th>
+            <th rowspan="3">No. of Brgys. with Organized PYAP</th>
+            <th colspan="9">MEMBERSHIP (aged 15-30 Y.O)</th>
+            <th rowspan="3">Programs/Activities/Projects (PAPs)/Line-Up Activities</th>
+            <th rowspan="3">BUDGET</th>
+          </tr>
+          <tr>
+            <th colspan="5">No. of Members</th>
+            <th colspan="2" class="rpt-osy-col">OSY-Working/self employed</th>
+            <th colspan="2" class="rpt-osy-col">OSY-not working</th>
           </tr>
           <tr>
             <th>Male</th><th>Female</th>
             <th>ISY</th><th class="rpt-osy-col">OSY</th>
+            <th>TOTAL No. of ISY/OSY</th>
             <th class="rpt-osy-col">Male</th><th class="rpt-osy-col">Female</th>
             <th class="rpt-osy-col">Male</th><th class="rpt-osy-col">Female</th>
           </tr>
         </thead>
         <tbody>
+          <?php $monRowCount = count($barangayStats); $monIdx = 0; ?>
           <?php foreach ($barangayStats as $barangay => $s): ?>
             <tr>
-              <td class="rpt-barangay"><?= htmlspecialchars($barangay) ?></td>
+              <td class="rpt-barangay"><?= htmlspecialchars($upper($barangay)) ?></td>
+              <?php if ($monIdx === 0): ?>
+                <td rowspan="<?= $monRowCount ?>"><div class="rpt-merge" contenteditable="true" data-field="mon_president" data-placeholder="Name of President"></div></td>
+                <td rowspan="<?= $monRowCount ?>"><div class="rpt-merge" contenteditable="true" data-field="mon_orgs" data-placeholder="No."></div></td>
+              <?php endif; ?>
               <td><?= number_format($s['male']) ?></td>
               <td><?= number_format($s['female']) ?></td>
               <td><?= number_format($s['isy']) ?></td>
               <td class="rpt-osy-col"><?= number_format($s['osy']) ?></td>
-              <td><?= number_format($s['total']) ?></td>
+              <td><?= number_format($s['isy'] + $s['osy']) ?></td>
               <td class="rpt-osy-col"><?= number_format($s['osy_employed_male']) ?></td>
               <td class="rpt-osy-col"><?= number_format($s['osy_employed_female']) ?></td>
               <td class="rpt-osy-col"><?= number_format($s['osy_unemployed_male']) ?></td>
               <td class="rpt-osy-col"><?= number_format($s['osy_unemployed_female']) ?></td>
+              <?php if ($monIdx === 0): ?>
+                <td rowspan="<?= $monRowCount ?>"><div class="rpt-merge" contenteditable="true" data-field="mon_paps" data-placeholder="Programs / Activities / Projects"></div></td>
+                <td rowspan="<?= $monRowCount ?>"><div class="rpt-merge" contenteditable="true" data-field="mon_budget" data-placeholder="Budget"></div></td>
+              <?php endif; ?>
             </tr>
+            <?php $monIdx++; ?>
           <?php endforeach; ?>
           <tr class="rpt-total-row">
-            <td>GRAND TOTAL</td>
+            <td colspan="3">GRAND TOTAL</td>
             <td><?= number_format($grand['male']) ?></td>
             <td><?= number_format($grand['female']) ?></td>
             <td><?= number_format($grand['isy']) ?></td>
             <td class="rpt-osy-col"><?= number_format($grand['osy']) ?></td>
-            <td><?= number_format($grand['total']) ?></td>
+            <td><?= number_format($grand['isy'] + $grand['osy']) ?></td>
             <td class="rpt-osy-col"><?= number_format($grand['osy_employed_male']) ?></td>
             <td class="rpt-osy-col"><?= number_format($grand['osy_employed_female']) ?></td>
             <td class="rpt-osy-col"><?= number_format($grand['osy_unemployed_male']) ?></td>
             <td class="rpt-osy-col"><?= number_format($grand['osy_unemployed_female']) ?></td>
+            <td></td>
+            <td></td>
           </tr>
         </tbody>
       </table>
@@ -1358,18 +1779,33 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     <div class="rpt-sign-grid">
       <div class="rpt-sign">
         <p class="rpt-sign-caption">Prepared by:</p>
+        <div class="rpt-esig" data-sig="prepared">
+          <img alt="Signature" hidden>
+          <button type="button" class="rpt-esig-add no-print">＋ Add e-signature</button>
+          <button type="button" class="rpt-esig-clear no-print" title="Remove signature" hidden>✕</button>
+        </div>
         <div class="rpt-sign-line"></div>
         <input type="text" class="rpt-sign-input" value="<?= htmlspecialchars($userName) ?>" placeholder="Full name">
         <p class="rpt-sign-role">Youth Focal Person</p>
       </div>
       <div class="rpt-sign">
         <p class="rpt-sign-caption">Noted by:</p>
+        <div class="rpt-esig" data-sig="noted">
+          <img alt="Signature" hidden>
+          <button type="button" class="rpt-esig-add no-print">＋ Add e-signature</button>
+          <button type="button" class="rpt-esig-clear no-print" title="Remove signature" hidden>✕</button>
+        </div>
         <div class="rpt-sign-line"></div>
         <input type="text" class="rpt-sign-input" value="" placeholder="Full name">
         <p class="rpt-sign-role">MSWDO</p>
       </div>
       <div class="rpt-sign">
         <p class="rpt-sign-caption">Approved by:</p>
+        <div class="rpt-esig" data-sig="approved">
+          <img alt="Signature" hidden>
+          <button type="button" class="rpt-esig-add no-print">＋ Add e-signature</button>
+          <button type="button" class="rpt-esig-clear no-print" title="Remove signature" hidden>✕</button>
+        </div>
         <div class="rpt-sign-line"></div>
         <input type="text" class="rpt-sign-input" value="" placeholder="Full name">
         <p class="rpt-sign-role">Municipal Mayor</p>
@@ -1380,10 +1816,29 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
 
 </div>
 
+<!-- E-signature pad (draw or upload) -->
+<div id="rpt-esig-modal" class="rpt-esig-modal no-print" hidden>
+  <div class="rpt-esig-box">
+    <p class="rpt-logo-menu-title">Add e-signature</p>
+    <canvas id="rpt-esig-canvas" width="420" height="160"></canvas>
+    <p class="panel-sub" style="margin:.3rem 0 .6rem;">Sign above with your mouse or finger, or upload an image of your signature.</p>
+    <div class="rpt-esig-actions">
+      <button type="button" class="yr-btn yr-btn-outline" id="rpt-esig-wipe">Clear</button>
+      <label class="yr-btn yr-btn-outline" style="cursor:pointer;">Upload image
+        <input type="file" id="rpt-esig-file" accept="image/png,image/jpeg,image/webp" hidden>
+      </label>
+      <span style="flex:1"></span>
+      <button type="button" class="yr-btn yr-btn-outline" id="rpt-esig-cancel">Cancel</button>
+      <button type="button" class="yr-btn yr-btn-primary" id="rpt-esig-save">Use signature</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // Download chooser. CSV downloads directly. PDF and Word are sent as a small
 // form post so the server can include the logos you added, any text you
-// retyped in the letterhead, and the signature names.
+// retyped in the letterhead, the signature names and e-signatures, and
+// (Monitoring Tool) the info lines and the President / PAPs / Budget cells.
 function rptDownload() {
   var sel = document.getElementById('rpt-format');
   if (!sel) { return; }
@@ -1392,7 +1847,7 @@ function rptDownload() {
   rptPost(url);
 }
 
-// Logos are stored as PNG in the browser; the server wants JPEG (white background).
+// Images are stored as PNG in the browser; the server wants JPEG (white background).
 function rptToJpeg(src, done) {
   if (!src) { done(''); return; }
   var im = new Image();
@@ -1414,96 +1869,229 @@ function rptText(sel) {
 }
 
 // Editable letterhead lines: Enter finishes the line instead of adding a new one.
-document.querySelectorAll('.rpt-letterhead-text [contenteditable]').forEach(function (el) {
+document.querySelectorAll('.rpt-letterhead-text [contenteditable], .rpt-info [contenteditable]').forEach(function (el) {
   el.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); }
   });
 });
 
+// Built-in logos: id -> image address (same list as the picker).
+var RPT_LOGOS = <?= json_encode(array_column($rptLogos, 'src', 'id'), JSON_UNESCAPED_SLASHES) ?>;
+
+// The logo id chosen for a slot ('left', 'left2' or 'right'), remembered in this browser.
+function rptLogoId(slot) {
+  var id = '';
+  try { id = localStorage.getItem('rptLogo_' + slot) || ''; } catch (e) {}
+  return RPT_LOGOS[id] ? id : '';
+}
+
+// The e-signature (PNG data URL) saved for 'prepared', 'noted' or 'approved'.
+function rptSigSrc(slot) {
+  try { return localStorage.getItem('rptSig_' + slot) || ''; } catch (e) { return ''; }
+}
+
 function rptPost(url) {
-  var left = '', right = '';
-  try {
-    left = localStorage.getItem('rptLogo_left') || '';
-    right = localStorage.getItem('rptLogo_right') || '';
-  } catch (e) {}
-  rptToJpeg(left, function (l) {
-    rptToJpeg(right, function (r) {
-      var bold = document.querySelector('.rpt-lh-bold');
-      var office = document.querySelector('.rpt-lh-office');
-      var names = document.querySelectorAll('.rpt-sign-input');
-      var data = {
-        logo_left: l,
-        logo_right: r,
-        lh_l1: rptText('.rpt-lh-l1'),
-        lh_l2: rptText('.rpt-lh-l2'),
-        lh_l3: rptText('.rpt-lh-l3'),
-        lh_title: rptText('.rpt-lh-title'),
-        lh_asof: rptText('.rpt-lh-asof'),
-        lh_bold: bold ? bold.innerText : '',
-        lh_office: office ? office.innerText : '',
-        sign_prepared: names[0] ? names[0].value : '',
-        sign_noted: names[1] ? names[1].value : '',
-        sign_approved: names[2] ? names[2].value : ''
-      };
-      var f = document.createElement('form');
-      f.method = 'post'; f.action = url; f.style.display = 'none';
-      Object.keys(data).forEach(function (k) {
-        var i = document.createElement('input');
-        i.type = 'hidden'; i.name = k; i.value = data[k];
-        f.appendChild(i);
-      });
-      document.body.appendChild(f);
-      f.submit();
+  var jobs = [
+    ['logo_left', RPT_LOGOS[rptLogoId('left')] || ''],
+    ['logo_left2', RPT_LOGOS[rptLogoId('left2')] || ''],
+    ['logo_right', RPT_LOGOS[rptLogoId('right')] || ''],
+    ['sign_img_prepared', rptSigSrc('prepared')],
+    ['sign_img_noted', rptSigSrc('noted')],
+    ['sign_img_approved', rptSigSrc('approved')]
+  ];
+  var imgs = {};
+  var n = 0;
+  (function next() {
+    if (n < jobs.length) {
+      rptToJpeg(jobs[n][1], function (d) { imgs[jobs[n][0]] = d; n++; next(); });
+      return;
+    }
+    var bold = document.querySelector('.rpt-lh-bold');
+    var office = document.querySelector('.rpt-lh-office');
+    var names = document.querySelectorAll('.rpt-sign-input');
+    var data = {
+      lh_l1: rptText('.rpt-lh-l1'),
+      lh_l2: rptText('.rpt-lh-l2'),
+      lh_l3: rptText('.rpt-lh-l3'),
+      lh_title: rptText('.rpt-lh-title'),
+      lh_asof: rptText('.rpt-lh-asof'),
+      lh_bold: bold ? bold.innerText : '',
+      lh_office: office ? office.innerText : '',
+      sign_prepared: names[0] ? names[0].value : '',
+      sign_noted: names[1] ? names[1].value : '',
+      sign_approved: names[2] ? names[2].value : ''
+    };
+    Object.keys(imgs).forEach(function (k) { data[k] = imgs[k]; });
+    // Monitoring Tool fields (info lines + merged cells), if this report has them.
+    document.querySelectorAll('[data-field]').forEach(function (el) {
+      data[el.getAttribute('data-field')] = el.innerText;
     });
-  });
+    var f = document.createElement('form');
+    f.method = 'post'; f.action = url; f.style.display = 'none';
+    Object.keys(data).forEach(function (k) {
+      var i = document.createElement('input');
+      i.type = 'hidden'; i.name = k; i.value = data[k];
+      f.appendChild(i);
+    });
+    document.body.appendChild(f);
+    f.submit();
+  })();
 }
 </script>
 
 <script>
-// Logo slots: pick an image, shrink it, remember it in this browser.
+// Logo slots: click "Add logo", choose one of the logos built into the system
+// (no file manager), and it is remembered in this browser for next time.
 (function () {
-  var MAX = 320;
-  ['left', 'right'].forEach(function (side) {
-    var key = 'rptLogo_' + side;
-    var slot = document.querySelector('.rpt-logo-slot[data-slot="' + side + '"]');
+  var menu = document.getElementById('rpt-logo-menu');
+  if (!menu || typeof RPT_LOGOS === 'undefined') { return; }
+  var activeSlot = null;
+
+  function slotEl(name) { return document.querySelector('.rpt-logo-slot[data-slot="' + name + '"]'); }
+
+  function show(name, id) {
+    var slot = slotEl(name);
     if (!slot) { return; }
     var img = slot.querySelector('img');
     var pick = slot.querySelector('.rpt-logo-pick');
-    var input = pick.querySelector('input');
     var clear = slot.querySelector('.rpt-logo-clear');
-
-    function show(src) {
-      if (src) { img.src = src; img.hidden = false; pick.hidden = true; clear.hidden = false; }
-      else { img.removeAttribute('src'); img.hidden = true; pick.hidden = false; clear.hidden = true; }
+    if (id && RPT_LOGOS[id]) {
+      img.src = RPT_LOGOS[id]; img.hidden = false; pick.hidden = true; clear.hidden = false;
+    } else {
+      img.removeAttribute('src'); img.hidden = true; pick.hidden = false; clear.hidden = true;
     }
-    try { show(localStorage.getItem(key)); } catch (e) { show(null); }
+  }
 
-    input.addEventListener('change', function () {
-      var f = input.files && input.files[0];
-      if (!f) { return; }
-      var reader = new FileReader();
-      reader.onload = function () {
-        var im = new Image();
-        im.onload = function () {
-          var s = Math.min(1, MAX / Math.max(im.width, im.height));
-          var c = document.createElement('canvas');
-          c.width = Math.round(im.width * s);
-          c.height = Math.round(im.height * s);
-          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-          var data = c.toDataURL('image/png');
-          try { localStorage.setItem(key, data); } catch (e) {}
-          show(data);
-        };
-        im.src = reader.result;
+  function save(name, id) {
+    try {
+      if (id) { localStorage.setItem('rptLogo_' + name, id); }
+      else { localStorage.removeItem('rptLogo_' + name); }
+    } catch (e) {}
+  }
+
+  function closeMenu() { menu.hidden = true; activeSlot = null; }
+
+  function openMenu(name, anchor) {
+    activeSlot = name;
+    menu.hidden = false;
+    var r = anchor.getBoundingClientRect();
+    var left = r.left + window.pageXOffset;
+    var maxLeft = window.pageXOffset + document.documentElement.clientWidth - menu.offsetWidth - 8;
+    menu.style.left = Math.max(8, Math.min(left, maxLeft)) + 'px';
+    menu.style.top = (r.bottom + window.pageYOffset + 6) + 'px';
+  }
+
+  ['left', 'left2', 'right'].forEach(function (name) {
+    var slot = slotEl(name);
+    if (!slot) { return; }
+    var pick = slot.querySelector('.rpt-logo-pick');
+    var clear = slot.querySelector('.rpt-logo-clear');
+    show(name, rptLogoId(name));
+
+    pick.addEventListener('click', function (ev) { ev.stopPropagation(); openMenu(name, pick); });
+    pick.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openMenu(name, pick); }
+    });
+    clear.addEventListener('click', function () { save(name, ''); show(name, ''); });
+  });
+
+  menu.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var opt = ev.target.closest('.rpt-logo-option');
+    if (!opt || !activeSlot) { return; }
+    var id = opt.getAttribute('data-logo');
+    save(activeSlot, id);
+    show(activeSlot, id);
+    closeMenu();
+  });
+
+  document.addEventListener('click', closeMenu);
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { closeMenu(); } });
+})();
+</script>
+
+<script>
+// E-signatures: draw or upload, remembered in this browser (like the logos).
+(function () {
+  var modal = document.getElementById('rpt-esig-modal');
+  var cv = document.getElementById('rpt-esig-canvas');
+  if (!modal || !cv) { return; }
+  var ctx = cv.getContext('2d');
+  var active = null, drawing = false, dirty = false;
+
+  function reset() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+    dirty = false;
+  }
+  function pos(ev) {
+    var r = cv.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) * cv.width / r.width, y: (ev.clientY - r.top) * cv.height / r.height };
+  }
+  cv.addEventListener('pointerdown', function (ev) {
+    drawing = true; dirty = true; cv.setPointerCapture(ev.pointerId);
+    var p = pos(ev); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 0.1, p.y + 0.1); ctx.stroke();
+  });
+  cv.addEventListener('pointermove', function (ev) {
+    if (!drawing) { return; }
+    var p = pos(ev); ctx.lineTo(p.x, p.y); ctx.stroke();
+  });
+  ['pointerup', 'pointercancel'].forEach(function (t) { cv.addEventListener(t, function () { drawing = false; }); });
+
+  function show(slot) {
+    var box = document.querySelector('.rpt-esig[data-sig="' + slot + '"]');
+    if (!box) { return; }
+    var src = '';
+    try { src = localStorage.getItem('rptSig_' + slot) || ''; } catch (e) {}
+    var img = box.querySelector('img');
+    var add = box.querySelector('.rpt-esig-add');
+    var clr = box.querySelector('.rpt-esig-clear');
+    if (src) { img.src = src; img.hidden = false; add.hidden = true; clr.hidden = false; }
+    else { img.removeAttribute('src'); img.hidden = true; add.hidden = false; clr.hidden = true; }
+  }
+
+  function open(slot) { active = slot; reset(); modal.hidden = false; }
+  function close() { modal.hidden = true; active = null; }
+
+  document.querySelectorAll('.rpt-esig').forEach(function (box) {
+    var slot = box.getAttribute('data-sig');
+    show(slot);
+    box.querySelector('.rpt-esig-add').addEventListener('click', function () { open(slot); });
+    box.querySelector('.rpt-esig-clear').addEventListener('click', function () {
+      try { localStorage.removeItem('rptSig_' + slot); } catch (e) {}
+      show(slot);
+    });
+  });
+
+  document.getElementById('rpt-esig-wipe').addEventListener('click', reset);
+  document.getElementById('rpt-esig-cancel').addEventListener('click', close);
+  modal.addEventListener('click', function (ev) { if (ev.target === modal) { close(); } });
+
+  // Uploaded image -> scaled down onto the canvas (keeps the file small).
+  document.getElementById('rpt-esig-file').addEventListener('change', function (ev) {
+    var file = ev.target.files && ev.target.files[0];
+    if (!file) { return; }
+    var rd = new FileReader();
+    rd.onload = function () {
+      var im = new Image();
+      im.onload = function () {
+        reset();
+        var sc = Math.min(cv.width / im.width, cv.height / im.height);
+        var w = im.width * sc, h = im.height * sc;
+        ctx.drawImage(im, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+        dirty = true;
       };
-      reader.readAsDataURL(f);
-      input.value = '';
-    });
+      im.src = rd.result;
+    };
+    rd.readAsDataURL(file);
+    ev.target.value = '';
+  });
 
-    clear.addEventListener('click', function () {
-      try { localStorage.removeItem(key); } catch (e) {}
-      show(null);
-    });
+  document.getElementById('rpt-esig-save').addEventListener('click', function () {
+    if (!active || !dirty) { return; }
+    try { localStorage.setItem('rptSig_' + active, cv.toDataURL('image/png')); } catch (e) {}
+    show(active);
+    close();
   });
 })();
 </script>

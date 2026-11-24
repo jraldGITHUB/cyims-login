@@ -231,8 +231,10 @@ $filtered = array_values(array_filter($allRecords, static function (array $r) us
         return false;
     }
     if ($search !== '') {
-        $haystack = strtolower(($r['full_name'] ?? '') . ' ' . ($r['barangay'] ?? '') . ' ' . ($r['address'] ?? '') . ' ' . ($r['display_id'] ?? ''));
-        if (strpos($haystack, strtolower($search)) === false) {
+        // Live search matches the NAME or the Youth ID (not address/barangay),
+        // so typing "r" only lists youth with an "r" in their name.
+        $haystack = mb_strtolower(($r['full_name'] ?? '') . ' ' . ($r['display_id'] ?? ''));
+        if (mb_strpos($haystack, mb_strtolower($search)) === false) {
             return false;
         }
     }
@@ -400,7 +402,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
       <?php if ($autoArchived > 0): ?>
         <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
           <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
-            <strong><?= (int) $autoArchived ?> youth turned 30 and moved to the archive.</strong>
+           <strong><?= (int) $autoArchived ?> youth turned 31 and moved to the archive.</strong>
             <a href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_archive.php" style="font-weight:700; color:var(--blue-700);">View archived records</a>
           </p>
         </div>
@@ -436,13 +438,10 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
       <div class="panel yr-filters-panel">
         <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
           <div class="yr-filters-row1">
-            <!-- Search box, Apply filters and Clear sit together. -->
+            <!-- Search box, Apply filters and Clear sit together. Results update live while typing. -->
             <div class="yr-search-group">
-              <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, address, or barangay…" class="yr-search">
-              <button type="submit" class="yr-btn yr-btn-primary">Apply filters</button>
-              <?php if ($hasActiveFilter): ?>
-                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
-              <?php endif; ?>
+              <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name or ID…" class="yr-search" autocomplete="off">
+              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php"<?= $hasActiveFilter ? '' : ' style="display:none;"' ?>>Clear</a>
             </div>
 
             <div class="yr-filters-actions">
@@ -486,6 +485,9 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
       </div>
 
       <div class="panel yr-table-panel">
+        <!-- Live record count: lives inside the panel so it refreshes with the table. -->
+        <p class="yr-count"><?= htmlspecialchars($recordsSubtitle) ?></p>
+
         <?php if (empty($pageRecords)): ?>
           <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">
             <?= $totalFound === 0 && !$hasActiveFilter
@@ -500,7 +502,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
                script at the bottom of this file. Hidden if the table fits. -->
           <div class="yr-scroll-top" id="yr-scroll-top">
             <div class="yr-scroll-top-row">
-             
+
               <span class="yr-scroll-btns">
                 <button type="button" class="yr-scroll-btn" data-yr-scroll="-1" aria-label="Scroll left" title="Scroll left">&#8249;</button>
                 <button type="button" class="yr-scroll-btn" data-yr-scroll="1" aria-label="Scroll right" title="Scroll right">&#8250;</button>
@@ -921,14 +923,14 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
 
 <!-- Easier sideways scrolling for the wide table (top bar, arrow buttons, drag). -->
 <style>
-  /* Sticks to the top of the screen while the table is on screen, so the
-     scrollbar is always within reach. Raise `top` if a fixed header covers it. */
+  /* Scroll bar copy that sticks under the top bar while the table is on screen.
+     If it leaves a gap or hides under the top bar, change `top` (64px = top bar height). */
   .yr-scroll-top {
     position: sticky;
-    top: 0;
-    z-index: 6;
-    margin: 0 0 0.5rem;
-    padding: 0.4rem 0 0.1rem;
+    top: 64px;
+    z-index: 5;
+    margin: 0 0 0.35rem;
+    padding-top: 0.2rem;
     background: var(--white, #fff);
     border-bottom: 1px solid var(--line, #e3e7ee);
   }
@@ -936,9 +938,9 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
   .yr-scroll-top-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 0.75rem;
-    margin-bottom: 0.3rem;
+    margin: 0 0 0.2rem;
   }
   .yr-scroll-hint { font-size: 0.74rem; color: var(--ink-500, #5b6472); }
   .yr-scroll-btns { display: inline-flex; gap: 0.35rem; flex-shrink: 0; }
@@ -976,65 +978,77 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
 </style>
 
 <script>
-// Wide-table helper: keeps the top scrollbar in step with the table, makes the
-// arrow buttons scroll it, lets the mouse drag the table sideways, and hides
-// the whole bar when the table already fits on screen.
+// Wide-table helper: top scrollbar, arrow buttons and mouse drag.
+// window.yrInitScroll() can be called again after the table is replaced.
 (function () {
-  var wrap = document.getElementById('yr-table-scroll');
-  var top = document.getElementById('yr-topscroll');
-  var bar = document.getElementById('yr-scroll-top');
-  if (!wrap || !top || !bar) { return; }
-  var inner = top.firstElementChild;
+  var dragging = false, moved = false, startX = 0, startLeft = 0;
+  var ro = null;
 
-  // Make the top bar exactly as wide as the table; hide it if nothing scrolls.
-  function size() {
-    inner.style.width = wrap.scrollWidth + 'px';
-    bar.classList.toggle('is-hidden', wrap.scrollWidth <= wrap.clientWidth + 1);
+  function els() {
+    return {
+      wrap: document.getElementById('yr-table-scroll'),
+      top: document.getElementById('yr-topscroll'),
+      bar: document.getElementById('yr-scroll-top')
+    };
   }
 
-  // Two-way sync. Only writes when the values differ, so no feedback loop.
-  top.addEventListener('scroll', function () {
-    if (wrap.scrollLeft !== top.scrollLeft) { wrap.scrollLeft = top.scrollLeft; }
-  });
-  wrap.addEventListener('scroll', function () {
-    if (top.scrollLeft !== wrap.scrollLeft) { top.scrollLeft = wrap.scrollLeft; }
-  });
+  function size() {
+    var e = els();
+    if (!e.wrap || !e.top || !e.bar) { return; }
+    e.top.firstElementChild.style.width = e.wrap.scrollWidth + 'px';
+    e.bar.classList.toggle('is-hidden', e.wrap.scrollWidth <= e.wrap.clientWidth + 1);
+  }
 
-  // Arrow buttons: jump most of a screen width, smoothly.
-  bar.querySelectorAll('[data-yr-scroll]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var dir = Number(btn.getAttribute('data-yr-scroll')) || 1;
-      wrap.scrollBy({ left: dir * Math.max(300, wrap.clientWidth * 0.8), behavior: 'smooth' });
-    });
-  });
-
-  // Drag with the mouse (touch screens already scroll natively).
-  var dragging = false, moved = false, startX = 0, startLeft = 0;
-  wrap.addEventListener('mousedown', function (e) {
-    if (e.button !== 0 || e.target.closest('a, button, input, select, textarea, label')) { return; }
-    dragging = true; moved = false;
-    startX = e.pageX; startLeft = wrap.scrollLeft;
-  });
-  document.addEventListener('mousemove', function (e) {
+  // Bound once for the whole page, they always look up the current table.
+  document.addEventListener('mousemove', function (ev) {
     if (!dragging) { return; }
-    var dx = e.pageX - startX;
+    var wrap = els().wrap;
+    if (!wrap) { return; }
+    var dx = ev.pageX - startX;
     if (!moved && Math.abs(dx) > 4) { moved = true; wrap.classList.add('is-dragging'); }
-    if (moved) { wrap.scrollLeft = startLeft - dx; e.preventDefault(); }
+    if (moved) { wrap.scrollLeft = startLeft - dx; ev.preventDefault(); }
   });
   document.addEventListener('mouseup', function () {
     dragging = false;
-    wrap.classList.remove('is-dragging');
+    var wrap = els().wrap;
+    if (wrap) { wrap.classList.remove('is-dragging'); }
   });
-
   window.addEventListener('resize', size);
   window.addEventListener('load', size);
-  if (window.ResizeObserver) {
-    var ro = new ResizeObserver(size);
-    ro.observe(wrap);
-    var table = wrap.querySelector('table');
-    if (table) { ro.observe(table); }
-  }
-  size();
+
+  // Binds the (new) table elements. Safe to call after every update.
+  window.yrInitScroll = function () {
+    var e = els();
+    if (ro) { ro.disconnect(); ro = null; }
+    if (!e.wrap || !e.top || !e.bar) { return; }
+
+    e.top.addEventListener('scroll', function () {
+      if (e.wrap.scrollLeft !== e.top.scrollLeft) { e.wrap.scrollLeft = e.top.scrollLeft; }
+    });
+    e.wrap.addEventListener('scroll', function () {
+      if (e.top.scrollLeft !== e.wrap.scrollLeft) { e.top.scrollLeft = e.wrap.scrollLeft; }
+    });
+    e.bar.querySelectorAll('[data-yr-scroll]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var dir = Number(btn.getAttribute('data-yr-scroll')) || 1;
+        e.wrap.scrollBy({ left: dir * Math.max(300, e.wrap.clientWidth * 0.8), behavior: 'smooth' });
+      });
+    });
+    e.wrap.addEventListener('mousedown', function (ev) {
+      if (ev.button !== 0 || ev.target.closest('a, button, input, select, textarea, label')) { return; }
+      dragging = true; moved = false;
+      startX = ev.pageX; startLeft = e.wrap.scrollLeft;
+    });
+    if (window.ResizeObserver) {
+      ro = new ResizeObserver(size);
+      ro.observe(e.wrap);
+      var table = e.wrap.querySelector('table');
+      if (table) { ro.observe(table); }
+    }
+    size();
+  };
+
+  window.yrInitScroll();
 })();
 </script>
 
@@ -1197,6 +1211,86 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/c
 })();
 </script>
 <?php endif; ?>
+
+<script>
+// Live filtering: results update as you type or change a dropdown, with no page reload.
+(function () {
+  var form = document.querySelector('form.yr-filters');
+  if (!form) { return; }
+
+  var search = form.querySelector('input[name="search"]');
+  var timer = null;
+  var controller = null;
+
+  function buildUrl() {
+    var params = new URLSearchParams();
+    new FormData(form).forEach(function (value, key) {
+      value = String(value).trim();
+      if (value !== '') { params.append(key, value); }
+    });
+    var qs = params.toString();
+    return form.getAttribute('action') + (qs ? '?' + qs : '');
+  }
+
+  function load() {
+    var url = buildUrl();
+    var panel = document.querySelector('.yr-table-panel');
+    if (!panel) { form.submit(); return; }
+
+    // A newer keystroke cancels the older request, so slow replies never overwrite newer ones.
+    if (controller) { controller.abort(); }
+    controller = new AbortController();
+    panel.style.opacity = '0.6';
+
+    fetch(url, { credentials: 'same-origin', signal: controller.signal })
+      .then(function (res) { return res.text(); })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var fresh = doc.querySelector('.yr-table-panel');
+        if (!fresh) { window.location.href = url; return; }   // e.g. session expired
+        panel.innerHTML = fresh.innerHTML;
+        panel.style.opacity = '';
+
+        // Keep the top-bar "N records found" in step with the table.
+        var freshSub = doc.querySelector('.topbar-subtitle');
+        var curSub = document.querySelector('.topbar-subtitle');
+        if (freshSub && curSub) { curSub.textContent = freshSub.textContent; }
+
+        history.replaceState(null, '', url);                  // keeps the URL shareable
+        if (window.yrInitScroll) { window.yrInitScroll(); }
+
+        // Show or hide the Clear button to match the new filters.
+        var hasFilter = new URLSearchParams(url.split('?')[1] || '').toString() !== '';
+        var clearBtn = form.querySelector('.yr-search-group a.yr-btn-outline');
+        if (clearBtn) { clearBtn.style.display = hasFilter ? '' : 'none'; }
+      })
+      .catch(function (err) {
+        if (err.name === 'AbortError') { return; }
+        panel.style.opacity = '';
+      });
+  }
+
+  // Every letter typed updates the results (short pause so we don't send one request per keystroke).
+  if (search) {
+    search.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(load, 250);
+    });
+  }
+
+  // Dropdowns and the checkbox update immediately.
+  form.querySelectorAll('select, input[type="checkbox"]').forEach(function (el) {
+    el.addEventListener('change', load);
+  });
+
+  // Enter or the Apply button also update in place.
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    clearTimeout(timer);
+    load();
+  });
+})();
+</script>
 
 <script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/modal_actions.js"></script>
 

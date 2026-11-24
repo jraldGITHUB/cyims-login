@@ -3,22 +3,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../config/gemini.php';
-// NEW: optional Llama (Groq) fallback settings. If config/openai.php is missing
-// or has no key, the page behaves exactly as before (Gemini only).
-if (is_file(__DIR__ . '/../config/openai.php')) {
-    require_once __DIR__ . '/../config/openai.php';
-}
-if (!defined('OPENAI_API_KEY')) {
-    define('OPENAI_API_KEY', (string) (getenv('OPENAI_API_KEY') ?: ''));
-}
-if (!defined('OPENAI_BASE_URL')) {
-    define('OPENAI_BASE_URL', 'https://api.groq.com/openai/v1');
-}
-if (!defined('OPENAI_MODEL')) {
-    define('OPENAI_MODEL', 'llama-3.3-70b-versatile');
-}
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/../includes/skill_groups.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 // Read-only for both roles as far as youth_records/training_programs go
@@ -43,6 +30,131 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $csrfToken = $_SESSION['csrf_token'];
 
+// =====================================================================
+// BACKGROUND RUN ("Find Best Matches" no longer blocks the page)
+//
+// The button now starts a job and the page stays usable. The analysis is done by
+// this same page, one time-limited step per request (exactly the same step the old
+// ?run=1 flow ran), driven by assets/js/rec_background.js. Every step keeps running
+// on the server even if the person closes or changes the page
+// (ignore_user_abort), and the job's state lives in the session
+// ($_SESSION['rec_bg_job']): pending -> running -> pending ... -> done | error.
+//
+// The session is RELEASED before any slow work, so other pages are never locked
+// while the analysis runs. Only one request at a time may work on the job; any
+// other request just reports its state. A step that died is picked up again after
+// REC_BG_STALE_SECONDS.
+//
+// POST fields: rec_bg=1, op=start|poll|clear, csrf_token
+//   start -> create a job (state pending) unless one is already active
+//   poll  -> report the job; if it needs work and nobody is on it, do ONE step now
+//   clear -> forget a finished job (after the person saw the notification)
+// The old synchronous ?run=1 path below is untouched and still works as a fallback.
+// =====================================================================
+const REC_BG_STALE_SECONDS = 200;
+
+$bgMode = false;          // true while THIS request is doing one background step
+$bgFreshResult = false;   // true when this request just produced a new set of recommendations
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['rec_bg'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    if (!hash_equals((string) $csrfToken, (string) ($_POST['csrf_token'] ?? ''))) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'state' => 'idle', 'error' => 'Session expired. Reload the page.']);
+        exit;
+    }
+    if (!$isFocal) {
+        echo json_encode(['ok' => false, 'state' => 'idle', 'error' => 'Only the focal person can run an analysis.']);
+        exit;
+    }
+
+    $bgOp = (string) ($_POST['op'] ?? 'poll');
+    $bgJob = is_array($_SESSION['rec_bg_job'] ?? null) ? $_SESSION['rec_bg_job'] : null;
+    $bgNow = time();
+    $bgState = (string) ($bgJob['state'] ?? 'idle');
+    $bgFresh = $bgJob !== null && $bgState === 'running' && ($bgNow - (int) ($bgJob['started'] ?? 0)) < REC_BG_STALE_SECONDS;
+
+    if ($bgOp === 'clear') {
+        unset($_SESSION['rec_bg_job']);
+        session_write_close();
+        echo json_encode(['ok' => true, 'state' => 'idle']);
+        exit;
+    }
+
+    if ($bgOp === 'start') {
+        if ($bgJob === null || !($bgState === 'pending' || $bgFresh)) {
+            // No job in progress: create a new one (replaces an old finished job).
+            $bgJob = ['id' => bin2hex(random_bytes(8)), 'state' => 'pending', 'started' => 0, 'run_id' => null, 'error' => null];
+            $_SESSION['rec_bg_job'] = $bgJob;
+        }
+        session_write_close();
+        echo json_encode(rec_bg_public($bgJob));
+        exit;
+    }
+
+    // op = poll
+    if ($bgJob === null) {
+        session_write_close();
+        echo json_encode(['ok' => true, 'state' => 'idle']);
+        exit;
+    }
+    if ($bgState === 'done' || $bgState === 'error' || ($bgState === 'running' && $bgFresh)) {
+        session_write_close();
+        echo json_encode(rec_bg_public($bgJob));   // finished, or someone else is working on it
+        exit;
+    }
+
+    // pending (or a stale 'running'): claim it, release the session, and do one step here.
+    $bgJob['state'] = 'running';
+    $bgJob['started'] = $bgNow;
+    $_SESSION['rec_bg_job'] = $bgJob;
+    session_write_close();
+    ignore_user_abort(true);   // keep going (and save the result) even if the person left the page
+    set_time_limit(180);
+    $bgMode = true;
+    $runAnalysis = true;       // from here the request runs the normal analysis step
+}
+
+/**
+ * Public (JSON) view of the background job state.
+ */
+function rec_bg_public(array $job): array
+{
+    return [
+        'ok' => true,
+        'state' => (string) ($job['state'] ?? 'idle'),
+        'job' => (string) ($job['id'] ?? ''),
+        'run_id' => $job['run_id'] ?? null,
+        'error' => $job['error'] ?? null,
+    ];
+}
+
+/**
+ * Ends a background step: re-opens the (released) session just long enough to store the
+ * job state, answers the poll with JSON, and stops. $state is 'pending' (more to do),
+ * 'done' or 'error'.
+ */
+function rec_bg_finish_step(string $state, array $patch = []): void
+{
+    // A "results are not being saved" notice raised during the step is kept for the results page.
+    $notice = isset($_SESSION['flash_error']) ? (string) $_SESSION['flash_error'] : null;
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        @session_start();
+    }
+    $job = is_array($_SESSION['rec_bg_job'] ?? null) ? $_SESSION['rec_bg_job'] : [];
+    $job = array_merge($job, ['run_id' => null, 'error' => null], $patch, ['state' => $state, 'started' => 0]);
+    $_SESSION['rec_bg_job'] = $job;
+    if ($state === 'done') {
+        $_SESSION['rec_active_mode'] = 'analysis';
+        if ($notice !== null && $notice !== '') {
+            $_SESSION['flash_error'] = $notice;
+        }
+    }
+    session_write_close();
+    echo json_encode(rec_bg_public($job));
+    exit;
+}
+
 // One-time messages: results of "Invite top N" / "Invite selected"
 // (training_invitation_bulk.php) and of the waitlist buttons
 // (training_waitlist_action.php).
@@ -64,43 +176,31 @@ if ($runAnalysis || isset($_GET['history_run'])) {
 }
 $activeResultMode = $_SESSION['rec_active_mode'] ?? null;
 
-// =====================================================================
-// AI PROVIDERS: Gemini first, Llama (Groq) as the fallback.
-// Only ONE model is ever called at a time: Llama is contacted only AFTER
-// Gemini has finished failing for that prompt, never in parallel.
-// =====================================================================
-
-/** Seconds Gemini is skipped after it failed (only when Llama is configured as a fallback). */
-const AI_GEMINI_COOLDOWN_SECONDS = 300;
-
 /**
- * FUNCTION SUMMARY: True when a real Llama (Groq) key has been set, i.e. the fallback exists.
- */
-function openai_configured(): bool
-{
-    return OPENAI_API_KEY !== '' && OPENAI_API_KEY !== 'YOUR-OPENAI-API-KEY';
-}
-
-/**
- * FUNCTION SUMMARY: True when a real Gemini key has been set.
- */
-function gemini_configured(): bool
-{
-    return GEMINI_API_KEY !== '' && GEMINI_API_KEY !== 'YOUR-GEMINI-API-KEY';
-}
-
-/**
- * FUNCTION SUMMARY: Calls Google's Gemini API ONLY (no fallback inside here).
- * Retries busy / rate-limited responses up to $maxAttempts times, then returns
- * a plain-English error. The fallback decision lives in ai_generate().
+ * FUNCTION SUMMARY: Sends one prompt to Google's Gemini API and returns the
+ * raw JSON text it answers with (or a plain-English error). Retries busy /
+ * rate-limited responses up to 3 times before giving up.
+ *
+ * Calls the Gemini API (the single model named by GEMINI_MODEL in
+ * config/gemini.php) and returns the raw text response.
+ *
+ * There is no backup model: if GEMINI_MODEL is busy, this retries the SAME
+ * model up to 3 times with growing pauses (503/500/502/504/429 and network
+ * hiccups are usually short-lived), then gives up with a plain-English error
+ * that includes Google's own message. Errors that retrying can't fix (wrong
+ * model name, bad key, bad request) are returned immediately.
  *
  * @return array{ok: bool, text: string, error: ?string}
  */
-function gemini_call(string $prompt, int $maxAttempts = 3): array
+function gemini_generate(string $prompt, ?float $deadline = null): array
 {
-    if (!gemini_configured()) {
+    if (GEMINI_API_KEY === '' || GEMINI_API_KEY === 'YOUR-GEMINI-API-KEY') {
         return ['ok' => false, 'text' => '', 'error' => 'Gemini API key is not set. Edit config/gemini.php with your real key from https://aistudio.google.com/apikey.'];
     }
+
+    // 3 attempts x up to 35s each, plus pauses -- the default php.ini
+    // max_execution_time (often 30s) would kill the request mid-retry.
+    set_time_limit(150);
 
     $body = json_encode([
         'contents' => [['parts' => [['text' => $prompt]]]],
@@ -120,7 +220,7 @@ function gemini_call(string $prompt, int $maxAttempts = 3): array
     // Key goes in a header, not the URL, so it can't leak into web-server
     // or proxy access logs.
     $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . GEMINI_MODEL . ':generateContent';
-    $pauses = array_slice([0, 3, 6], 0, max(1, $maxAttempts)); // seconds to wait before each attempt
+    $pauses = [0, 3, 6]; // seconds to wait before attempt #1, #2, #3
     $retryableStatuses = [429, 500, 502, 503, 504];
 
     $lastStatus = 0;
@@ -128,18 +228,21 @@ function gemini_call(string $prompt, int $maxAttempts = 3): array
     $lastCurlError = '';
 
     foreach ($pauses as $pause) {
+        if ($deadline !== null && microtime(true) + $pause + 3 >= $deadline) {
+            return ['ok' => false, 'text' => '', 'error' => $lastMessage ?: 'Analysis step time budget reached.', 'deferred' => true];
+        }
         if ($pause > 0) {
             sleep($pause);
         }
-
+        $timeout = $deadline === null ? 35 : max(1, min(35, (int) floor($deadline - microtime(true))));
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . GEMINI_API_KEY],
             CURLOPT_POSTFIELDS => $body,
-            CURLOPT_CONNECTTIMEOUT => 8,
-            CURLOPT_TIMEOUT => 35,
+            CURLOPT_CONNECTTIMEOUT => min(8, $timeout),
+            CURLOPT_TIMEOUT => $timeout,
         ]);
         $response = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -163,7 +266,7 @@ function gemini_call(string $prompt, int $maxAttempts = 3): array
         }
 
         // Anything else that isn't success (404 model not found, 400 bad request,
-        // 403 key problem...) won't fix itself -- return Google's real message now.
+        // 403 key problem...) won't fix itself -- show Google's real message now.
         if ($status < 200 || $status >= 300) {
             return ['ok' => false, 'text' => '', 'error' => ($message !== '' ? $message : ('Gemini API returned HTTP ' . $status . '.'))
                 . ' (model: ' . GEMINI_MODEL . ')'];
@@ -176,16 +279,17 @@ function gemini_call(string $prompt, int $maxAttempts = 3): array
             continue;
         }
 
-        return ['ok' => true, 'text' => $text, 'error' => null];
+        return ['ok' => true, 'text' => $text, 'error' => null, 'status' => $status];
     }
 
     // All attempts failed -- explain it in plain English.
     if ($lastStatus === 429) {
-        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s rate limit was hit on ' . GEMINI_MODEL . '.'];
+        return ['ok' => false, 'text' => '', 'error' => 'Gemini\'s rate limit was hit on ' . GEMINI_MODEL . '. Wait a minute and click Find Best Matches again.'];
     }
     if (in_array($lastStatus, [500, 502, 503, 504], true)) {
-        return ['ok' => false, 'text' => '', 'error' => 'Google\'s ' . GEMINI_MODEL . ' is overloaded right now (HTTP ' . $lastStatus . ': '
-            . ($lastMessage !== '' ? $lastMessage : 'no details given') . ').'];
+        return ['ok' => false, 'text' => '', 'status' => $lastStatus, 'error' => 'Google\'s ' . GEMINI_MODEL . ' is overloaded right now (HTTP ' . $lastStatus . ': '
+            . ($lastMessage !== '' ? $lastMessage : 'no details given')
+            . '). The system retried 3 times. This is on Google\'s side and usually clears within a few minutes -- wait a moment and click Find Best Matches again.'];
     }
     if ($lastMessage !== '') {
         return ['ok' => false, 'text' => '', 'error' => $lastMessage . ' (model: ' . GEMINI_MODEL . ')'];
@@ -194,170 +298,17 @@ function gemini_call(string $prompt, int $maxAttempts = 3): array
 }
 
 /**
- * FUNCTION SUMMARY: Calls the Groq (Llama) API ONLY and returns the raw JSON text
- * it answers with (or a plain-English error). Retries busy / rate-limited
- * responses once. Markdown code fences around the JSON are stripped.
- *
- * @return array{ok: bool, text: string, error: ?string}
- */
-function openai_call(string $prompt): array
-{
-    if (!openai_configured()) {
-        return ['ok' => false, 'text' => '', 'error' => 'Llama API key is not set (config/openai.php).'];
-    }
-
-    $body = json_encode([
-        'model' => OPENAI_MODEL,
-        'messages' => [
-            ['role' => 'system', 'content' => 'You are a precise assistant. Reply with valid JSON only: no markdown, no code fences, no commentary.'],
-            ['role' => 'user', 'content' => $prompt],
-        ],
-        // No temperature on purpose (some newer models only accept the default).
-        // Verdicts are cached, so repeated analyses stay identical anyway.
-        'max_tokens' => 4096,
-    ]);
-
-    $url = rtrim(defined('OPENAI_BASE_URL') ? OPENAI_BASE_URL : 'https://api.groq.com/openai/v1', '/') . '/chat/completions';
-    $pauses = [0, 15]; // 2 attempts; the longer pause lets the free tier's per-minute limit reset
-    $retryableStatuses = [429, 500, 502, 503, 504];
-
-    $lastStatus = 0;
-    $lastMessage = '';
-    $lastCurlError = '';
-
-    foreach ($pauses as $pause) {
-        if ($pause > 0) {
-            sleep($pause);
-        }
-
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . OPENAI_API_KEY],
-            CURLOPT_POSTFIELDS => $body,
-            CURLOPT_CONNECTTIMEOUT => 8,
-            CURLOPT_TIMEOUT => 60,
-        ]);
-        $response = curl_exec($ch);
-        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($ch);
-        curl_close($ch);
-
-        if ($response === false) {
-            $lastCurlError = $curlError;
-            continue;
-        }
-
-        $data = json_decode($response, true);
-        $message = (string) ($data['error']['message'] ?? '');
-        $lastStatus = $status;
-        $lastMessage = $message;
-
-        if (in_array($status, $retryableStatuses, true)) {
-            continue;
-        }
-        if ($status < 200 || $status >= 300) {
-            return ['ok' => false, 'text' => '', 'error' => ($message !== '' ? $message : ('Llama API returned HTTP ' . $status . '.'))
-                . ' (model: ' . OPENAI_MODEL . ')'];
-        }
-
-        $text = trim((string) ($data['choices'][0]['message']['content'] ?? ''));
-        if ($text === '') {
-            $lastStatus = 0;
-            $lastMessage = 'Llama returned an empty response.';
-            continue;
-        }
-
-        // Strip ```json fences, then fall back to the first [ ... last ] slice if needed.
-        $text = trim((string) preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $text));
-        if (json_decode($text, true) === null) {
-            $start = strpos($text, '[');
-            $end = strrpos($text, ']');
-            if ($start !== false && $end !== false && $end > $start) {
-                $text = substr($text, $start, $end - $start + 1);
-            }
-        }
-
-        return ['ok' => true, 'text' => $text, 'error' => null];
-    }
-
-    if ($lastStatus === 429) {
-        return ['ok' => false, 'text' => '', 'error' => 'Llama\'s rate limit or quota was hit on ' . OPENAI_MODEL . ($lastMessage !== '' ? ' (' . $lastMessage . ')' : '') . '.'];
-    }
-    if (in_array($lastStatus, [500, 502, 503, 504], true)) {
-        return ['ok' => false, 'text' => '', 'error' => 'Llama ' . OPENAI_MODEL . ' is overloaded right now (HTTP ' . $lastStatus . ').'];
-    }
-    if ($lastMessage !== '') {
-        return ['ok' => false, 'text' => '', 'error' => $lastMessage . ' (model: ' . OPENAI_MODEL . ')'];
-    }
-    return ['ok' => false, 'text' => '', 'error' => $lastCurlError !== '' ? $lastCurlError : 'Could not reach the Llama API.'];
-}
-
-/**
- * FUNCTION SUMMARY: THE single entry point for every AI call on this page.
- * Tries Gemini first. Only if Gemini has completely failed does it try Llama.
- * The two are never called at the same time: exactly one provider answers each prompt.
- * After Gemini fails (and Llama is configured) Gemini is skipped for
- * AI_GEMINI_COOLDOWN_SECONDS so later batches don't waste time re-trying it.
- *
- * @return array{ok: bool, text: string, error: ?string, provider: ?string, model: ?string}
- */
-function ai_generate(string $prompt): array
-{
-    // Gemini (up to 2 tries) + Llama (up to 2 tries) can run longer than the default 30s limit.
-    set_time_limit(200);
-
-    $hasFallback = openai_configured();
-    $skipGemini = $hasFallback && (int) ($_SESSION['ai_gemini_down_until'] ?? 0) > time();
-    $errors = [];
-
-    if (gemini_configured() && !$skipGemini) {
-        $res = gemini_call($prompt, $hasFallback ? 2 : 3);
-        if ($res['ok']) {
-            unset($_SESSION['ai_gemini_down_until']);
-            $GLOBALS['ai_providers_used']['gemini'] = true;
-            return $res + ['provider' => 'gemini', 'model' => GEMINI_MODEL];
-        }
-        $errors[] = 'Gemini: ' . $res['error'];
-        if ($hasFallback) {
-            $_SESSION['ai_gemini_down_until'] = time() + AI_GEMINI_COOLDOWN_SECONDS;
-        }
-    } elseif ($skipGemini) {
-        $errors[] = 'Gemini was skipped because it recently failed';
-    }
-
-    // Gemini is not configured, is skipped, or just failed -> Llama answers instead (alone).
-    if ($hasFallback) {
-        $res = openai_call($prompt);
-        if ($res['ok']) {
-            $GLOBALS['ai_providers_used']['openai'] = true;
-            return $res + ['provider' => 'openai', 'model' => OPENAI_MODEL];
-        }
-        $errors[] = 'Llama: ' . $res['error'];
-    }
-
-    if (empty($errors)) {
-        $errors[] = 'No AI provider is configured. Set a key in config/gemini.php and/or config/openai.php.';
-    }
-    return [
-        'ok' => false,
-        'text' => '',
-        'error' => implode(' | ', $errors) . ' Wait a moment and try again.',
-        'provider' => null,
-        'model' => null,
-    ];
-}
-
-/**
  * Bump this whenever the AI prompt or scoring rules below change: it is part of
  * every saved verdict's fingerprint, so a new version makes the next analysis
  * re-judge everything with the new rules instead of reusing old verdicts.
  */
+const REC_RULES_VERSION = 'competency-integrity-v3';
 const REC_PROMPT_VERSION = 'skill-v5'; // CHANGED: bumped (new match_type "minor" + stricter rules)
 
-/** Judgments scored per AI call (keeps each answer small and reliable). */
-const REC_PAIRS_PER_CALL = 25;
+/** Judgments scored per Gemini call (keeps each answer small and reliable). */
+const REC_PAIRS_PER_CALL = 24;
+/** Hard cap on actual UTF-8 prompt bytes, including unchanged instructions. */
+const REC_MAX_PROMPT_BYTES = 12000;
 
 /** A verdict below this match % means "unrelated" and is never recommended. */
 const REC_MIN_MATCH_PERCENT = 15;
@@ -411,6 +362,23 @@ function skill_tokens(array $youth): array
     return array_map('strval', array_keys($out));
 }
 
+/** Matching uses demonstrated skills only; preserve conjunctions within phrases.
+ * The separate Suggest Programs feature keeps its original skill_tokens() behavior.
+ * Only explicit list delimiters split a skill. No silent truncation.
+ */
+function rec_matching_tokens(array $youth): array
+{
+    $out = [];
+    $raw = (string) ($youth['skills'] ?? '');
+    foreach (preg_split('/[,;\n\r|]+/u', $raw) ?: [] as $piece) {
+        $t = (string) preg_replace('/^[\s.\-–—:]+|[\s.\-–—:]+$/u', '', (string) preg_replace('/\s+/u', ' ', $piece));
+        $t = function_exists('mb_strtolower') ? mb_strtolower($t, 'UTF-8') : strtolower($t);
+        if (strlen($t) < 2 || in_array($t, ['n/a', 'na', 'none', 'nil', '-'], true)) continue;
+        $out[$t] = true;
+    }
+    return array_map('strval', array_keys($out));
+}
+
 /**
  * FUNCTION SUMMARY: Builds the unique ID (an md5 hash) used to look up a saved
  * AI verdict for one program + one skill, so the same question is never asked twice.
@@ -418,13 +386,13 @@ function skill_tokens(array $youth): array
  * Fingerprint of everything an AI verdict for one (program, single skill)
  * judgment depends on. If none of it changed, the saved verdict is reused --
  * which is what makes repeated analyses identical and fast.
- * (Kept on GEMINI_MODEL on purpose: a verdict saved by the Llama fallback is
- * reused later exactly like a Gemini one, so results stay stable.)
  */
 function token_fingerprint(string $programName, string $token): string
 {
     $norm = static fn($v): string => strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $v)));
-    return md5(implode("\x1f", [REC_PROMPT_VERSION, GEMINI_MODEL, $norm($programName), $norm($token)]));
+    static $promptHash = null;
+    $promptHash ??= hash('sha256', build_pair_prompt([]));
+    return md5(implode("\x1f", [REC_PROMPT_VERSION, REC_RULES_VERSION, $promptHash, GEMINI_MODEL, $norm($programName), $norm($token)]));
 }
 
 /**
@@ -452,11 +420,11 @@ function normalize_verdict(array $entry): array
     // CHANGED: match_type is now "direct", "related" or "minor". Unrelated = percent 0 / type "none" (never recommended).
     $percent = max(0, min(100, (int) ($entry['match_percent'] ?? 0)));
     $type = strtolower(trim((string) ($entry['match_type'] ?? '')));
-    if (!in_array($type, ['direct', 'related', 'minor'], true)) {
-        // Missing / unknown type: derive it from the score.
-        $type = $percent >= REC_DIRECT_MIN ? 'direct' : ($percent >= REC_RELATED_MIN ? 'related' : 'minor');
+    if (!in_array($type, ['direct', 'related', 'minor', 'none'], true)) {
+        // Malformed verdicts are rejected before caching. Fail closed here too.
+        $type = 'none';
     }
-    if ($percent < REC_MIN_MATCH_PERCENT) {
+    if ($type === 'none' || $percent < REC_MIN_MATCH_PERCENT) {
         // Unrelated: never recommended.
         $percent = 0;
         $type = 'none';
@@ -479,16 +447,16 @@ function normalize_verdict(array $entry): array
     return [
         'match_percent' => $percent,
         'match_type' => $type,
-        'matched_skills' => $strings($entry['matched_skills'] ?? []),
-        'matched_interests' => $strings($entry['matched_interests'] ?? []),
+        'matched_skills' => $type === 'none' ? [] : $strings($entry['matched_skills'] ?? []),
+        'matched_interests' => $type === 'none' ? [] : $strings($entry['matched_interests'] ?? []),
         'category_relevant' => !empty($entry['category_relevant']),
         'employment_relevant' => !empty($entry['employment_relevant']),
-        'explanation' => trim((string) ($entry['explanation'] ?? '')),
+        'explanation' => $type === 'none' ? '' : trim((string) ($entry['explanation'] ?? '')),
     ];
 }
 
 /**
- * FUNCTION SUMMARY: Writes the full instruction text sent to the AI for one
+ * FUNCTION SUMMARY: Writes the full instruction text sent to Gemini for one
  * batch: the judging rules, the numbered program/skill entries, and the exact
  * JSON format the AI must answer in.
  *
@@ -503,17 +471,20 @@ function normalize_verdict(array $entry): array
  */
 function build_pair_prompt(array $lines): string
 {
-    // CHANGED: new match_type "minor", per-program scopes and strict rules for generic skills.
     return "You are helping a Philippine municipal social welfare office (MSWDO) judge how well each candidate "
         . "youth skill fits each TESDA-style livelihood/skills training program.\n\n"
-        . "SEMANTIC UNDERSTANDING REQUIRED, NOT JUST WORD MATCHING:\n"
-        . "Skills may be written in English, Filipino/Tagalog, or a mix (e.g. 'pagbe-bake ng tinapay', 'paggawa ng keyk', "
-        . "'nagre-repair ng motorcycle engine', 'pag-aayos ng makina'). Judge by real-world meaning, not shared words.\n\n"
-        . "STEP 1 - Think about what the program ACTUALLY TEACHES (its TESDA qualification content), then compare the skill to that.\n"
+        . "WHAT COUNTS AS A SKILL:\n"
+        . "Judge only recognizable abilities a person can actually perform (baking, sewing, welding, repairing motorcycles, "
+        . "planting vegetables, cutting hair, wiring). Skills may be in English, Filipino/Tagalog, or a mix "
+        . "(e.g. 'pagbe-bake ng tinapay', 'nagre-repair ng motorcycle engine'). Some entries are written as a whole sentence "
+        . "(e.g. 'I help my mother bake cakes at home'): find the ability inside the sentence (baking cakes) and judge that ability. "
+        . "Broad topics or traits that do not describe an ability ('hardworking', 'likes food', 'interested in technology', "
+        . "'good with people', 'business', 'livelihood') have NO connection. Return none.\n\n"
+        . "STEP 1 - Think about what the program ACTUALLY TEACHES (its TESDA qualification content), then compare the ability to that.\n"
         . "Program scopes to keep in mind:\n"
-        . "- Bread and Pastry Production NC II: baking bread, cakes, pastries, cake decorating, desserts, pastry.\n"
+        . "- Bread and Pastry Production NC II: baking bread, cakes, pastries, cake decorating, desserts.\n"
         . "- Food Processing NC II: preserving, canning, drying, curing, packaging and processing meat, fish, fruit, vegetables "
-        . "(NOT baking). Baking/cake/dessert skills are only RELATED to it, never direct.\n"
+        . "(NOT baking). Baking/cake/dessert abilities are only RELATED to it, never obvious.\n"
         . "- Welding NC I/II: welding, metal cutting, metal fabrication. Engine, motorcycle or bicycle repair is NOT welding "
         . "(at most a minor connection through general metal/mechanical work).\n"
         . "- Motorcycle/Small Engine Servicing, Automotive Servicing: engine, motorcycle, vehicle repair.\n"
@@ -521,114 +492,190 @@ function build_pair_prompt(array $lines): string
         . "- Dressmaking / Garments: sewing, tailoring. Beauty Care / Hairdressing: hair, nails, salon. "
         . "Electrical Installation: wiring. Carpentry / Furniture: woodwork.\n"
         . "Apply the same reasoning to every other program.\n\n"
-        . "STEP 2 - Choose ONE match_type:\n"
-        . "- \"direct\": the skill IS the program's own core craft (baking -> Bread and Pastry, sewing -> Dressmaking, "
-        . "welding -> Welding NC II, motorcycle repair -> Motorcycle/Small Engine Servicing). match_percent 70-100.\n"
-        . "- \"related\": a real, adjacent skill whose knowledge clearly transfers to the program (cooking -> Bread and Pastry, "
+        . "STEP 2 - Choose ONE match_type (obvious connection ranks highest, then related, then minor):\n"
+        . "- \"direct\" (OBVIOUS connection): the ability IS the program's own core craft (baking -> Bread and Pastry, "
+        . "sewing -> Dressmaking, welding -> Welding NC II, motorcycle repair -> Motorcycle/Small Engine Servicing). "
+        . "match_percent 70-100.\n"
+        . "- \"related\": a real, adjacent ability whose know-how clearly transfers to the program (cooking -> Bread and Pastry, "
         . "baking -> Food Processing, carpentry -> Construction). match_percent 40-69.\n"
-        . "- \"minor\": only a small, general connection that you can still explain in one concrete sentence "
-        . "(e.g. general 'using hand tools' -> a trades program such as Welding or Carpentry; general mechanical repair -> Welding). "
-        . "match_percent 15-39.\n"
-        . "- \"none\": UNRELATED. match_percent 0, matched_skills empty, explanation empty. Unrelated entries are dropped.\n\n"
-        . "STRICT RULES (these were wrong in earlier runs, do not repeat them):\n"
-        . "- Generic commerce or household activities have NO connection to a craft program: 'helping in a family store', "
-        . "'selling products', 'sari-sari store', 'vending', 'customer service', 'household chores'. Selling or minding a store is "
-        . "not baking, food processing, welding or farming. Return none.\n"
+        . "- \"minor\": only a small connection that you can still explain in one concrete sentence "
+        . "(e.g. using hand tools -> Welding or Carpentry; general mechanical repair -> Welding). match_percent 15-39.\n"
+        . "- \"none\": NO CONNECTION to this program. match_percent 0, matched_skills empty, explanation empty. These entries are dropped.\n\n"
+        . "STRICT RULES:\n"
+        . "- Generic commerce or household activities are not abilities of a craft program: 'helping in a family store', "
+        . "'selling products', 'sari-sari store', 'vending', 'customer service', 'household chores'. Return none.\n"
         . "- 'Using hand tools' (generic) is at most \"minor\", and ONLY for trades programs (Welding, Carpentry, Construction, "
-        . "Electrical, Mechanic, Furniture). It has NO connection to Bread and Pastry, Food Processing, Organic Agriculture, "
-        . "Beauty Care or other non-trade programs. Return none for those.\n"
-        . "- Baking, cake decorating, desserts and pastry are DIRECT only for Bread and Pastry Production, and RELATED for "
-        . "Food Processing or Catering. Never direct for Food Processing.\n"
-        . "- Engine, motorcycle, bicycle or machine repair is DIRECT only for Motorcycle/Small Engine/Automotive Servicing. "
+        . "Electrical, Mechanic, Furniture). Return none for Bread and Pastry, Food Processing, Organic Agriculture, Beauty Care "
+        . "and other non-trade programs.\n"
+        . "- Baking, cake decorating, desserts and pastry are obvious ONLY for Bread and Pastry Production, and RELATED for "
+        . "Food Processing or Catering. Never obvious for Food Processing.\n"
+        . "- Engine, motorcycle, bicycle or machine repair is obvious ONLY for Motorcycle/Small Engine/Automotive Servicing. "
         . "For Welding it is at most \"minor\", and for Food Processing, Agriculture, Beauty Care etc. it is none.\n"
-        . "- Being generically 'a livelihood skill', 'hardworking' or 'practical' is never a connection.\n"
-        . "- If you cannot defend the link to a caseworker in one concrete sentence, return none. When unsure between "
-        . "minor and none, choose none.\n"
+        . "- If you cannot name the specific ability and defend the link to a caseworker in one concrete sentence, return none. "
+        . "When unsure between minor and none, choose none.\n"
         . "- Judge EACH numbered entry on its own. Do not skip any entry.\n\n"
         . "ENTRIES:\n" . implode("\n", $lines) . "\n\n"
         . "Return a JSON array with EXACTLY one object per entry, in the same order. Each object has exactly these keys:\n"
         . "\"i\" (the entry number in square brackets),\n"
         . "\"match_type\" (\"direct\", \"related\", \"minor\" or \"none\" as described above),\n"
         . "\"match_percent\" (integer: direct 70-100, related 40-69, minor 15-39, none 0),\n"
-        . "\"matched_skills\" (exact substrings copied verbatim from THAT entry's skills text that support the match; "
-        . "include conceptually related skills even if the words differ; empty array if none),\n"
+        . "\"matched_skills\" (exact substrings copied verbatim from THAT entry's skills text that show the ability; "
+        . "for a sentence, copy the part that names the ability; empty array if none),\n"
         . "\"matched_interests\" (exact substrings copied verbatim from THAT entry's interests text; empty array if none),\n"
-        . "\"explanation\" (ONE sentence for a caseworker explaining the connection, e.g. 'Baking skills are directly "
+        . "\"explanation\" (ONE sentence for a caseworker naming the ability and why it connects, e.g. 'Baking cakes is directly "
         . "applicable to bread and pastry production.'; an empty string when match_type is none).\n"
         . "CRITICAL: matched_skills and matched_interests must be exact substrings literally present in that entry's "
         . "text. Respond with ONLY the JSON array.";
 }
 
 /**
- * FUNCTION SUMMARY: Asks the AI (Gemini, or Llama if Gemini is down) to judge a
- * whole batch of (program, skill) pairs and collects the verdicts, re-asking once
- * for any entries the AI skipped.
+ * FUNCTION SUMMARY: Asks Gemini to judge a whole batch of (program, skill) pairs
+ * and collects the verdicts, re-asking once for any entries the AI skipped.
  *
  * Gets an AI verdict for every judgment in $batch. If the answer comes back
  * missing some entries, asks once more for just those. Returns whatever verdicts
  * were obtained (so completed work can still be saved) and ok=false if any
- * entry is still without one. 'model' is the model that actually answered.
+ * entry is still without one.
  *
  * @param array<int, array{program: array, youth: array}> $batch
- * @return array{ok: bool, verdicts: array<int, array>, error: ?string, model: string}  verdicts are keyed by $batch index
+ * @return array{ok: bool, verdicts: array<int, array>, error: ?string}  verdicts are keyed by $batch index
  */
-function analyze_pair_batch(array $batch): array
+/** Build numbered entries using exactly the existing prompt format. */
+function rec_pair_lines(array $batch): array
 {
+    $lines = [];
+    foreach (array_values($batch) as $n => $pair) {
+        $lines[] = sprintf('[%d] program: %s | skills: %s | interests: %s', $n + 1,
+            $pair['program']['name'], $pair['youth']['skills'] !== '' ? $pair['youth']['skills'] : 'none',
+            ($pair['youth']['interests'] ?? '') !== '' ? $pair['youth']['interests'] : 'none');
+    }
+    return $lines;
+}
+
+/** Keep programs separate and cap the complete prompt size. Oversize single
+ * entries are rejected by analyze_pair_batch, not silently truncated. */
+function rec_program_batches(array $todo): Generator
+{
+    $groups = [];
+    foreach ($todo as $pair) $groups[(string) $pair['program']['id']][] = $pair;
+    foreach ($groups as $group) {
+        $batch = [];
+        foreach ($group as $pair) {
+            $next = array_merge($batch, [$pair]);
+            if ($batch && (count($next) > REC_PAIRS_PER_CALL || strlen(build_pair_prompt(rec_pair_lines($next))) > REC_MAX_PROMPT_BYTES)) {
+                yield $batch;
+                $batch = [];
+            }
+            $batch[] = $pair;
+        }
+        if ($batch) yield $batch;
+    }
+}
+
+/** Verify a judgment before caching it, and again when it is read from cache.
+ * Explicit none remains none. Invalid data is unresolved, never fabricated.
+ */
+function rec_validate_pair_verdict(array $pair, array $entry): ?array
+{
+    if (!is_string($entry['match_type'] ?? null)) return null;
+    $type = strtolower(trim($entry['match_type']));
+    if (!in_array($type, ['none', 'minor', 'related', 'direct'], true)) return null;
+    if (!isset($entry['match_percent']) || !is_numeric($entry['match_percent'])) return null;
+    $score = (float) $entry['match_percent'];
+    if (!is_finite($score) || floor($score) !== $score || $score < 0 || $score > 100) return null;
+    // Explicit none wins even if a scorer incorrectly gave it a positive percentage.
+    if ($type !== 'none') {
+        $bounds = ['direct' => [70,100], 'related' => [40,69], 'minor' => [15,39]];
+        if ($score < $bounds[$type][0] || $score > $bounds[$type][1]) return null;
+        if (!is_array($entry['matched_skills'] ?? null) || !is_string($entry['explanation'] ?? null)) return null;
+        $skill = (string) ($pair['youth']['skills'] ?? '');
+        $claims = $entry['matched_skills'];
+        if (!$claims || trim($entry['explanation']) === '') return null;
+        // Every claim must be text copied from this skill; no interest-derived evidence.
+        foreach ($claims as $claim) {
+            if (!is_string($claim) || strlen(trim($claim)) < 2 || stripos($skill, trim($claim)) === false) return null;
+        }
+        if (!empty($entry['matched_interests'])) return null;
+        // Catch explicit other-program names in the explanation. This is a
+        // mismatch signal, not a general semantic classifier. Multiple named
+        // programs are allowed when the requested one is also named.
+        $target = competency_program_id((string) $pair['program']['name']);
+        $mentioned = rec_explanation_programs($entry['explanation']);
+        if ($target !== null && $mentioned && !in_array($target, $mentioned, true)) return null;
+    }
+    $verdict = normalize_verdict($entry);
+    $verdict['_pair_key'] = (string) ($pair['key'] ?? '');
+    return $verdict;
+}
+
+function rec_explanation_programs(string $explanation): array
+{
+    // Use distinctive program titles rather than generic words such as "food".
+    $aliases = [
+        'barber' => '~\bbarber(?:ing|\s+training)\b~iu',
+        'organic' => '~\borganic\s+agriculture(?:\s+production)?\b~iu',
+        'digital' => '~\bcanva\s+(?:and|&)\s+(?:photoshop|photshop|photo\s+shop)(?:\s+training)?\b~iu',
+        'processing' => '~\bfood\s+processing\s+nc\s*(?:ii|2)\b|\bfood\s+processing\s+(?:training\s+)?program\b~iu',
+        'rug' => '~\brug\s*making\b~iu',
+        'pastry' => '~\bbread\s+(?:and|&)\s+pastry(?:\s+production)?\b~iu',
+        'business' => '~\bentrepreneurship\s+development\b~iu',
+    ];
+    $found = [];
+    foreach ($aliases as $id => $regex) if (preg_match($regex, $explanation) === 1) $found[] = $id;
+    return $found;
+}
+
+/** Retry only unresolved entries, with smaller sub-batches. An optional
+ * transport is for offline tests; deployed code calls the real Gemini API. */
+function analyze_pair_batch(array $batch, ?float $deadline = null, ?callable $transport = null): array
+{
+    $transport ??= 'gemini_generate';
     $verdicts = [];
-    $pending = array_keys($batch);   // batch indexes still waiting for a verdict
+    $pending = array_keys($batch);
     $lastError = null;
-    $usedModel = GEMINI_MODEL;
-
-    for ($round = 1; $round <= 2 && !empty($pending); $round++) {
-        $lines = [];
-        $entryToBatchIdx = [];       // number shown to the AI => index in $batch
-        foreach ($pending as $n => $batchIdx) {
-            $entryNo = $n + 1;
-            $entryToBatchIdx[$entryNo] = $batchIdx;
-            $program = $batch[$batchIdx]['program'];
-            $youth = $batch[$batchIdx]['youth'];
-            $lines[] = sprintf(
-                '[%d] program: %s | skills: %s | interests: %s',
-                $entryNo,
-                $program['name'],
-                ($youth['skills'] ?? '') !== '' ? $youth['skills'] : 'none',
-                ($youth['interests'] ?? '') !== '' ? $youth['interests'] : 'none'
-            );
-        }
-
-        $result = ai_generate(build_pair_prompt($lines));
-        if (!$result['ok']) {
-            $lastError = $result['error'];
-            break;
-        }
-        $usedModel = (string) ($result['model'] ?? $usedModel);
-        $parsed = json_decode($result['text'], true);
-        if (!is_array($parsed)) {
-            $lastError = 'The AI\'s response could not be understood. Try again.';
-            break;
-        }
-        foreach ($parsed as $entry) {
-            if (!is_array($entry) || !isset($entry['i']) || !is_numeric($entry['i'])) {
+    for ($round = 0; $round < 3 && $pending; $round++) {
+        // First call uses the bounded batch; retries reduce the number of entries.
+        $limit = $round === 0 ? REC_PAIRS_PER_CALL : ($round === 1 ? 8 : 1);
+        foreach (array_chunk($pending, $limit) as $indices) {
+            if ($deadline !== null && microtime(true) + 3 >= $deadline) {
+                return ['ok' => false, 'verdicts' => $verdicts, 'error' => 'Analysis step time budget reached.', 'deferred' => true];
+            }
+            $subset = [];
+            foreach ($indices as $idx) $subset[] = $batch[$idx];
+            $prompt = build_pair_prompt(rec_pair_lines($subset));
+            if (strlen($prompt) > REC_MAX_PROMPT_BYTES) {
+                return ['ok' => false, 'verdicts' => $verdicts, 'error' => 'A skill description is too long for the safe Gemini request limit. Separate it into shorter complete skills.'];
+            }
+            $result = $transport($prompt, $deadline);
+            if (!$result['ok']) {
+                // Service overload/rate limit: existing bounded transport retries apply.
+                // Keep completed pairs; do not flood the API or invent none judgments.
+                return ['ok' => false, 'verdicts' => $verdicts, 'error' => $result['error'], 'deferred' => !empty($result['deferred'])];
+            }
+            $parsed = json_decode($result['text'], true);
+            if (!is_array($parsed) || array_values($parsed) !== $parsed) {
+                $lastError = 'Gemini returned malformed JSON.';
                 continue;
             }
-            $entryNo = (int) $entry['i'];
-            if (!isset($entryToBatchIdx[$entryNo]) || isset($verdicts[$entryToBatchIdx[$entryNo]])) {
-                continue;
+            // Reject duplicate IDs entirely, rather than accepting whichever appeared first.
+            $byNo = []; $dupes = [];
+            foreach ($parsed as $entry) {
+                if (!is_array($entry)) continue;
+                $id = $entry['i'] ?? null;
+                if (!is_int($id) || $id < 1 || $id > count($indices)) continue;
+                if (isset($byNo[$id])) $dupes[$id] = true;
+                $byNo[$id] = $entry;
             }
-            $verdicts[$entryToBatchIdx[$entryNo]] = normalize_verdict($entry);
+            foreach ($byNo as $id => $entry) {
+                if (isset($dupes[$id])) continue;
+                $idx = $indices[$id - 1];
+                $verified = rec_validate_pair_verdict($batch[$idx], $entry);
+                if ($verified !== null) $verdicts[$idx] = $verified;
+            }
         }
         $pending = array_values(array_filter($pending, static fn($idx) => !isset($verdicts[$idx])));
     }
-
-    if (!empty($pending)) {
-        return [
-            'ok' => false,
-            'verdicts' => $verdicts,
-            'error' => $lastError ?? 'The AI did not return a verdict for every candidate. Please click Find Best Matches again.',
-            'model' => $usedModel,
-        ];
-    }
-    return ['ok' => true, 'verdicts' => $verdicts, 'error' => null, 'model' => $usedModel];
+    return ['ok' => !$pending, 'verdicts' => $verdicts, 'error' => $pending ? ($lastError ?? 'Some Gemini judgments could not be verified. Completed judgments were retained; run again to retry unresolved entries.') : null];
 }
 
 /**
@@ -759,7 +806,7 @@ function age_bucket(int $age): string
  * Powers the "Filter Recommendations" panel. Narrows the youth pool used
  * only by the free, instant "Recommended Programs" demand list (and its
  * supporting age chart) below. This is entirely additive, standalone
- * logic: it never touches $youthList itself or the AI prompt in the
+ * logic: it never touches $youthList itself or the Gemini prompt in the
  * AI-verified pipeline -- that pipeline keeps matching against the full,
  * unfiltered youth population exactly as before, since it must not change.
  */
@@ -892,7 +939,7 @@ function priority_tier(string $category, bool $isUnemployed): array
  *
  * Highest match % a candidate may DISPLAY, by priority tier (rank from
  * priority_tier(): 0 = Very High ... 5 = Minimal, 99 = Unranked).
- * Applied AFTER the AI verdict, so it never changes what is sent to the AI,
+ * Applied AFTER the AI verdict, so it never changes what is sent to Gemini,
  * what is cached, or which candidates are considered. Edit the numbers freely.
  */
 function priority_percent_cap(int $rank): int
@@ -965,15 +1012,15 @@ function filter_recommendations_for_program(array $recommendations, string $prog
 // =====================================================================
 // ADD-ON: "Suggest Programs" (display only, one button for ALL youth)
 // Reads the skills already loaded from youth_records, groups them (same
-// skill_tokens() splitting the analysis uses), and asks the AI (Gemini, or
-// Llama if Gemini is down) for the 3 best training PROGRAM NAMES per
-// distinct skill -- even if those programs don't exist in training_programs
-// yet. Writes nothing to the database and does not touch any matching
-// logic. Answers are cached per skill in the session so repeat clicks are instant.
+// skill_tokens() splitting the analysis uses), and asks Gemini for the 3
+// best training PROGRAM NAMES per distinct skill -- even if those programs
+// don't exist in training_programs yet. Writes nothing to the database and
+// does not touch any matching logic. Answers are cached per skill in the
+// session so repeat clicks are instant.
 // =====================================================================
 
 /**
- * Asks the AI for 3 program names for each skill in $skills (one call).
+ * Asks Gemini for 3 program names for each skill in $skills (one call).
  * @param string[] $skills
  * @return array{ok: bool, programs: array<string, string[]>, error: ?string}
  */
@@ -995,13 +1042,13 @@ function suggest_programs_for_skill_batch(array $skills): array
         . "\"i\" (the number in square brackets) and \"programs\" (array of exactly 3 short strings). "
         . "Respond with ONLY the JSON array.";
 
-    $result = ai_generate($prompt);
+    $result = gemini_generate($prompt);
     if (!$result['ok']) {
         return ['ok' => false, 'programs' => [], 'error' => $result['error']];
     }
     $parsed = json_decode($result['text'], true);
     if (!is_array($parsed)) {
-        return ['ok' => false, 'programs' => [], 'error' => 'The AI\'s response could not be understood. Try again.'];
+        return ['ok' => false, 'programs' => [], 'error' => 'Gemini\'s response could not be understood. Try again.'];
     }
     $out = [];
     foreach ($parsed as $entry) {
@@ -1025,7 +1072,7 @@ function suggest_programs_for_skill_batch(array $skills): array
 $connectionError = null;
 // A fresh analyze attempt redirects to a clean URL right after running
 // (see the Post-Redirect-Get block further down) so a page refresh can't
-// resubmit ?run=1 and silently trigger another AI call / another
+// resubmit ?run=1 and silently trigger another Gemini call / another
 // History entry. If that attempt hit an error, it's stashed here for
 // exactly one request so it still shows up after the redirect.
 if (isset($_SESSION['rec_flash_error'])) {
@@ -1080,20 +1127,23 @@ if ($youthListResult['ok'] && count($youthList) >= 1000) {
     }
 }
 
-// AJAX endpoint for the "Suggest Programs" button (returns JSON, then stops).
-// Placed here because it needs $youthList (loaded just above).
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
     header('Content-Type: application/json');
+    header('Cache-Control: no-store');
     if (!hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csrf_token'] ?? ''))) {
         http_response_code(403);
         echo json_encode(['ok' => false, 'rows' => [], 'remaining' => 0, 'error' => 'Session expired. Reload the page.']);
         exit;
     }
-    set_time_limit(200);
+    ignore_user_abort(true);   // keep working (and save results) even if the person leaves the page
+    set_time_limit(150);
 
-    // Distinct skills and how many youth list each (skill_tokens() is unique per youth).
+    // Copy the cache out of the session, then RELEASE the session so other pages never wait on this request.
+    $suggestCache = is_array($_SESSION['rec_skill_program_suggestions'] ?? null) ? $_SESSION['rec_skill_program_suggestions'] : [];
+    session_write_close();
+
     $skillCounts = [];
-    $skillYouthIds = [];   // skill => [youth id => true], so a youth is counted once per program below
+    $skillYouthIds = [];
     foreach ($youthList as $sy) {
         foreach (skill_tokens($sy) as $tok) {
             $tok = (string) $tok;
@@ -1107,12 +1157,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
     $todoSkills = [];
     foreach (array_keys($skillCounts) as $sk) {
         $sk = (string) $sk;
-        if (empty($_SESSION['rec_skill_program_suggestions'][$cacheKeyFor($sk)])) {
+        if (empty($suggestCache[$cacheKeyFor($sk)])) {
             $todoSkills[] = $sk;
         }
     }
 
     $suggestError = null;
+    $newlyCached = [];
     $suggestDeadline = microtime(true) + 40;
     foreach (array_chunk($todoSkills, 40) as $chunk) {
         if (microtime(true) > $suggestDeadline) {
@@ -1120,7 +1171,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
         }
         $res = suggest_programs_for_skill_batch($chunk);
         foreach ($res['programs'] as $sk => $names) {
-            $_SESSION['rec_skill_program_suggestions'][$cacheKeyFor((string) $sk)] = $names;
+            $k = $cacheKeyFor((string) $sk);
+            $suggestCache[$k] = $names;
+            $newlyCached[$k] = $names;
         }
         if (!$res['ok']) {
             $suggestError = $res['error'];
@@ -1128,7 +1181,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
         }
     }
 
-       // Programs that already exist in training_programs are left out of the suggestions.
+    // Briefly re-open the session ONLY to save what was learned, then release it again.
+    if (!empty($newlyCached)) {
+        @session_start();
+        $_SESSION['rec_skill_program_suggestions'] = array_merge(
+            is_array($_SESSION['rec_skill_program_suggestions'] ?? null) ? $_SESSION['rec_skill_program_suggestions'] : [],
+            $newlyCached
+        );
+        session_write_close();
+    }
+
     $normProgram = static fn($v): string => strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $v)));
     $existingProgramNames = [];
     $existingRes = supabase_select($accessToken, 'training_programs', 'select=name');
@@ -1138,20 +1200,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
 
     $suggestRows = [];
     $suggestRemaining = 0;
-    $programDemand = [];   // lowercase program name => ['name' => shown name, 'youth' => [ids], 'rank' => sum of positions]
+    $programDemand = [];
     foreach ($skillCounts as $sk => $n) {
-        $names = $_SESSION['rec_skill_program_suggestions'][$cacheKeyFor((string) $sk)] ?? null;
+        $names = $suggestCache[$cacheKeyFor((string) $sk)] ?? null;   // read from the local copy, not $_SESSION
         if (empty($names)) {
             $suggestRemaining++;
             continue;
         }
-        // Drop suggestions that match an existing program name.
         $names = array_values(array_filter($names, static fn($nm) => !isset($existingProgramNames[$normProgram($nm)])));
         if (empty($names)) {
-            continue;   // every suggestion for this skill already exists: skip the row
+            continue;
         }
-        $suggestRows[] = ['skill' => (string) $sk, 'youth' => (int) $n, 'programs' => $names];
-        
+        $gIds = skill_group_ids((string) $sk);
+        $suggestRows[] = ['skill' => (string) $sk, 'youth' => (int) $n, 'programs' => $names,
+            'group' => $gIds ? skill_group_icon($gIds[0]) . ' ' . skill_group_label($gIds[0]) : ''];
+
         foreach ($names as $pos => $pname) {
             $pk = strtolower(trim((string) preg_replace('/\s+/', ' ', $pname)));
             if (!isset($programDemand[$pk])) {
@@ -1163,8 +1226,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['suggest_all'])) {
             $programDemand[$pk]['rank'] += $pos;
         }
     }
-    // Top 3 by demand = how many different youth have a skill that points to that program.
-    // Ties go to the program the AI ranked higher (lower position sum).
     uasort($programDemand, static function ($a, $b) {
         $byYouth = count($b['youth']) <=> count($a['youth']);
         return $byYouth !== 0 ? $byYouth : $a['rank'] <=> $b['rank'];
@@ -1301,7 +1362,7 @@ $ageBracketOptions = ['15-17', '18-20', '21-24', '25-30', '31+'];
 // "category" / "employment" / "barangay" / "age" / "skills" narrow the
 // youth pool behind the free, instant "Recommended Programs" demand list
 // and its age chart (via apply_demand_filters() above). None of these ever
-// reach the AI prompt or the AI-verified pipeline, which keeps
+// reach the Gemini prompt or the AI-verified pipeline, which keeps
 // matching against the full, unfiltered youth population and every
 // program exactly as before -- this only ever changes what gets
 // displayed afterward.
@@ -1397,8 +1458,7 @@ usort($programRanking, static fn($a, $b) => $b['qualified_count'] <=> $a['qualif
 // ---- AI-verified matching across ALL programs and ALL youth at once ----
 // One button ("Find Best Matches") runs a single AI-verified pass
 // over the whole dataset and returns the strongest youth-program matches
-// overall. The AI is Gemini, or Llama automatically if Gemini is down
-// (see ai_generate(); never both at once).
+// overall.
 //
 // HOW IT SCALES: the AI judges each distinct SKILL against each program (not
 // each youth), and the answers are saved in recommendation_pair_verdicts. Every
@@ -1410,6 +1470,10 @@ usort($programRanking, static fn($a, $b) => $b['qualified_count'] <=> $a['qualif
 // NOTHING IN THIS BLOCK IS TOUCHED BY THE "VIEW DETAILS" CHANGE FURTHER
 // DOWN -- View Details only reads $recommendations after it's built here;
 // it never changes how it's computed.
+//
+// (BACKGROUND RUN: when $bgMode is true this same block is one step of a background
+// job. The only differences are at its two exits: instead of redirecting, the step
+// reports 'pending' / 'done' / 'error' as JSON via rec_bg_finish_step().)
 $recommendations = null;
 
 if ($runAnalysis) {
@@ -1422,9 +1486,9 @@ if ($runAnalysis) {
         $youthTokens = [];   // youth id => [skill, ...]
         $tokenOwner = [];    // skill => first youth who has it (stored with the saved verdict)
         foreach ($youthList as $y) {
-            $toks = skill_tokens($y);
+            $toks = rec_matching_tokens($y);
             if (empty($toks)) {
-                continue;    // no skills or interests: nothing to match
+                continue;    // no demonstrated skills: nothing to match
             }
             $youthTokens[(string) $y['id']] = $toks;
             foreach ($toks as $t) {
@@ -1439,6 +1503,7 @@ if ($runAnalysis) {
                 continue;   // completed programs are never recommended
             }
             $pw = program_keywords($p['name']);
+            $pg = program_group_ids((string) $p['name']);   // skill-type groups of this program (ordering hint only)
             foreach ($tokenOwner as $token => $ownerId) {
                 $token = (string) $token;
                 $fp = token_fingerprint((string) $p['name'], $token);
@@ -1448,7 +1513,7 @@ if ($runAnalysis) {
                     'youth_id' => $ownerId,
                     'fp' => $fp,
                     'key' => $p['id'] . '|' . $fp,
-                    'score' => keyword_overlap_from_words($pw, $token),
+                    'score' => keyword_overlap_from_words($pw, $token) + skill_group_affinity($pg, (string) $token),
                 ];
             }
         }
@@ -1459,6 +1524,7 @@ if ($runAnalysis) {
         // -- and fast, and gentle on the AI quota.
         $verdicts = [];        // key => normalized verdict
         $cacheReadable = true;
+        $pairByKey = array_column($pairs, null, 'key');
         $fingerprints = array_values(array_unique(array_column($pairs, 'fp')));
         foreach (array_chunk($fingerprints, 100) as $fpChunk) {
             $cacheRes = supabase_select(
@@ -1470,9 +1536,13 @@ if ($runAnalysis) {
                 break;
             }
             foreach ($cacheRes['rows'] as $cacheRow) {
-                if (is_array($cacheRow['verdict'] ?? null)) {
-                    $verdicts[$cacheRow['program_id'] . '|' . $cacheRow['fingerprint']] = normalize_verdict($cacheRow['verdict']);
-                }
+                $key = ($cacheRow['program_id'] ?? '') . '|' . ($cacheRow['fingerprint'] ?? '');
+                $pair = $pairByKey[$key] ?? null;
+                $candidate = $cacheRow['verdict'] ?? null;
+                if ($pair === null || !is_array($candidate)) continue;
+                if (($candidate['_pair_key'] ?? null) !== $key) continue;
+                $verified = rec_validate_pair_verdict($pair, $candidate);
+                if ($verified !== null) $verdicts[$key] = $verified;
             }
         }
 
@@ -1493,12 +1563,12 @@ if ($runAnalysis) {
         $aiError = null;
         $unjudged = 0;
         $aiDeadline = microtime(true) + REC_AI_TIME_BUDGET;
-        foreach (array_chunk($todo, REC_PAIRS_PER_CALL) as $batch) {
+        foreach (rec_program_batches($todo) as $batch) {
             if (microtime(true) > $aiDeadline) {
                 $unjudged += count($batch);
                 continue;
             }
-            $got = analyze_pair_batch($batch);
+            $got = analyze_pair_batch($batch, $aiDeadline);
             foreach ($got['verdicts'] as $batchIdx => $verdict) {
                 $pair = $batch[$batchIdx];
                 $verdicts[$pair['key']] = $verdict;
@@ -1507,13 +1577,23 @@ if ($runAnalysis) {
                     'youth_id' => $pair['youth_id'],
                     'fingerprint' => $pair['fp'],
                     'verdict' => $verdict,
-                    'model' => $got['model'] ?? GEMINI_MODEL,   // the model that ACTUALLY answered (Gemini or Llama)
+                    'model' => GEMINI_MODEL,
                 ];
             }
             if (!$got['ok']) {
+                if (!empty($got['deferred']) && !empty($newCacheRows)) {
+                    // No verdict was fabricated; resume unresolved pairs from the cache.
+                    $unjudged += count($batch) - count($got['verdicts']);
+                    break;
+                }
                 $aiError = $got['error'];
                 break;
             }
+        }
+
+        $unjudged = 0;
+        foreach ($pairs as $pair) {
+            if (!isset($verdicts[$pair['key']])) $unjudged++;
         }
 
         // Save what was learned -- even on a partial failure, so retrying is quick
@@ -1531,16 +1611,13 @@ if ($runAnalysis) {
             $_SESSION['flash_error'] = 'Analysis results are not being saved, so running Find Best Matches again may give different matches. Run sql/recommendation_verdict_cache.sql in Supabase to fix this.';
         }
 
-        // Tell the focal person when the Llama fallback had to be used (shown after the redirect).
-        if (!empty($GLOBALS['ai_providers_used']['openai'])) {
-            $_SESSION['flash_success'] = empty($GLOBALS['ai_providers_used']['gemini'])
-                ? 'Gemini was unavailable, so Llama (' . OPENAI_MODEL . ') was used for this analysis.'
-                : 'Gemini became unavailable part-way, so Llama (' . OPENAI_MODEL . ') finished this analysis.';
-        }
-
         // Out of time but still making progress: carry straight on in a fresh request
         // (the loading screen stays up) instead of making the user click again.
         if ($aiError === null && $unjudged > 0 && !empty($newCacheRows) && $cacheWritable && $cacheReadable) {
+            if ($bgMode) {
+                // Background run: report "more to do"; the next poll continues from the saved verdicts.
+                rec_bg_finish_step('pending');
+            }
             header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?run=1');
             exit;
         }
@@ -1590,6 +1667,11 @@ if ($runAnalysis) {
                         if (!$claimed) {
                             continue;   // the AI's claim isn't in the real skill text: ignore it
                         }
+                        // Apply local competency review to both fresh and cached Gemini verdicts.
+                        // Never create a match from no verdict or an explicit none.
+                        $entry = competency_finalize_verdict($programName, (string) $token, $entry, false, false);
+                        if ($entry === null || ($entry['match_type'] ?? 'none') === 'none'
+                            || (int) $entry['match_percent'] < REC_MIN_MATCH_PERCENT) continue;
                         // CHANGED: a direct skill beats an equally-scored related or minor one
                         $entryType = (string) ($entry['match_type'] ?? 'minor');
                         $entryPenalty = $entryType === 'related' ? REC_RELATED_PENALTY : ($entryType === 'minor' ? REC_MINOR_PENALTY : 0);
@@ -1716,15 +1798,18 @@ if ($runAnalysis) {
 // most recent runs (RLS scopes this to THEIR OWN runs only) to power the
 // History list and, if requested, show whichever run was picked
 // (?history_run=<id>) or default to the most recent one.
+$bgFreshResult = false;
+$historySaved = false;
 if ($recommendations !== null) {
-    // Failure here doesn't block anything -- this run's results still
-    // show on THIS page load either way (from $recommendations already
-    // in memory); it just wouldn't be saved to History if the insert
-    // failed.
-    supabase_insert($accessToken, 'recommendation_analysis_runs', [[
+    $encoded = json_encode($recommendations);
+    $saveRun = $encoded === false ? ['ok' => false] : supabase_insert($accessToken, 'recommendation_analysis_runs', [[
         'created_by' => $userId,
-        'recommendations' => json_encode($recommendations),
+        'recommendations' => $encoded,
     ]]);
+    $historySaved = !empty($saveRun['ok']);
+    if (!$historySaved) {
+        $connectionError = 'The analysis finished but could not be saved to History. Previous results have not been changed. Check Supabase and run again.';
+    }
 }
 
 // CHANGED: focal person sees only their own runs; the head (view only) sees the
@@ -1738,7 +1823,7 @@ $historyRunsResult = supabase_select(
 $historyRuns = [];
 if ($historyRunsResult['ok']) {
     foreach ($historyRunsResult['rows'] as $row) {
-        $decodedRecs = json_decode($row['recommendations'], true);
+        $decodedRecs = is_array($row['recommendations']) ? $row['recommendations'] : json_decode((string) $row['recommendations'], true);
         if (is_array($decodedRecs)) {
             $historyRuns[] = [
                 'id' => $row['id'],
@@ -1755,14 +1840,21 @@ $recommendationsGeneratedAt = null;
 $recommendationsFromHistory = false;
 $recommendationsHistoryRunId = null;
 if ($recommendations !== null) {
-    // Just ran -- the run we just inserted should now be the first
-    // (most recent) entry after the re-fetch above.
-    if (!empty($historyRuns)) {
-        $recommendationsGeneratedAt = $historyRuns[0]['generated_at'];
-        $recommendationsHistoryRunId = $historyRuns[0]['id'];
-    } else {
-        $recommendationsGeneratedAt = time();
+    // Verify this exact saved result, not simply whichever row is newest.
+    if ($historySaved) {
+        foreach ($historyRuns as $run) {
+            if ($run['recommendations'] == $recommendations) {
+                $recommendationsGeneratedAt = $run['generated_at'];
+                $recommendationsHistoryRunId = $run['id'];
+                $bgFreshResult = true;
+                break;
+            }
+        }
+        if (!$bgFreshResult) {
+            $connectionError = 'The new analysis was saved but could not be verified in History. Reload History before starting another run.';
+        }
     }
+    $recommendationsGeneratedAt ??= time();
 } else {
     $requestedRunId = (string) ($_GET['history_run'] ?? '');
     $selectedRun = null;
@@ -1788,10 +1880,17 @@ if ($recommendations !== null) {
 // browser's address bar no longer has ?run=1 in it -- refreshing the
 // resulting page just reloads the History run saved above (or, on
 // failure, reloads whatever was last saved) instead of silently firing
-// another AI call and adding another duplicate History entry every
+// another Gemini call and adding another duplicate History entry every
 // time the page is reloaded. Any error is preserved across the redirect
 // via the one-time flash consumed near the top of the file.
 if ($runAnalysis) {
+    if ($bgMode) {
+        // Background run: finish the job and answer the poll with JSON (no redirect).
+        if ($bgFreshResult) {
+            rec_bg_finish_step('done', ['run_id' => $recommendationsHistoryRunId !== null ? (string) $recommendationsHistoryRunId : null]);
+        }
+        rec_bg_finish_step('error', ['error' => $connectionError ?? 'The analysis could not be completed. Please try again.']);
+    }
     if ($connectionError !== null) {
         $_SESSION['rec_flash_error'] = $connectionError;
     }
@@ -1881,7 +1980,7 @@ if ($recommendations !== null) {
 // useful as a default/starting view, but on its own it never changes no
 // matter how many times "Find Best Matches" is run. Once real
 // AI data exists for a program, replace that program's count with the
-// actual number of distinct youth the AI found a genuine, verified
+// actual number of distinct youth Gemini found a genuine, verified
 // connection for.
 //
 // BUG FIX: this used to count every AI-verified youth for a program
@@ -1889,7 +1988,7 @@ if ($recommendations !== null) {
 // analysis had ever been run, Category/Employment/Barangay/Age/Skills
 // filters stopped visibly changing anything -- the AI-verified number
 // silently replaced the filtered one every time. It's still the same
-// verified youth ids the AI found (nothing about matching or verification
+// verified youth ids Gemini found (nothing about matching or verification
 // changes here), but now only the ones who are ALSO in the currently
 // filtered youth pool get counted, so the filters actually affect what's
 // on screen again.
@@ -2037,7 +2136,7 @@ if ($recommendations !== null) {
             $missReason = 'in_program';
         } elseif (isset($newerYouthIds[$missId])) {
             $missReason = 'added';
-        } elseif (empty(skill_tokens($missY))) {
+        } elseif (empty(rec_matching_tokens($missY))) {
             $missReason = 'no_skills';
         } else {
             $missReason = 'no_match';
@@ -2105,18 +2204,6 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_
   .rec-missing-table th { text-align:left; padding:0.5rem 0.6rem; font-size:0.7rem; letter-spacing:0.04em; text-transform:uppercase; color:#5b6472; border-bottom:1px solid #e3e8ef; }
   .rec-missing-table td { padding:0.5rem 0.6rem; border-bottom:1px solid #eef1f5; }
 </style>
-
-<!-- Loading overlay -->
-<div class="rec-loading-overlay" id="rec-loading-overlay">
-  <div class="rec-loading-ring">
-    <span class="rec-loading-icon" id="rec-loading-icon">
-      <svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>
-    </span>
-  </div>
-  <p class="rec-loading-text" id="rec-loading-text">Scanning youth records&hellip;</p>
-  <div class="rec-loading-dots"><span></span><span></span><span></span></div>
-  <p class="rec-loading-sub">AI matching in progress &mdash; usually takes a few seconds</p>
-</div>
 
 <?php if ($connectionError): ?>
   <div class="panel" style="border-color:#f3c6c6; background:#fbe9eb; margin-bottom:1.5rem;">
@@ -2993,6 +3080,8 @@ dashboard_header('recommend', 'Recommendations', $subtitle, ['/assets/css/youth_
   </div>
 </div>
 
+<!-- "Matching in progress" notification (also loaded on the other dashboard pages). -->
+<script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/rec_background.js"></script>
 <script>
 // FUNCTION SUMMARY (panel toggle): makes every button with data-toggle-panel
 // (the "History" button and each row's "View Details" button) open/close its
@@ -3237,57 +3326,41 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
   if (narrow.addEventListener) { narrow.addEventListener('change', sync); } else if (narrow.addListener) { narrow.addListener(sync); }
 })();
 
-// FUNCTION SUMMARY (loading overlay): shows the full-screen "AI matching in
-// progress" overlay with rotating status messages when "Find Best Matches" is
-// submitted.
-// Loading overlay -- shown only for "Find Best Matches", the
-// one action left on this page that triggers a real AI call and can
-// take a few seconds. View Details, pagination, sorting, and filtering
-// are all instant PHP-side operations and don't need it.
+// FUNCTION SUMMARY ("Find Best Matches" in the background): clicking the button no longer
+// freezes the page behind a loading screen. It starts the analysis on the server and
+// shows the "Matching in progress" notification (assets/js/rec_background.js). The person
+// can keep working or open other pages; the notification follows them and turns into
+// "Matches ready" with a button that opens the new results.
+// If rec_background.js is not available, the form simply falls back to the old
+// full-page ?run=1 request, so the button never stops working.
 (function () {
-  var overlay = document.getElementById('rec-loading-overlay');
-  var textEl = document.getElementById('rec-loading-text');
-  var iconEl = document.getElementById('rec-loading-icon');
-  var forms = document.querySelectorAll('.rec-ai-trigger');
-  if (!overlay || !forms.length) { return; }
+  var form = document.querySelector('.rec-ai-trigger');
+  if (!form || !window.RecBackground) { return; }
+  var btn = form.querySelector('button');
 
-  var steps = [
-    { text: 'Scanning youth records…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5.5"/><line x1="16" y1="16" x2="12.5" y2="12.5"/></svg>' },
-    { text: 'Applying semantic skill matching…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15V8a2 2 0 012-2h8a2 2 0 012 2v7"/><rect x="2.5" y="8" width="15" height="9" rx="1.3"/></svg>' },
-    { text: 'Prioritizing OSY & unemployed youth…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="3"/><path d="M2 17c0-3 2.2-5 5-5s5 2 5 5"/></svg>' },
-    { text: 'Ranking best-fit programs…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V9M10 17V4M16 17v-6"/></svg>' },
-    { text: 'Verifying every match against real records…', icon: '<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.5 3.5L16 6"/></svg>' }
-  ];
-  var i = 0;
-  var timer = null;
-
-  // Turns the overlay on, shows the first message, then cycles to the next
-  // message and icon every 1.1 seconds while the page waits for the server.
-  function startLoading() {
-    overlay.classList.add('is-active');
-    i = 0;
-    if (textEl) { textEl.textContent = steps[0].text; }
-    if (iconEl) { iconEl.innerHTML = steps[0].icon; }
-    if (timer) { clearInterval(timer); }
-    timer = setInterval(function () {
-      i = (i + 1) % steps.length;
-      if (textEl) {
-        textEl.style.opacity = '0';
-        setTimeout(function () { textEl.textContent = steps[i].text; textEl.style.opacity = '1'; }, 150);
-      }
-      if (iconEl) {
-        iconEl.classList.remove('rec-loading-icon-pop');
-        void iconEl.offsetWidth;
-        iconEl.innerHTML = steps[i].icon;
-        iconEl.classList.add('rec-loading-icon-pop');
-      }
-    }, 1100);
+  // Disables the button while a run is active so a second run can't be started by accident.
+  function setBusy(busy) {
+    if (!btn) { return; }
+    btn.disabled = busy;
+    btn.style.opacity = busy ? '0.65' : '';
+    btn.style.cursor = busy ? 'progress' : '';
+    btn.title = busy ? 'Matching in progress' : '';
   }
 
-  forms.forEach(function (form) { form.addEventListener('submit', startLoading); });
+  // Submit handler: starts the background run instead of reloading the page.
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    window.RecBackground.start({ url: window.location.pathname, csrf: <?= json_encode($csrfToken) ?> });
+  });
+
+  // Notification state changes (running / done / error / idle) toggle the button.
+  document.addEventListener('recbg:state', function (e) {
+    var state = e && e.detail ? e.detail.state : '';
+    setBusy(state === 'running');
+  });
 })();
 
-// "Suggest Programs": one button for ALL youth. Asks the AI (via this same page) for the
+// "Suggest Programs": one button for ALL youth. Asks Gemini (via this same page) for the
 // 3 best training program names per distinct skill and lists them in its own table.
 // Display only; it keeps asking until every skill has an answer.
 (function () {
@@ -3323,6 +3396,12 @@ document.querySelectorAll('[data-show-more]').forEach(function (btn) {
       var c2 = document.createElement('td');
       c2.className = 'col-skill rec-suggest-skill';
       c2.textContent = r.skill;
+      if (r.group) {
+        var g = document.createElement('div');
+        g.style.cssText = 'font-size:0.7rem;color:#5b6472;margin-top:2px;';
+        g.textContent = r.group;
+        c2.appendChild(g);
+      }
 
       var c3 = document.createElement('td');
       c3.className = 'col-demand';

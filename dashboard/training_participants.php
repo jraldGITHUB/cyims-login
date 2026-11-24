@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/../includes/live_refresh.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 // View-only for Head, same convention as youth_records.php and
@@ -20,9 +21,17 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $csrfToken = $_SESSION['csrf_token'];
 
-$flashError = $_SESSION['flash_error'] ?? null;
-$flashSuccess = $_SESSION['flash_success'] ?? null;
-unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+// Background refreshes (live_refresh.js) must NOT swallow a one-time message
+// that a normal page load is meant to show.
+$isLiveRefresh = ($_SERVER['HTTP_X_LIVE_REFRESH'] ?? '') === '1';
+if ($isLiveRefresh) {
+    $flashError = null;
+    $flashSuccess = null;
+} else {
+    $flashError = $_SESSION['flash_error'] ?? null;
+    $flashSuccess = $_SESSION['flash_success'] ?? null;
+    unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+}
 
 $programId = trim((string) ($_GET['program_id'] ?? ''));
 if ($programId === '') {
@@ -326,6 +335,11 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
   </div>
 <?php endif; ?>
 
+<!-- LIVE REGION: live_refresh.js replaces everything inside this div when an
+     invitation or enrollment changes (e.g. a youth joins or declines), so no
+     manual refresh is needed. -->
+<div id="live-region">
+
 <!-- ===== CAPACITY STRIP: how full is this program, at a glance ===== -->
 <section class="tpp-summary" aria-label="Program capacity">
   <div class="tpp-summary-head">
@@ -516,23 +530,30 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
     <?php endif; ?>
   </div>
 </div>
+<?php endif; ?>
 
+</div><!-- /#live-region -->
+
+<?php if ($isFocal): ?>
 <script>
 // "All Youth" backup list: collapsed by default. Opens on click, when the
 // person is searching, and again after sending/cancelling an invitation from
 // inside it (the redirect comes back with #all-youth-panel).
+// The click handler is delegated to document so it keeps working after
+// live_refresh.js replaces the contents of #live-region.
 (function () {
-  var toggle = document.getElementById('all-youth-toggle');
-  var body = document.getElementById('all-youth-body');
-  if (!toggle || !body) { return; }
-
   function setOpen(open) {
+    var toggle = document.getElementById('all-youth-toggle');
+    var body = document.getElementById('all-youth-body');
+    if (!toggle || !body) { return; }
     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     body.hidden = !open;
   }
 
-  toggle.addEventListener('click', function () {
-    setOpen(toggle.getAttribute('aria-expanded') !== 'true');
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('#all-youth-toggle');
+    if (!t) { return; }
+    setOpen(t.getAttribute('aria-expanded') !== 'true');
   });
 
   if (window.location.hash === '#all-youth-panel') {
@@ -545,5 +566,13 @@ dashboard_header('training_programs', 'Manage Participants', $program['name'], [
 <?php endif; ?>
 
 <?php dashboard_footer(); ?>
+
+<?php
+// Realtime: when a youth joins or declines an invitation (or an enrollment
+// changes), this page updates by itself. Falls back to polling if the
+// Realtime socket isn't connected.
+live_refresh_script(['training_invitations', 'training_enrollments'], '#live-region', 'swap');
+?>
+
 </body>
 </html>
