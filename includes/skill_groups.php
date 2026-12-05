@@ -165,6 +165,63 @@ const SKILL_GROUPS = [
         'skills' => ['nursing', 'first aid', 'caregiv', 'midwife', 'bhw', 'barangay health', 'elderly care'],
         'programs' => ['health', 'caregiv', 'nursing', 'first aid'],
     ],
+        // ---- ADDED GROUPS (common training programs) ----
+    'woodwork' => [
+        'label' => 'Furniture & Woodworking', 'icon' => '🪚',
+        'skills' => ['furniture', 'cabinet', 'wood carv', 'woodcarv', 'upholster', 'muwebles', 'furniture mak', 'bamboo furniture', 'rattan'],
+        'programs' => ['furniture', 'cabinet', 'woodcarv', 'wood carv', 'upholster', 'carpentry'],
+    ],
+    'painting' => [
+        'label' => 'Painting, Tiling & Plastering', 'icon' => '🖌️',
+        'skills' => ['house paint', 'wall paint', 'spray paint', 'auto paint', 'painting job', 'pintor',
+                     'tile setting', 'tile laying', 'tile install', 'plaster', 'scaffold'],
+        'programs' => ['painting', 'tile', 'tiling', 'plaster', 'scaffold'],
+    ],
+    'driving' => [
+        'label' => 'Driving & Transport', 'icon' => '🚚',
+        'skills' => ['driving', 'professional driv', 'truck driv', 'tricycle driv', 'driver', 'drayber',
+                     'maneho', 'magmaneho', 'nagmamaneho', 'pagmamaneho'],
+        'programs' => ['driving', 'driver', 'trucking', 'transport'],
+    ],
+    'heavy' => [
+        'label' => 'Heavy Equipment', 'icon' => '🚜',
+        'skills' => ['heavy equipment', 'backhoe', 'excavator', 'bulldozer', 'forklift', 'crane operat',
+                     'payloader', 'wheel loader', 'dump truck', 'rigging'],
+        'programs' => ['heavy equipment', 'excavat', 'forklift', 'crane', 'rigging', 'bulldozer'],
+    ],
+    'security' => [
+        'label' => 'Security Services', 'icon' => '🛡️',
+        'skills' => ['security guard', 'security service', 'guard duty', 'cctv'],
+        'programs' => ['security', 'cctv'],
+    ],
+    'fishery' => [
+        'label' => 'Fishing & Fisheries', 'icon' => '🐟',
+        'skills' => ['fishing', 'fisherman', 'fisher folk', 'mangingisda', 'pangingisda', 'net mending', 'fish net', 'fish catch'],
+        'programs' => ['fisher', 'fishing', 'fish catch'],
+    ],
+    'meat' => [
+        'label' => 'Meat Processing & Slaughtering', 'icon' => '🥩',
+        'skills' => ['butcher', 'meat cutting', 'meat process', 'slaughter', 'dressed chicken',
+                     'pagkatay', 'pagkakatay', 'magkatay'],
+        'programs' => ['meat', 'slaughter', 'butcher'],
+    ],
+    'childcare' => [
+        'label' => 'Child Care & Tutoring', 'icon' => '🧒',
+        'skills' => ['child care', 'childcare', 'day care', 'daycare', 'early childhood', 'tutor',
+                     'pag-aalaga ng bata', 'nag-aalaga ng bata'],
+        'programs' => ['child', 'daycare', 'day care', 'early childhood', 'tutor'],
+    ],
+    'machining' => [
+        'label' => 'Machining & Mechatronics', 'icon' => '🏭',
+        'skills' => ['cnc', 'milling machine', 'machine shop', 'tool and die', 'mechatronic', 'machining'],
+        'programs' => ['machining', 'cnc', 'mechatronic', 'tool and die'],
+    ],
+    'printing' => [
+        'label' => 'Printing & Garment Printing', 'icon' => '🖨️',
+        'skills' => ['screen print', 'silk screen', 'silkscreen', 'sublimation', 'heat press',
+                     't-shirt print', 'tshirt print', 'shirt print', 'digital print'],
+        'programs' => ['print', 'silk screen', 'silkscreen', 'sublimation'],
+    ],
 ];
 
 /**
@@ -388,6 +445,7 @@ function competency_match_patterns(): array
             'minor' => ['~\b(?:counting\s+money|helping\s+in\s+a\s+family\s+store|making\s+powerpoint\s+presentations|drawing\s+digital\s+illustrations|designing\s+(?:invitations|t-shirt\s+prints)|photo\s+editing|editing\s+photos|retouching\s+portraits|removing\s+photo\s+backgrounds|pag-?edit\s+og\s+litrato|pag-eedit\s+ng\s+larawan|pagtangtang\s+sa\s+background|paggawa\s+ng\s+imbitasyon|lettering\s+and\s+calligraphy|making\s+short\s+videos)\b~iu'],
             'none' => ['~\b(?:embroidering\s+cloth|cooking\s+in\s+large\s+batches|packaging\s+processed\s+food)\b~iu'],
         ],
+        
     ];
 }
 

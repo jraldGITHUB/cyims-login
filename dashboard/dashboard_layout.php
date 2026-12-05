@@ -101,12 +101,14 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
           Graduate Monitoring
         </a>
       </li>
+        <?php if ($isHead): ?>
       <li>
         <a class="nav-link<?= $activeNav === 'activity_log' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/activity_log.php">
           <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg></span>
           Activity Log
         </a>
       </li>
+      <?php endif; ?>
       <?php if ($isHead): ?>
       <li>
         <a class="nav-link<?= $activeNav === 'accounts' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/ManageAccounts/accounts.php">

@@ -121,6 +121,157 @@ $formValues = $oldInput ?? $editRecord ?? [
     'latitude' => '', 'longitude' => '', 'focus_skill' => '',
 ];
 
+// ---- Focus skill dropdown options (based on THIS training program) ----
+// Only skills that belong to the program being edited are offered, taken from
+// the youth records:
+//   1. skills the AI analysis ("Find Best Matches") found to be a direct or
+//      related match for this program (recommendation_pair_verdicts), and
+//   2. skills of the youth currently enrolled in this program.
+// e.g. Bread and Pastry -> "baking", "cake decorating" ...
+// A new program has no saved data yet, so the dropdown unlocks when it is edited.
+const TP_YOUTH_TABLE        = 'youth_records';
+const TP_YOUTH_ID_COL       = 'id';
+const TP_ENR_TABLE          = 'training_enrollments';
+const TP_ENR_YOUTH_COL      = 'youth_id';
+const TP_ENR_PROGRAM_COL    = 'program_id';
+const TP_ENR_STATUS_COL     = 'status';               // '' = don't filter by status
+const TP_ENR_SKIP_STATUSES  = ['dropped'];            // enrollments that should not count
+
+/** Same splitting rules as skill_tokens() in youth_recommend.php: [lowercase skill => skill]. */
+function tp_skill_tokens(array $youth): array
+{
+    $out = [];
+    foreach (['skills', 'interests'] as $field) {
+        $raw = (string) ($youth[$field] ?? '');
+        foreach (preg_split('/[,;\/\n\r|&]+|\band\b/i', $raw) ?: [] as $t) {
+            $t = strtolower(trim((string) preg_replace('/\s+/', ' ', $t), " \t.-–—:"));
+            if ($t === '' || strlen($t) < 2 || in_array($t, ['n/a', 'na', 'none', 'nil', '-'], true)) {
+                continue;
+            }
+            $t = mb_substr($t, 0, 80);
+            $out[$t] = $t;
+        }
+    }
+    return $out;
+}
+
+$focusOptions = [];
+$focusNote = '';
+$focusLocked = ($editId === '');
+if ($isFocal && $focusLocked) {
+    $focusNote = 'Save the program first, then edit it to choose focus skills from the skills related to this program.';
+} elseif ($isFocal) {
+    $focusProblems = []; // shown in the dropdown so a wrong table/column name is easy to spot
+
+    // Read ALL youth (PostgREST returns 1000 rows per request, so page through).
+    $youthRows = [];
+    for ($offset = 0; $offset < 20000; $offset += 1000) {
+        $youthRes = supabase_select(
+            $accessToken, TP_YOUTH_TABLE,
+            'select=' . TP_YOUTH_ID_COL . ',skills,interests&order=' . TP_YOUTH_ID_COL . '.asc&limit=1000&offset=' . $offset
+        );
+        if (!$youthRes['ok']) {
+            $focusProblems[] = 'Could not read ' . TP_YOUTH_TABLE . ' (' . ($youthRes['error'] ?? 'unknown error') . ').';
+            break;
+        }
+        $youthRows = array_merge($youthRows, $youthRes['rows']);
+        if (count($youthRes['rows']) < 1000) { break; }
+    }
+
+    $youthSkills = [];   // youth id => [skill => skill]
+    $overall = [];       // skill => number of youth who have it
+    foreach ($youthRows as $row) {
+        $skills = tp_skill_tokens($row);
+        if (!$skills) { continue; }
+        $youthSkills[(string) $row[TP_YOUTH_ID_COL]] = $skills;
+        foreach ($skills as $skill) {
+            $overall[(string) $skill] = ($overall[(string) $skill] ?? 0) + 1;
+        }
+    }
+
+    // (1) Skills of the youth enrolled in THIS program.
+    $inProgram = [];     // skill => number of enrolled youth who have it
+    $enrSelect = 'select=' . TP_ENR_YOUTH_COL . ',' . TP_ENR_PROGRAM_COL . (TP_ENR_STATUS_COL !== '' ? ',' . TP_ENR_STATUS_COL : '');
+    $enrRes = supabase_select($accessToken, TP_ENR_TABLE, $enrSelect . '&limit=5000');
+    if (!$enrRes['ok']) {
+        $focusProblems[] = 'Could not read ' . TP_ENR_TABLE . ' (' . ($enrRes['error'] ?? 'unknown error') . ').';
+    }
+    $seenYouth = [];
+    foreach ($enrRes['rows'] ?? [] as $enr) {
+        if ((string) ($enr[TP_ENR_PROGRAM_COL] ?? '') !== $editId) { continue; }
+        if (TP_ENR_STATUS_COL !== '' && in_array($enr[TP_ENR_STATUS_COL] ?? '', TP_ENR_SKIP_STATUSES, true)) { continue; }
+        $yid = (string) ($enr[TP_ENR_YOUTH_COL] ?? '');
+        if ($yid === '' || isset($seenYouth[$yid]) || !isset($youthSkills[$yid])) { continue; }
+        $seenYouth[$yid] = true;
+        foreach ($youthSkills[$yid] as $skill) {
+            $inProgram[(string) $skill] = ($inProgram[(string) $skill] ?? 0) + 1;
+        }
+    }
+
+    // (2) Skills the saved AI analysis found related to THIS program.
+    $claims = [];        // skill text the AI matched to this program
+    $verRes = supabase_select(
+        $accessToken, 'recommendation_pair_verdicts',
+        'select=verdict&program_id=eq.' . urlencode($editId) . '&limit=5000'
+    );
+    if (!$verRes['ok']) {
+        $focusProblems[] = 'Could not read recommendation_pair_verdicts (' . ($verRes['error'] ?? 'unknown error') . ').';
+    }
+    foreach ($verRes['rows'] ?? [] as $vrow) {
+        $v = $vrow['verdict'] ?? null;
+        if (is_string($v)) { $v = json_decode($v, true); }
+        if (!is_array($v) || !in_array($v['match_type'] ?? '', ['direct', 'related'], true)) { continue; }
+        foreach ((array) ($v['matched_skills'] ?? []) as $claim) {
+            $claim = is_scalar($claim) ? strtolower(trim((string) $claim)) : '';
+            if (strlen($claim) >= 2) { $claims[$claim] = true; }
+        }
+    }
+    $verified = [];      // youth skills that match one of those claims
+    foreach (array_keys($overall) as $skill) {
+        $skill = (string) $skill;
+        foreach (array_keys($claims) as $claim) {
+            $claim = (string) $claim;
+            if (str_contains($skill, $claim) || (strlen($skill) >= 4 && str_contains($claim, $skill))) {
+                $verified[$skill] = true;
+                break;
+            }
+        }
+    }
+
+    foreach ($overall as $skill => $count) {
+        $skill = (string) $skill;
+        if (isset($verified[$skill]) || isset($inProgram[$skill])) {
+            $focusOptions[] = ['label' => $skill, 'count' => $count, 'mine' => $inProgram[$skill] ?? 0];
+        }
+    }
+    usort($focusOptions, static fn($a, $b) =>
+        [$b['mine'], $b['count'], $a['label']] <=> [$a['mine'], $a['count'], $b['label']]);
+
+    if ($focusProblems) {
+        $focusNote = implode(' ', $focusProblems);
+    } elseif (empty($focusOptions)) {
+        $focusNote = 'No related skills found yet for this program. Run Find Best Matches on the Recommendations page, or enroll youth, then edit again.';
+    } else {
+        $focusNote = 'Skills of youth).';
+    }
+}
+
+// Several focus skills are stored in the single focus_skill text column,
+// separated by "|" (a skill may contain commas, so a comma can't be the separator).
+$currentFocusList = array_values(array_unique(array_filter(
+    array_map('trim', explode('|', (string) ($formValues['focus_skill'] ?? ''))),
+    static fn($v) => $v !== ''
+)));
+
+// Keep already-saved tags selectable even if they are not in the list above.
+$knownLabels = array_column($focusOptions, 'label');
+foreach ($currentFocusList as $v) {
+    if (!in_array($v, $knownLabels, true)) {
+        $focusOptions[] = ['label' => $v, 'count' => 0];
+    }
+}
+$currentFocus = implode(' | ', $currentFocusList);
+
 $statusColors = ['Upcoming' => 'gold', 'Active' => 'blue', 'Completed' => 'green', 'Inactive' => 'gray'];
 
 /**
@@ -284,9 +435,9 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
             <div class="tp-avatar"><?= $visual[0] ?></div>
             <div class="tp-title-text">
               <p class="tp-name"><?= htmlspecialchars($p['name']) ?></p>
-              <?php if (!empty($p['focus_skill'])): ?>
-                <span class="tp-focus-pill"><?= htmlspecialchars($p['focus_skill']) ?></span>
-              <?php endif; ?>
+              <?php foreach (array_filter(array_map('trim', explode('|', (string) ($p['focus_skill'] ?? ''))), static fn($v) => $v !== '') as $focusTag): ?>
+                <span class="tp-focus-pill"><?= htmlspecialchars($focusTag) ?></span>
+              <?php endforeach; ?>
             </div>
           </div>
 
@@ -404,7 +555,30 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
         <input type="hidden" name="longitude" id="tp-lng" value="<?= htmlspecialchars((string) ($formValues['longitude'] ?? '')) ?>">
       </div>
 
-      <div class="yr-form-row"><label>Focus skill tag<input type="text" name="focus_skill" placeholder="e.g. Electrical Wiring" value="<?= htmlspecialchars((string) ($formValues['focus_skill'] ?? '')) ?>"></label></div>
+      <!-- Focus skill tags: multi-select dropdown built from the youth's skills.
+           The checked options are joined with " | " into the hidden focus_skill
+           field, so training_program_save.php receives one string as before. -->
+      <div class="yr-form-row">
+        <label for="tp-focus-btn">Focus skill tags</label>
+        <div class="tp-multi" id="tp-focus-multi">
+          <button type="button" class="tp-multi-btn" id="tp-focus-btn" aria-expanded="false" <?= $focusLocked ? 'disabled data-locked-text="Save the program first, then edit to pick focus skills"' : '' ?>>
+            <span id="tp-focus-summary">Select focus skills…</span>
+            <span class="tp-multi-caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="tp-multi-panel" id="tp-focus-panel" hidden>
+            <input type="text" class="tp-multi-search" id="tp-focus-search" placeholder="Search skills…" autocomplete="off">
+            <?php if ($focusNote !== ''): ?><p class="tp-multi-note"><?= htmlspecialchars($focusNote) ?></p><?php endif; ?>
+            
+            <?php foreach ($focusOptions as $opt): ?>
+              <label class="tp-multi-opt">
+                <input type="checkbox" value="<?= htmlspecialchars($opt['label']) ?>" <?= in_array($opt['label'], $currentFocusList, true) ? 'checked' : '' ?>>
+                <span><?= htmlspecialchars($opt['label']) ?><?php if (!empty($opt['count'])): ?> <small class="tp-multi-count">(<?= (int) $opt['count'] ?> youth)</small><?php endif; ?></span>
+              </label>
+            <?php endforeach; ?>
+          </div>
+        </div>
+        <input type="hidden" name="focus_skill" id="tp-focus-value" value="<?= htmlspecialchars($currentFocus) ?>">
+      </div>
 
       <div class="yr-modal-actions">
         <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/training_programs.php<?= qs() ?>">Cancel</a>
@@ -630,6 +804,100 @@ dashboard_header('training_programs', 'Training Programs', (int) count($filtered
   backdrop.addEventListener('modal:opened', init);
   // Opened by PHP on page load (Edit, or a failed save).
   if (backdrop.classList.contains('is-open')) { init(); }
+})();
+</script>
+
+<style>
+  /* Focus skill multi-select. Move these into training_programs.css if you prefer. */
+  .tp-focus-pill { margin: 0 .25rem .25rem 0; }
+  .tp-multi { position: relative; }
+  .tp-multi-btn {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+    padding: .55rem .7rem; font: inherit; text-align: left; cursor: pointer;
+    background: #fff; color: inherit; border: 1px solid #dcdfe6; border-radius: 8px;
+  }
+  .tp-multi-btn:disabled { cursor: not-allowed; opacity: .65; }
+  .tp-multi-btn:focus-visible { outline: 2px solid #2f6bd6; outline-offset: 1px; }
+  .tp-multi-btn.is-empty #tp-focus-summary { opacity: .6; }
+  .tp-multi-panel {
+    margin-top: .35rem; max-height: 220px; overflow-y: auto;
+    border: 1px solid #dcdfe6; border-radius: 8px; background: #fff; padding: .25rem;
+  }
+  .tp-multi-opt {
+    display: flex; align-items: center; gap: .55rem; padding: .4rem .5rem;
+    border-radius: 6px; cursor: pointer; font-size: .9rem;
+  }
+  .tp-multi-opt:hover { background: #f3f5f9; }
+  .tp-multi-opt input { width: auto; margin: 0; }
+  .tp-multi-search { width: 100%; box-sizing: border-box; margin: .15rem 0 .3rem; padding: .4rem .55rem; font: inherit; font-size: .85rem; border: 1px solid #dcdfe6; border-radius: 6px; }
+  .tp-multi-panel { max-height: 260px; }
+  .tp-multi-note { margin: .25rem .5rem .4rem; font-size: .78rem; opacity: .7; }
+  .tp-multi-count { opacity: .6; }
+</style>
+
+<script>
+// Focus skill multi-select: toggles the checkbox panel and keeps the hidden
+// focus_skill field in sync ("Food & Baking | Sewing & Garments").
+// training_program_save.php just receives that one string.
+(function () {
+  var SEP = ' | ';
+  var btn = document.getElementById('tp-focus-btn');
+  var panel = document.getElementById('tp-focus-panel');
+  var hidden = document.getElementById('tp-focus-value');
+  var summary = document.getElementById('tp-focus-summary');
+  var backdrop = document.getElementById('tp-modal-backdrop');
+  if (!btn || !panel || !hidden || !summary) { return; }
+  var boxes = Array.prototype.slice.call(panel.querySelectorAll('input[type="checkbox"]'));
+
+  function setSummary(list) {
+    btn.classList.toggle('is-empty', list.length === 0);
+    if (list.length === 0) { summary.textContent = btn.getAttribute('data-locked-text') || 'Select focus skills…'; }
+    else if (list.length <= 2) { summary.textContent = list.join(', '); }
+    else { summary.textContent = list.length + ' skills selected'; }
+  }
+
+  // User ticked/unticked a box: rebuild the hidden value.
+  function onChange() {
+    var list = boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; });
+    hidden.value = list.join(SEP);
+    setSummary(list);
+  }
+
+  // Page load / modal reopened: tick the boxes to match the hidden value.
+  function syncFromHidden() {
+    var list = hidden.value.split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+    boxes.forEach(function (b) { b.checked = list.indexOf(b.value) !== -1; });
+    setSummary(list);
+  }
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  // Search box: hides the skills that don't contain the typed text.
+  var search = document.getElementById('tp-focus-search');
+  if (search) {
+    search.addEventListener('input', function () {
+      var q = search.value.trim().toLowerCase();
+      panel.querySelectorAll('.tp-multi-opt').forEach(function (opt) {
+        opt.style.display = q === '' || opt.textContent.toLowerCase().indexOf(q) !== -1 ? '' : 'none';
+      });
+    });
+  }
+
+  btn.addEventListener('click', function () { setOpen(panel.hidden); });
+  boxes.forEach(function (b) { b.addEventListener('change', onChange); });
+  document.addEventListener('click', function (e) {
+    if (!panel.hidden && !document.getElementById('tp-focus-multi').contains(e.target)) { setOpen(false); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !panel.hidden) { setOpen(false); }
+  });
+  if (backdrop) {
+    backdrop.addEventListener('modal:opened', function () { setOpen(false); syncFromHidden(); });
+  }
+  syncFromHidden();
 })();
 </script>
 

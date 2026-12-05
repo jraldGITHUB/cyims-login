@@ -173,8 +173,11 @@ function csv_response(string $filename, array $rows): void
 
 /** Streams a Word-openable .doc download and ends the request. The file is
  * a "web archive" (MIME HTML) so logos can be embedded right inside it;
- * Word and LibreOffice open it and let you edit everything. */
-function word_response(string $filename, string $innerHtml, bool $landscape, array $images = []): void
+ * Word and LibreOffice open it and let you edit everything.
+ *
+ * $headerHtml (the letterhead) is placed in a real Word page header so it
+ * repeats on every page. */
+function word_response(string $filename, string $innerHtml, bool $landscape, array $images = [], string $headerHtml = ''): void
 {
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -182,6 +185,9 @@ function word_response(string $filename, string $innerHtml, bool $landscape, arr
     $page = $landscape
         ? 'size:841.9pt 595.3pt; mso-page-orientation:landscape; margin:36pt;'
         : 'size:595.3pt 841.9pt; margin:54pt;';
+    if ($headerHtml !== '') {
+        $page .= ' mso-header-margin:20pt; mso-header:h1;';
+    }
     $html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">'
         . '<head><meta charset="UTF-8"><title>Report</title>'
         . '<style>@page Section1 {' . $page . '} div.Section1 {page:Section1;} '
@@ -189,7 +195,9 @@ function word_response(string $filename, string $innerHtml, bool $landscape, arr
         . 'table.t{border-collapse:collapse;width:100%;} '
         . 'table.t th,table.t td{border:1px solid #1f2937;padding:3pt 5pt;font-size:8pt;text-align:center;} '
         . 'p.c{text-align:center;margin:1pt 0;}</style></head>'
-        . '<body><div class="Section1">' . $innerHtml . '</div></body></html>';
+        . '<body><div class="Section1">' . $innerHtml . '</div>'
+        . ($headerHtml !== '' ? '<div style="mso-element:header" id="h1">' . $headerHtml . '</div>' : '')
+        . '</body></html>';
 
     $boundary = '----=_NextPart_' . md5((string) microtime(true));
     $mht = "MIME-Version: 1.0\r\n"
@@ -332,7 +340,7 @@ function rpt_parse_logo($dataUrl): ?array
 
 /** Builds and streams a styled PDF (letterhead with logos, plain
  * black-and-white table, signature block with optional e-signatures),
- * then ends the request.
+ * then ends the request. The letterhead is repeated on every page.
  *
  * $layout is only used by the Monitoring Tool: it describes the grouped
  * (merged) header rows, the tall merged cells (President, Organized PYAP,
@@ -371,13 +379,8 @@ function pdf_table_response(
     $T = static function (float $x, float $yy, string $s, float $size, string $font) use (&$cur): void {
         $cur .= sprintf("BT /%s %.2F Tf %.2F %.2F Td (%s) Tj ET\n", $font, $size, $x, $yy, pdf_esc($s));
     };
-    $newPage = static function () use (&$pages, &$cur, &$y, $ph, $m): void {
-        $pages[] = $cur;
-        $cur = '';
-        $y = $ph - $m;
-    };
 
-    // ---- Letterhead: logo left, logo right, centered text ----
+    // ---- Letterhead: logos + centered text (drawn on EVERY page) ----
     // Up to three logos: two on the left (ImL, ImL2) and one on the right (ImR).
     $imgs = [];
     foreach (['ImL' => 'logoL', 'ImL2' => 'logoL2', 'ImR' => 'logoR'] as $imKey => $lhKey) {
@@ -390,25 +393,6 @@ function pdf_table_response(
     $leftN = isset($imgs['ImL2']) ? 2 : (isset($imgs['ImL']) ? 1 : 0);
     $leftW = $leftN > 0 ? $leftN * $logoBox + ($leftN - 1) * $logoGap : 0.0;
     $sideW = max($leftW, isset($imgs['ImR']) ? $logoBox : 0.0, $logoBox);
-    $top0 = $y;
-    foreach ([['ImL', $m], ['ImL2', $m + $logoBox + $logoGap], ['ImR', $pw - $m - $logoBox]] as [$imName, $lx]) {
-        if (!isset($imgs[$imName])) {
-            continue;
-        }
-        $lg = $imgs[$imName];
-        $sc = min($logoBox / max(1, $lg['w']), $logoBox / max(1, $lg['h']));
-        $dw = $lg['w'] * $sc;
-        $dh = $lg['h'] * $sc;
-        $cur .= sprintf(
-            "q %.2F 0 0 %.2F %.2F %.2F cm /%s Do Q\n",
-            $dw,
-            $dh,
-            $lx + ($logoBox - $dw) / 2,
-            $top0 - $logoBox + ($logoBox - $dh) / 2,
-            $imName
-        );
-    }
-
     $textW = $avail - 2 * ($sideW + 12);
     $cx = $pw / 2;
     $plain = !empty($lh['plain']);   // Monitoring Tool letterhead (office name bold, no italics, title above the PYAP line)
@@ -435,20 +419,50 @@ function pdf_table_response(
         $lhLines[] = [pdf_enc($lh['asof']), 8.5, 'F1', 2.0, false];
     }
 
-    $yt = $y;
-    foreach ($lhLines as [$txt, $size, $font, $gap, $ul]) {
-        $yt -= $gap;
-        $isB = $font === 'F2' || $font === 'F4';
-        foreach (pdf_wrap($txt, $textW, $size, $isB) as $line) {
-            $yt -= $size + 3;
-            $lw = pdf_text_width($line, $size, $isB);
-            $T($cx - $lw / 2, $yt, $line, $size, $font);
-            if ($ul) {
-                $cur .= sprintf("0.12 0.16 0.22 RG 0.8 w %.2F %.2F m %.2F %.2F l S\n", $cx - $lw / 2, $yt - 2, $cx + $lw / 2, $yt - 2);
+    $drawLetterhead = static function () use (&$cur, &$y, $imgs, $lhLines, $logoBox, $logoGap, $m, $pw, $textW, $cx, $T): void {
+        $top0 = $y;
+        foreach ([['ImL', $m], ['ImL2', $m + $logoBox + $logoGap], ['ImR', $pw - $m - $logoBox]] as [$imName, $lx]) {
+            if (!isset($imgs[$imName])) {
+                continue;
+            }
+            $lg = $imgs[$imName];
+            $sc = min($logoBox / max(1, $lg['w']), $logoBox / max(1, $lg['h']));
+            $dw = $lg['w'] * $sc;
+            $dh = $lg['h'] * $sc;
+            $cur .= sprintf(
+                "q %.2F 0 0 %.2F %.2F %.2F cm /%s Do Q\n",
+                $dw,
+                $dh,
+                $lx + ($logoBox - $dw) / 2,
+                $top0 - $logoBox + ($logoBox - $dh) / 2,
+                $imName
+            );
+        }
+        $yt = $y;
+        foreach ($lhLines as [$txt, $size, $font, $gap, $ul]) {
+            $yt -= $gap;
+            $isB = $font === 'F2' || $font === 'F4';
+            foreach (pdf_wrap($txt, $textW, $size, $isB) as $line) {
+                $yt -= $size + 3;
+                $lw = pdf_text_width($line, $size, $isB);
+                $T($cx - $lw / 2, $yt, $line, $size, $font);
+                if ($ul) {
+                    $cur .= sprintf("0.12 0.16 0.22 RG 0.8 w %.2F %.2F m %.2F %.2F l S\n", $cx - $lw / 2, $yt - 2, $cx + $lw / 2, $yt - 2);
+                }
             }
         }
-    }
-    $y = min($yt, $top0 - $logoBox) - 12;
+        $y = min($yt, $top0 - $logoBox) - 12;
+    };
+
+    // Every new page starts with the letterhead.
+    $newPage = static function () use (&$pages, &$cur, &$y, $ph, $m, $drawLetterhead): void {
+        $pages[] = $cur;
+        $cur = '';
+        $y = $ph - $m;
+        $drawLetterhead();
+    };
+
+    $drawLetterhead();   // first page
 
     // ---- Info lines (Monitoring Tool: No. of Brgys, Focal Person, Contact number) ----
     if (!empty($lh['info'])) {
@@ -1225,11 +1239,14 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
         ? $pL1 . $pL2 . $pL3 . $pTitle . $pBold . $pAsof
         : $pL1 . $pL2 . $pL3 . $pBold . $pOffice . $pTitle . $pAsof;
 
-    $html = '<table border="0" cellspacing="0" cellpadding="0" style="width:100%;border:none;border-collapse:collapse"><tr>'
+    // The letterhead goes into a real Word page header so it repeats on every page.
+    $headerHtml = '<table border="0" cellspacing="0" cellpadding="0" style="width:100%;border:none;border-collapse:collapse"><tr>'
         . '<td style="width:' . $sideWidth . 'pt;border:none;text-align:center">' . $leftTag . '</td>'
         . '<td style="border:none;text-align:center">' . $lhBlock . '</td>'
         . '<td style="width:' . $sideWidth . 'pt;border:none;text-align:center">' . $rightTag . '</td>'
         . '</tr></table><p>&nbsp;</p>';
+
+    $html = '';   // body starts right after the (repeating) header
 
     foreach ($monInfo as $inf) {
         $html .= '<p style="font-size:9pt;margin:1pt 0"><b>' . $e($inf[0]) . '</b> ' . $e($inf[1]) . '</p>';
@@ -1334,7 +1351,7 @@ if (in_array($downloadFormat, ['csv', 'word', 'pdf'], true)) {
     $html .= '</tr></table>';
     $html .= '<p style="font-size:8pt;text-align:right">Generated ' . $e($generatedAt) . '</p>';
 
-    word_response($baseName . '.doc', $html, $isWide, $images);
+    word_response($baseName . '.doc', $html, $isWide, $images, $headerHtml);
 }
 
 function rpt_query_string(array $overrides = []): string
@@ -1454,6 +1471,12 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     .rpt-logo-pick { cursor: pointer; }
     @media print { .rpt-logo-group { min-width: 0; } }
 
+    /* Wrapper whose <thead> (the letterhead) repeats on every printed page */
+    .rpt-print-wrap { width: 100%; border-collapse: collapse; border: 0 !important; }
+    .rpt-print-wrap > thead > tr > td,
+    .rpt-print-wrap > tbody > tr > td { padding: 0 !important; border: 0 !important; background: none !important; vertical-align: top; text-align: left; }
+    @media print { .rpt-print-wrap > thead { display: table-header-group; } }
+
     /* Logo picker */
     .rpt-logo-menu { position: absolute; z-index: 60; width: 330px; max-width: 92vw; padding: 0.7rem; background: #fff; border: 1px solid #dcdfe6; border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18); }
     .rpt-logo-menu[hidden] { display: none; }
@@ -1515,11 +1538,14 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
   <!-- ===== LETTERHEAD (all four reports) =====
        Logo slots left and right. Users click "+ Add logo" to pick an
        image; it is remembered in their browser. The barangay/office
-       lines are editable in place before printing. -->
+       lines are editable in place before printing.
+       The letterhead sits in a table <thead> so the browser repeats it
+       (logos included) at the top of every printed page. -->
   <?php
     $isNameReport = in_array($reportType, ['osy_names', 'listing'], true);
     $lhBarangayLine = $selectedBarangay !== '' ? 'BARANGAY ' . strtoupper($selectedBarangay) : '';
   ?>
+  <table class="rpt-print-wrap"><thead><tr><td>
   <div class="rpt-letterhead">
     <div class="rpt-logo-group">
       <div class="rpt-logo-slot" data-slot="left">
@@ -1565,6 +1591,7 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
       </div>
     </div>
   </div>
+  </td></tr></thead><tbody><tr><td>
 
   <!-- Logo picker: opens under the "Add logo" button that was clicked. -->
   <div id="rpt-logo-menu" class="rpt-logo-menu no-print" hidden>
@@ -1813,6 +1840,8 @@ dashboard_header('youth_reports', 'Youth Reports', 'Printable summary of encoded
     </div>
     <p class="rpt-generated">Generated <?= htmlspecialchars($generatedAt) ?></p>
   </div>
+
+  </td></tr></tbody></table>
 
 </div>
 
