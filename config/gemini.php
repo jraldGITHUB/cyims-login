@@ -16,5 +16,5 @@ declare(strict_types=1);
  * server, worth being aware of under the Data Privacy Act.
  */
 
-define('GEMINI_API_KEY', getenv('GEMINI_API_KEY') ?: 'AQ.Ab8RN6JunJoxMUYSA-oVLJgClZwwSWbYCnQyXjZe4HHTdZwx_Q');
+define('GEMINI_API_KEY', getenv('GEMINI_API_KEY') ?);
 define('GEMINI_MODEL', 'gemini-3.5-flash-lite');
