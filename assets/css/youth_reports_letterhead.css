@@ -1,0 +1,88 @@
+/* ===== Letterhead, logo slots and SK-style tables =====
+   Save as /assets/css/youth_reports_letterhead.css
+   (loaded after youth_reports.css by youth_reports.php). */
+
+[hidden] { display: none !important; }
+
+.rpt-letterhead {
+  display: grid;
+  grid-template-columns: 110px 1fr 110px;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  text-align: center;
+}
+.rpt-logo-slot[data-slot="left"]  { grid-column: 1; grid-row: 1; }
+.rpt-letterhead-text              { grid-column: 2; grid-row: 1; }
+.rpt-logo-slot[data-slot="right"] { grid-column: 3; grid-row: 1; }
+
+.rpt-logo-slot {
+  position: relative; width: 110px; height: 110px;
+  display: flex; align-items: center; justify-content: center;
+}
+.rpt-logo-slot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.rpt-logo-pick {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  border: 1.5px dashed #aab2bd; border-radius: 10px;
+  font-size: 0.72rem; color: #5b6472; cursor: pointer; text-align: center;
+}
+.rpt-logo-pick:hover { border-color: #0038a8; color: #0038a8; background: #f4f7fd; }
+.rpt-logo-clear {
+  position: absolute; top: -6px; right: -6px;
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 0; background: #a90f21; color: #fff; font-size: 0.7rem; cursor: pointer;
+}
+
+.rpt-letterhead-text p { margin: 0; font-size: 0.85rem; line-height: 1.4; color: #1f2937; }
+.rpt-lh-bold { font-weight: 700; text-transform: uppercase; margin-top: 0.15rem !important; }
+.rpt-lh-office { font-weight: 600; margin-top: 0.5rem !important; }
+.rpt-lh-title {
+  margin-top: 1rem !important; font-size: 1.05rem !important;
+  font-weight: 700; font-style: italic; text-decoration: underline;
+}
+.rpt-lh-asof { font-size: 0.75rem !important; color: #5b6472 !important; margin-top: 0.2rem !important; }
+
+/* Blue table + orange OSY columns, like the paper sheet (all 4 reports) */
+.rpt-table-sk { border-collapse: collapse; width: 100%; }
+.rpt-table-sk th, .rpt-table-sk td {
+  border: 1px solid #1f2937; text-align: center; padding: 4px 8px;
+}
+.rpt-table-sk thead th { background: #cfe3f3; font-weight: 500; }
+.rpt-table-sk tbody td { background: #dcebf6; }
+.rpt-table-sk thead th.rpt-osy-col { background: #f3b595; }
+.rpt-table-sk tbody td.rpt-osy-col { background: #f9dccd; }
+.rpt-table-sk .rpt-total-row td { background: #b9d4ea; font-weight: 700; }
+.rpt-table-sk .rpt-total-row td.rpt-osy-col { background: #f3b595; }
+.rpt-table-sk td.rpt-barangay { text-align: center; }
+
+@media (max-width: 640px) {
+  .rpt-letterhead { grid-template-columns: 70px 1fr 70px; }
+  .rpt-logo-slot { width: 70px; height: 70px; }
+}
+
+@media print {
+  .rpt-logo-pick, .rpt-logo-clear { display: none !important; }
+  .rpt-logo-slot { width: 100px; height: 100px; }
+  .rpt-letterhead { grid-template-columns: 100px 1fr 100px; }
+  .rpt-table-sk th, .rpt-table-sk td {
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+}
+
+/* Keep long tables tidy across printed pages */
+@media print {
+  .rpt-table-sk thead { display: table-header-group; }
+  .rpt-table-sk tr { break-inside: avoid; page-break-inside: avoid; }
+}
+
+/* Editable letterhead lines: show they can be clicked and retyped */
+.rpt-letterhead-text [contenteditable]:hover { outline: 1px dashed #aab2bd; outline-offset: 2px; cursor: text; }
+.rpt-letterhead-text [contenteditable]:focus { outline: 1.5px solid #0038a8; outline-offset: 2px; background: #f4f7fd; }
+
+/* Print: hide the KPI cards and any editing hints for sure */
+@media print {
+  .stat-grid,
+  .no-print { display: none !important; }
+  .rpt-letterhead-text [contenteditable] { outline: none !important; background: none !important; }
+}

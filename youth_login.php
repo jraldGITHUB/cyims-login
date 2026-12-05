@@ -41,6 +41,10 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 // attempt for this to keep working.
 $oldMobile = $_SESSION['old_mobile'] ?? '';
 unset($_SESSION['old_mobile']);
+
+// The year shown in the starting-password hint. Same rule as the system that
+// creates the passwords: YOUTH_PASSWORD_YEAR (config/app.php) if set, else the current year.
+$passwordYear = defined('YOUTH_PASSWORD_YEAR') ? (string) YOUTH_PASSWORD_YEAR : date('Y');
 ?>
 <!doctype html>
 <html lang="en">
@@ -100,7 +104,7 @@ unset($_SESSION['old_mobile']);
 
   <p class="eyebrow">Youth sign in</p>
   <h2>Hey, welcome!</h2>
-  <p class="lede">Sign in with your mobile number and the password MSWDO gave you when you registered. You can change your password any time after signing in.</p>
+  <p class="lede">Sign in with your mobile number and the password MSWDO gave you. Your starting password is your <strong>last name followed by the year</strong>, in small letters, for example <strong>cruz<?= htmlspecialchars($passwordYear) ?></strong>. You can change it after signing in.</p>
 
   <?php if ($flashError): ?>
     <div class="flash flash-error" role="alert"><?= htmlspecialchars($flashError) ?></div>
@@ -124,7 +128,7 @@ unset($_SESSION['old_mobile']);
           <label for="password">Password</label>
           <div class="password-row">
             <input type="password" id="password" name="password"
-                   autocomplete="current-password" required placeholder="Your last name, or your new password">
+                   autocomplete="current-password" required placeholder="Last name + year, e.g. cruz<?= htmlspecialchars($passwordYear) ?>">
             <button type="button" id="toggle-password" class="toggle-password" aria-pressed="false">Show</button>
           </div>
         </div>

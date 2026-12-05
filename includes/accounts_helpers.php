@@ -11,9 +11,16 @@ require_once __DIR__ . '/supabase_client.php';
  * written for self-service reads. These functions are only ever called
  * after require_role(['head']) has passed -- never call them from a page
  * that other roles can open.
+ *
+ * Staff live ONLY in Supabase Auth now (there is no public.profiles table):
+ *   app_metadata.role    'head' | 'focal_person'   (only the admin API can change it)
+ *   app_metadata.status  'active' | 'inactive'
+ *   user_metadata.full_name / name / display_name
+ * Inactive staff are also banned in Auth so they cannot sign in.
  */
 
 const ACCOUNTS_BAN_FOREVER = '876000h'; // ~100 years; GoTrue has no "ban forever" keyword
+const ACCOUNTS_STAFF_ROLES = ['head', 'focal_person'];
 
 /**
  * Every Supabase Auth user (paged), keyed by user id.
@@ -44,17 +51,6 @@ function accounts_list_auth_users(): array
     return ['ok' => true, 'users' => $users, 'error' => null];
 }
 
-/**
- * All rows of public.profiles (staff only).
- *
- * @return array{ok: bool, rows: array, error: ?string}
- */
-function accounts_list_profiles(): array
-{
-    $r = supabase_admin_request('GET', '/rest/v1/profiles?select=id,full_name,role,status&order=full_name.asc');
-    return supabase_select_shape($r);
-}
-
 function accounts_is_banned(array $authUser): bool
 {
     $until = $authUser['banned_until'] ?? null;
@@ -66,8 +62,38 @@ function accounts_is_banned(array $authUser): bool
 }
 
 /**
- * Creates a staff login + its profiles row. Rolls the auth user back if
- * the profile insert fails, so there are never orphan logins.
+ * The staff list, built from Auth users: everyone whose app_metadata role is
+ * head or focal_person, sorted by name.
+ *
+ * @param array<string,array> $authUsers from accounts_list_auth_users()['users']
+ * @return array<int,array{id:string,name:string,email:string,role:string,status:string,last:?string}>
+ */
+function accounts_staff_from_auth(array $authUsers): array
+{
+    $staff = [];
+    foreach ($authUsers as $id => $au) {
+        $app = $au['app_metadata'] ?? $au['raw_app_meta_data'] ?? [];
+        $role = (string) ($app['role'] ?? '');
+        if (!in_array($role, ACCOUNTS_STAFF_ROLES, true)) {
+            continue;
+        }
+        $meta = $au['user_metadata'] ?? $au['raw_user_meta_data'] ?? [];
+        $email = (string) ($au['email'] ?? '');
+        $staff[] = [
+            'id' => (string) $id,
+            'name' => (string) ($meta['full_name'] ?? $meta['name'] ?? $meta['display_name'] ?? $email),
+            'email' => $email !== '' ? $email : '—',
+            'role' => $role,
+            'status' => accounts_is_banned($au) ? 'inactive' : (string) ($app['status'] ?? 'active'),
+            'last' => $au['last_sign_in_at'] ?? null,
+        ];
+    }
+    usort($staff, static fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+    return $staff;
+}
+
+/**
+ * Creates a staff login in Auth with its role and display name.
  *
  * @return array{ok: bool, error: ?string}
  */
@@ -77,60 +103,38 @@ function accounts_create_staff(string $email, string $password, string $fullName
         'email' => $email,
         'password' => $password,
         'email_confirm' => true,
-        'user_metadata' => ['full_name' => $fullName, 'name' => $fullName, 'display_name' => $fullName, 'role' => $role],
+        'app_metadata' => ['role' => $role, 'status' => 'active'],
+        'user_metadata' => ['full_name' => $fullName, 'name' => $fullName, 'display_name' => $fullName],
     ]);
     if (!$created['ok']) {
         return ['ok' => false, 'error' => $created['error']];
     }
 
-    $userId = $created['data']['id'] ?? null;
-    if (!$userId) {
+    if (empty($created['data']['id'])) {
         return ['ok' => false, 'error' => 'Supabase did not return the new user id.'];
-    }
-
-    $profile = supabase_admin_request(
-        'POST',
-        '/rest/v1/profiles',
-        ['id' => $userId, 'full_name' => $fullName, 'role' => $role, 'status' => 'active'],
-        ['Prefer: resolution=merge-duplicates,return=minimal']
-    );
-    if (!$profile['ok']) {
-        supabase_admin_delete_user($userId);
-        return ['ok' => false, 'error' => 'Profile could not be saved: ' . $profile['error']];
     }
 
     return ['ok' => true, 'error' => null];
 }
 
 /**
- * Updates a staff member's profile and keeps the login in sync
- * (inactive staff are also banned in Auth so they cannot sign in).
+ * Updates a staff member's name, role and status in Auth
+ * (inactive staff are also banned so they cannot sign in).
  *
  * @return array{ok: bool, error: ?string}
  */
 function accounts_update_staff(string $userId, string $fullName, string $role, string $status): array
 {
-    $p = supabase_admin_request(
-        'PATCH',
-        '/rest/v1/profiles?id=eq.' . urlencode($userId),
-        ['full_name' => $fullName, 'role' => $role, 'status' => $status],
-        ['Prefer: return=minimal']
-    );
-    if (!$p['ok']) {
-        return ['ok' => false, 'error' => $p['error']];
-    }
-
     return supabase_admin_update_user($userId, [
         'ban_duration' => $status === 'active' ? 'none' : ACCOUNTS_BAN_FOREVER,
-        'user_metadata' => ['full_name' => $fullName, 'name' => $fullName, 'display_name' => $fullName, 'role' => $role],
+        'app_metadata' => ['role' => $role, 'status' => $status],
+        'user_metadata' => ['full_name' => $fullName, 'name' => $fullName, 'display_name' => $fullName],
     ]);
 }
 
 /** @return array{ok: bool, error: ?string} */
 function accounts_delete_staff(string $userId): array
 {
-    // Profile first, in case the FK to auth.users is not ON DELETE CASCADE.
-    supabase_admin_request('DELETE', '/rest/v1/profiles?id=eq.' . urlencode($userId));
     return supabase_admin_delete_user($userId);
 }
 
@@ -144,10 +148,24 @@ function accounts_set_banned(string $userId, bool $banned): array
 
 /**
  * Best-effort entry in the activity feed. Never blocks the real action.
+ * Records WHO did it (actor_id / actor_name) so the feed doesn't show
+ * "Unknown user".
  */
 function accounts_log_activity(string $accessToken, string $text, string $color = 'blue'): void
 {
-    supabase_insert($accessToken, 'activity_log', ['action' => $text, 'color' => $color]);
+    $actorId = (string) ($_SESSION['user']['id'] ?? $_SESSION['user']['user_id'] ?? '');
+    $actorName = (string) ($_SESSION['user']['name'] ?? 'MSWDO Head');
+
+    $row = [
+        'action' => $text,
+        'color' => $color,
+        'actor_name' => $actorName,
+    ];
+    if ($actorId !== '') {
+        $row['actor_id'] = $actorId;
+    }
+
+    supabase_insert($accessToken, 'activity_log', $row);
 }
 
 function accounts_csrf_token(): string

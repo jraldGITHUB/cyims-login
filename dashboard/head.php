@@ -5,15 +5,14 @@ require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/accounts_helpers.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 require_role(['head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';
 
-// Display name for the hero banner greeting only -- falls back gracefully
-// if the session doesn't carry a full_name/name field, so this never
-// throws even if the auth payload shape changes.
+
 $headDisplayName = $_SESSION['user']['full_name']
     ?? $_SESSION['user']['name']
     ?? $_SESSION['user']['email']
@@ -38,20 +37,76 @@ $ageBrackets = [
     '25-30' => $stats['age_25_30'],
 ];
 
-$staffResult = supabase_select(
-    $accessToken,
-    'profiles',
-    'select=full_name,role,status&order=full_name.asc&limit=10'
-);
+// ---- Youth per barangay ----
+// Same list as LIBONA_BARANGAYS in youth_records.php, so every barangay shows
+// up -- even with 0 youth. Anything typed differently (e.g. from an import) is
+// matched ignoring upper/lower case; unknown names get their own row; a blank
+// barangay is counted under "Not set".
+// Only the short id + barangay columns are read, in keyset-paged chunks (the
+// same way youth_records.php does it), so it stays fast with 1,000+ records.
+$libonaBarangays = [
+    'Capihan', 'Crossing', 'Gango', 'Kiliog', 'Kinawe', 'Laturan', 'Maambong',
+    'Nangka', 'Palabucan', 'Poblacion', 'Pongol', 'San Jose', 'Santa Fe', 'Sil-ipon',
+];
+$brgyLookup = array_change_key_case(array_combine($libonaBarangays, $libonaBarangays), CASE_LOWER);
+$brgyCounts = array_fill_keys($libonaBarangays, 0);
+$brgyNotSet = 0;
+$brgyChunk = 500;
+$brgyLastId = null;
+for ($brgyRound = 0; $brgyRound < 5000; $brgyRound++) {
+    $brgyQuery = 'select=id,barangay&order=id.asc&limit=' . $brgyChunk;
+    if ($brgyLastId !== null) {
+        $brgyQuery .= '&id=gt.' . urlencode((string) $brgyLastId);
+    }
+    $brgyResult = supabase_select($accessToken, 'youth_records', $brgyQuery);
+    if (!($brgyResult['ok'] ?? false)) {
+        if ($connectionError === null) {
+            $connectionError = $brgyResult['error'] ?? 'Could not load the barangay totals.';
+        }
+        break;
+    }
+    $brgyRows = $brgyResult['rows'] ?? [];
+    if (empty($brgyRows)) {
+        break;
+    }
+    foreach ($brgyRows as $brgyRow) {
+        $b = trim((string) ($brgyRow['barangay'] ?? ''));
+        if ($b === '') {
+            $brgyNotSet++;
+            continue;
+        }
+        $brgyName = $brgyLookup[mb_strtolower($b)] ?? $b;
+        $brgyCounts[$brgyName] = ($brgyCounts[$brgyName] ?? 0) + 1;
+    }
+    $brgyLastId = (string) end($brgyRows)['id'];
+    if (count($brgyRows) < $brgyChunk) {
+        break;
+    }
+}
+// Biggest barangay first; ties A-Z.
+$barangayRows = [];
+foreach ($brgyCounts as $brgyName => $brgyCount) {
+    $barangayRows[] = ['name' => (string) $brgyName, 'count' => (int) $brgyCount];
+}
+usort($barangayRows, static function (array $a, array $b): int {
+    return $b['count'] <=> $a['count'] ?: strcasecmp($a['name'], $b['name']);
+});
+$brgyTotal = array_sum(array_column($barangayRows, 'count')) + $brgyNotSet;
+$brgyMax = max(1, ...array_column($barangayRows, 'count'));
+
+// Staff list comes from Supabase Auth (role + name live in the account itself).
+// Reading every account needs the service role key, which is safe here because
+// this page is head-only (require_role above).
+$authResult = accounts_list_auth_users();
 $staff = array_map(static function (array $row): array {
     return [
-        'name' => $row['full_name'] ?? '',
-        'role' => ($row['role'] ?? '') === 'head' ? 'MSWDO Head' : 'Focal Person',
-        'status' => ucfirst((string) ($row['status'] ?? 'active')),
+        'name' => $row['name'],
+        'role' => $row['role'] === 'head' ? 'MSWDO Head' : 'Focal Person',
+        'status' => ucfirst($row['status']),
     ];
-}, $staffResult['rows']);
-if (!$staffResult['ok'] && $connectionError === null) {
-    $connectionError = $staffResult['error'];
+}, array_slice(accounts_staff_from_auth($authResult['users']), 0, 10));
+if (!$authResult['ok'] && $connectionError === null) {
+    $connectionError = $authResult['error'];
 }
 
 $activityResult = supabase_select(
@@ -244,6 +299,38 @@ dashboard_header('dashboard', 'Dashboard', 'Municipal Social Welfare and Develop
               <span class="bracket-count"><?= number_format((int) $count) ?></span>
             </div>
           <?php endforeach; ?>
+        </div>
+      </div>
+
+      <!-- ===== Youth per barangay: total number of youth in each barangay ===== -->
+      <style>
+        .brgy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 0.15rem 2rem; }
+        .brgy-grid .bracket-label { flex: 0 0 6.5rem; width: 6.5rem; white-space: nowrap; }
+        .brgy-grid .bracket-row.is-empty { opacity: 0.55; }
+      </style>
+      <div class="panel" style="margin-bottom:1.5rem;">
+        <p class="panel-title">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17s6-5.2 6-9.5A6 6 0 004 7.5C4 11.8 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>
+          Youth per barangay
+        </p>
+        <p class="panel-sub"><?= number_format((int) $brgyTotal) ?> registered youth across <?= count($barangayRows) ?> barangays</p>
+        <div class="brgy-grid">
+          <?php foreach ($barangayRows as $brgy):
+              $brgyWidth = (int) round($brgy['count'] / $brgyMax * 100);
+              $brgyShare = $brgyTotal > 0 ? round($brgy['count'] / $brgyTotal * 100, 1) : 0; ?>
+            <div class="bracket-row<?= $brgy['count'] === 0 ? ' is-empty' : '' ?>" title="<?= htmlspecialchars($brgy['name']) ?>: <?= (int) $brgy['count'] ?> youth (<?= $brgyShare ?>%)">
+              <span class="bracket-label"><?= htmlspecialchars($brgy['name']) ?></span>
+              <span class="bracket-track"><span class="bracket-fill" style="width: <?= $brgyWidth ?>%;"></span></span>
+              <span class="bracket-count"><?= number_format((int) $brgy['count']) ?></span>
+            </div>
+          <?php endforeach; ?>
+          <?php if ($brgyNotSet > 0): ?>
+            <div class="bracket-row is-empty" title="Youth records with no barangay filled in">
+              <span class="bracket-label">Not set</span>
+              <span class="bracket-track"><span class="bracket-fill" style="width: <?= (int) round($brgyNotSet / $brgyMax * 100) ?>%;"></span></span>
+              <span class="bracket-count"><?= number_format($brgyNotSet) ?></span>
+            </div>
+          <?php endif; ?>
         </div>
       </div>
 

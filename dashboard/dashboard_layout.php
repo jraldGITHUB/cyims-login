@@ -16,11 +16,10 @@ declare(strict_types=1);
  * Opens the document, sidebar, topbar, and <main class="content">.
  * Every dashboard page's own markup goes right after calling this.
  *
- * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records' | 'training_programs' | 'recommend' | 'activity_log' | 'accounts' | 'youth_reports'
+ * @param string $activeNav Which sidebar item to highlight: 'dashboard' | 'youth_records' | 'training_programs' | 'recommend' | 'graduate_monitoring' | 'activity_log' | 'accounts' | 'youth_reports'
  * @param string $pageTitle Big topbar heading, e.g. "Dashboard" or "Youth Records"
  * @param string $pageSubtitle Small text under the heading (optional)
- * @param array<string> $extraStylesheets Extra CSS paths this page needs, relative to BASE_URL,
- *                                         e.g. ['/dashboard/youth_records.css']
+ * @param array<string> $extraStylesheets Extra CSS paths this page needs, relative to BASE_URL
  */
 function dashboard_header(string $activeNav, string $pageTitle, string $pageSubtitle = '', array $extraStylesheets = []): void
 {
@@ -40,7 +39,7 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,560&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/dashboard.css">
+<link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL) ?>/assets/css/dashboard.css">
 <?php foreach ($extraStylesheets as $sheet): ?>
 <link rel="stylesheet" href="<?= htmlspecialchars(BASE_URL . $sheet) ?>">
 <?php endforeach; ?>
@@ -97,11 +96,19 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
         </a>
       </li>
       <li>
+        <a class="nav-link<?= $activeNav === 'graduate_monitoring' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/graduate_monitoring.php">
+          <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L2 7l8 4 8-4z"/><path d="M5 9v4c0 1.5 2.5 2.5 5 2.5s5-1 5-2.5V9"/></svg></span>
+          Graduate Monitoring
+        </a>
+      </li>
+        <?php if ($isHead): ?>
+      <li>
         <a class="nav-link<?= $activeNav === 'activity_log' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/activity_log.php">
           <span class="icon"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg></span>
           Activity Log
         </a>
       </li>
+      <?php endif; ?>
       <?php if ($isHead): ?>
       <li>
         <a class="nav-link<?= $activeNav === 'accounts' ? ' is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/ManageAccounts/accounts.php">
@@ -125,6 +132,25 @@ function dashboard_header(string $activeNav, string $pageTitle, string $pageSubt
       </span>
     </div>
   </aside>
+
+  <script>
+(function () {
+  var sb = document.getElementById('sidebar');
+  if (!sb) { return; }
+  var nav = sb.querySelector('.sidebar-nav') || sb;
+  try {
+    var y = sessionStorage.getItem('sbScroll');
+    if (y !== null) { nav.scrollTop = parseInt(y, 10) || 0; }
+  } catch (e) {}
+  sb.addEventListener('click', function (e) {
+    var a = e.target.closest('a.nav-link');
+    if (!a) { return; }
+    try { sessionStorage.setItem('sbScroll', nav.scrollTop); } catch (e) {}
+    sb.querySelectorAll('.nav-link.is-active').forEach(function (n) { n.classList.remove('is-active'); });
+    a.classList.add('is-active');
+  });
+})();
+</script>
 
   <div class="app-main">
     <header class="topbar">
@@ -183,5 +209,7 @@ function dashboard_footer(): void
     </main>
   </div>
 </div>
+<!-- "Matching in progress" notification for Find Best Matches (shown on every dashboard page) -->
+<script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/rec_background.js" defer></script>
 <?php
 }

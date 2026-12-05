@@ -7,9 +7,8 @@ require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
-// Both roles can view the log -- same access as the dashboard panel this
-// page expands on ("Recent activity" is visible to both focal_person and
-// head today).
+// Both the head and the focal person can view the activity log. Any other
+// role is denied by require_role().
 require_role(['focal_person', 'head']);
 
 $accessToken = $_SESSION['user']['access_token'] ?? '';

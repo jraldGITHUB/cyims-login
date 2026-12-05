@@ -10,6 +10,13 @@
   different page.
 */
 
+/* ---------- Panel: never let wide content stretch the page ---------- */
+
+.rpt-panel {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* ---------- Header row: title + Print/Download ---------- */
 
 .rpt-head {
@@ -140,6 +147,113 @@
   }
 }
 
+/* ---------- Letterhead + print wrapper ----------
+   The letterhead lives in the <thead> of .rpt-print-wrap so the browser
+   repeats it on every printed page. A normal table cell grows to fit its
+   widest child, so a wide report table inside it used to stretch the
+   letterhead (logos pushed off-screen, page-wide scrollbar). Fixed layout
+   pins the cell to the panel width; only .rpt-table-scroll scrolls. */
+
+.rpt-print-wrap {
+  table-layout: fixed;
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  border: 0;
+}
+
+.rpt-print-wrap > thead > tr > td,
+.rpt-print-wrap > tbody > tr > td {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  vertical-align: top;
+  text-align: left;
+}
+
+.rpt-letterhead {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+}
+
+.rpt-letterhead-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rpt-letterhead-text p {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.rpt-logo-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 188px;
+  min-width: 0;
+}
+
+.rpt-logo-group-right {
+  justify-content: flex-end;
+}
+
+.rpt-logo-slot {
+  position: relative;
+  width: 90px;
+  height: 90px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+
+.rpt-logo-slot img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.rpt-logo-pick {
+  cursor: pointer;
+  font-size: 0.72rem;
+  color: #0038a8;
+  border: 1px dashed #9aa3b2;
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+  text-align: center;
+}
+
+.rpt-logo-pick:hover {
+  background: #f3f6fd;
+}
+
+.rpt-logo-clear {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #a90f21;
+  color: #fff;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rpt-logo-clear[hidden],
+.rpt-logo-pick[hidden],
+.rpt-logo-slot img[hidden] {
+  display: none;
+}
+
 /* ---------- Report table ---------- */
 
 .rpt-table {
@@ -155,6 +269,7 @@
    silently the way a plain overflow:hidden table would. */
 .rpt-table-scroll {
   overflow-x: auto;
+  max-width: 100%;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -179,6 +294,11 @@
   padding: 0.65rem 0.9rem;
   border-bottom: 1px solid var(--line);
   color: var(--ink-900);
+  vertical-align: middle;
+}
+
+/* Merged President / Organized PYAP / PAPs / Budget cells */
+.rpt-table-sk td[rowspan] {
   vertical-align: middle;
 }
 
@@ -230,8 +350,9 @@
   min-width: 0;
 }
 
+/* Small gap only: the e-signature slot below supplies the vertical room. */
 .rpt-sign-caption {
-  margin: 0 0 1.9rem;
+  margin: 0 0 0.4rem;
   font-size: 0.78rem;
   color: var(--ink-500);
 }
@@ -286,6 +407,94 @@
   }
 }
 
+/* ---------- E-signatures (draw / upload) ---------- */
+
+/* The slot that sits above each signature line. */
+.rpt-esig {
+  position: relative;
+  min-height: 52px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.rpt-esig img {
+  max-height: 52px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.rpt-esig img[hidden],
+.rpt-esig-add[hidden],
+.rpt-esig-clear[hidden] {
+  display: none;
+}
+
+.rpt-esig-add {
+  font: inherit;
+  font-size: 0.72rem;
+  color: #0038a8;
+  background: none;
+  border: 1px dashed #9aa3b2;
+  border-radius: 6px;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+
+.rpt-esig-add:hover {
+  background: #f3f6fd;
+}
+
+.rpt-esig-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border: none;
+  background: #fff;
+  color: #a90f21;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+/* Signature pad modal */
+.rpt-esig-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.45);
+  display: grid;
+  place-items: center;
+}
+
+.rpt-esig-modal[hidden] {
+  display: none;
+}
+
+.rpt-esig-box {
+  background: #fff;
+  border-radius: 12px;
+  padding: 1rem;
+  width: 460px;
+  max-width: 94vw;
+}
+
+#rpt-esig-canvas {
+  width: 100%;
+  height: auto;
+  border: 1px dashed #9aa3b2;
+  border-radius: 8px;
+  touch-action: none;
+  cursor: crosshair;
+  background: #fff;
+}
+
+.rpt-esig-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 /* ---------- Print letterhead text (shown only on paper) ---------- */
 
 .rpt-eyebrow {
@@ -325,24 +534,35 @@
     padding: 1rem;
   }
 
-  /* --- Header: title on top, Print / Download Word side by side --- */
+  /* --- Letterhead: logos shrink, text wraps --- */
+  .rpt-letterhead {
+    gap: 0.5rem;
+  }
+
+  .rpt-logo-group {
+    flex-basis: 96px;
+  }
+
+  .rpt-logo-slot {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* --- Header: title on top, format / Download / Print below --- */
   .rpt-head {
     flex-direction: column;
     align-items: stretch;
-
   }
-  .rpt-actions select.yr-btn {
-  font-family: var(--font-body);
-  font-size: 0.85rem;
-  cursor: pointer;
-  padding-right: 1.6rem;
-}
 
-.rpt-actions {
-  flex-wrap: wrap;
-}
+  .rpt-actions select.yr-btn {
+    font-family: var(--font-body);
+    font-size: 0.85rem;
+    cursor: pointer;
+    padding-right: 1.6rem;
+  }
 
   .rpt-actions {
+    flex-wrap: wrap;
     width: 100%;
   }
 
@@ -406,7 +626,7 @@
   }
 
   .rpt-sign-caption {
-    margin-bottom: 1.4rem;
+    margin-bottom: 0.4rem;
   }
 
   .rpt-sign-input {
@@ -417,6 +637,12 @@
 /* ==================== PRINT STYLESHEET ==================== */
 
 @media print {
+  /* Keep white backgrounds / black borders exactly as designed. */
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
   /* No sidebar, no topbar, no interactive controls -- just the report. */
   .sidebar,
   .topbar,
@@ -470,6 +696,31 @@
     border: 1px solid #ddd !important;
   }
 
+  /* --- Letterhead repeats on every page, logos kept compact --- */
+  .rpt-print-wrap {
+    table-layout: auto;
+  }
+
+  .rpt-print-wrap > thead {
+    display: table-header-group;
+  }
+
+  .rpt-letterhead {
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+  }
+
+  .rpt-logo-group {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .rpt-logo-slot {
+    width: 64px;
+    height: 64px;
+  }
+
+  /* --- Tables --- */
   .rpt-table thead {
     display: table-header-group;
   }
@@ -478,35 +729,49 @@
     break-inside: avoid;
   }
 
-  /* Wide tables (Monitoring Tool, Full Youth Listing) never fit portrait
-     at normal size -- shrink text/padding hard so as much survives on
-     paper as possible; the on-screen note already tells people to pick
-     Landscape in the print dialog for these. */
+  /* Wide tables (Monitoring Tool, Full Youth Listing) never fit at normal
+     size -- shrink text/padding and let headings wrap so all 14 columns
+     fit the landscape page instead of being cut off. */
+  .rpt-table-scroll {
+    overflow: visible !important;
+  }
+
   .rpt-table-wide {
-    font-size: 0.62rem;
-    min-width: 0;
+    width: 100% !important;
+    min-width: 0 !important;
+    font-size: 6.5pt !important;
   }
 
   .rpt-table-wide th,
   .rpt-table-wide td {
-    padding: 0.35rem 0.4rem;
-  }
-
-  .rpt-table-scroll {
-    overflow-x: visible;
+    padding: 2pt 3pt !important;
+    font-size: 6.5pt !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
   }
 
   .rpt-total-row td {
-    background: #eef1f5 !important;
+    background: #fff !important;
   }
 
   .rpt-footer {
     margin-top: 2rem;
+    break-inside: avoid;
+  }
+
+  .rpt-sign {
+    break-inside: avoid;
   }
 
   .rpt-sign-input {
     border-bottom: none;
     color: #000 !important;
+  }
+
+  /* Keep the signature image's room on paper; the add/remove buttons are
+     already hidden by .no-print. */
+  .rpt-esig {
+    min-height: 52px;
   }
 
   @page {

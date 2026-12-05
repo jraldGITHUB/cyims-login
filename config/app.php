@@ -16,7 +16,7 @@ define('BASE_URL', '');
  * required to sign in again. MSWDO office computers are often shared,
  * so this is intentionally short.
  */
-define('SESSION_IDLE_LIMIT', 30 * 60); // 30 minutes
+define('SESSION_IDLE_LIMIT', 3 * 60 * 60); // 3 hours
 
 /**
  * How many failed sign-in attempts (within one browser session) are

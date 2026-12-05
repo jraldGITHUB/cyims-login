@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/live_refresh.php';
 require_once __DIR__ . '/dashboard_layout.php';
 
 require_role(['focal_person', 'head']);
@@ -29,6 +30,10 @@ const LIBONA_BARANGAYS = [
     'Santa Fe',
     'Sil-ipon',
 ];
+
+// Every column the table / edit form needs. Only fetched for the 10 youth on the
+// current page (or the one being edited), never for the whole table.
+const YR_FULL_COLUMNS = 'id,full_name,sex,age,barangay,address,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category,employment_status,mobile_number,created_at';
 
 // Best-effort last name for alphabetical sorting -- takes the final
 // whitespace-separated token of a full name, e.g. "Magnus A Clarsen"
@@ -104,20 +109,53 @@ $perPage = 10;
 // message, and keeping filters when opening the Add/Import modals).
 $hasActiveFilter = $search !== '' || $filterBarangay !== '' || $filterCategory !== '' || $filterEmployment !== '' || $filterDup;
 
-// ---- Load every record once. Fine at municipal scale (hundreds of
-// rows); if this ever grows into the tens of thousands, swap this for
-// server-side filtering via PostgREST query params + a get_youth_count()
-// RPC instead of filtering/paging in PHP. ----
+// ---- Load a LIGHT list of every record once ----
+// Loading every column of 1,000+ records in one request made Supabase cancel
+// the query ("statement timeout"). So this only reads the few SHORT columns that
+// the filters, duplicate check, display IDs and name sorting need, in chunks of
+// 500 rows. The full details (address, parents, skills...) are then fetched for
+// just the 10 youth shown on the current page (see $pageRecords below).
+const YR_INDEX_CHUNK = 200;
+
+// ---- AUTO-ARCHIVE ----
+// Moves every youth who has reached 30 into the youth_archive table (see
+// youth_archive.sql). Runs before the list is loaded, so archived youth never
+// show up below. Failures are ignored on purpose -- the page still works.
+$archiveRun = supabase_rpc($accessToken, 'archive_aged_out_youth');
+$autoArchived = ($archiveRun['ok'] && is_numeric($archiveRun['data'])) ? (int) $archiveRun['data'] : 0;
+
 $connectionError = null;
-$allResult = supabase_select(
-    $accessToken,
-    'youth_records',
-    'select=id,full_name,sex,age,barangay,address,religion,civil_status,date_of_birth,father_name,mother_name,siblings,school_last_attended,skills,work_experience,membership_orgs,category,employment_status,mobile_number,created_at&order=created_at.asc'
-);
-$allRecords = $allResult['rows'];
-if (!$allResult['ok']) {
-    $connectionError = $allResult['error'];
+$allRecords = [];
+// Keyset paging (id > last id, ordered by the primary key) instead of OFFSET: every
+// request is a cheap index range scan, no sorting and no re-reading earlier rows,
+// so it stays fast however many records there are.
+$yrLastId = null;
+for ($yrRound = 0; $yrRound < 5000; $yrRound++) {
+    $yrQuery = 'select=id,full_name,barangay,address,category,employment_status,date_of_birth,mobile_number,created_at'
+        . '&order=id.asc&limit=' . YR_INDEX_CHUNK;
+    if ($yrLastId !== null) {
+        $yrQuery .= '&id=gt.' . urlencode((string) $yrLastId);
+    }
+    $chunkResult = supabase_select($accessToken, 'youth_records', $yrQuery);
+    if (!($chunkResult['ok'] ?? false)) {
+        $connectionError = $chunkResult['error'] ?? 'Could not load the youth list.';
+        break;
+    }
+    $chunkRows = $chunkResult['rows'] ?? [];
+    if (empty($chunkRows)) {
+        break;
+    }
+    $allRecords = array_merge($allRecords, $chunkRows);
+    $yrLastId = (string) end($chunkRows)['id'];
+    if (count($chunkRows) < YR_INDEX_CHUNK) {
+        break;
+    }
 }
+// Creation order (oldest first) is what the Youth IDs are numbered by.
+usort($allRecords, static function (array $a, array $b): int {
+    $byTime = strcmp((string) ($a['created_at'] ?? ''), (string) ($b['created_at'] ?? ''));
+    return $byTime !== 0 ? $byTime : strcmp((string) $a['id'], (string) $b['id']);
+});
 
 // Friendly display ID, stable across the full (unfiltered) creation order.
 foreach ($allRecords as $i => &$row) {
@@ -193,19 +231,35 @@ $filtered = array_values(array_filter($allRecords, static function (array $r) us
         return false;
     }
     if ($search !== '') {
-        $haystack = strtolower(($r['full_name'] ?? '') . ' ' . ($r['barangay'] ?? '') . ' ' . ($r['address'] ?? '') . ' ' . ($r['display_id'] ?? ''));
-        if (strpos($haystack, strtolower($search)) === false) {
+        // Live search matches the NAME or the Youth ID (not address/barangay),
+        // so typing "r" only lists youth with an "r" in their name.
+        $haystack = mb_strtolower(($r['full_name'] ?? '') . ' ' . ($r['display_id'] ?? ''));
+        if (mb_strpos($haystack, mb_strtolower($search)) === false) {
             return false;
         }
     }
     if ($filterBarangay !== '' && ($r['barangay'] ?? '') !== $filterBarangay) {
         return false;
     }
-    if ($filterCategory !== '' && ($r['category'] ?? '') !== $filterCategory) {
-        return false;
+    if ($filterCategory !== '') {
+        // A blank value counts as "Not set", so those records can be filtered too.
+        $catCheck = trim((string) ($r['category'] ?? ''));
+        if ($catCheck === '') {
+            $catCheck = 'Not set';
+        }
+        if ($catCheck !== $filterCategory) {
+            return false;
+        }
     }
-    if ($filterEmployment !== '' && ($r['employment_status'] ?? '') !== $filterEmployment) {
-        return false;
+    if ($filterEmployment !== '') {
+        // A blank value counts as "Not set", so those records can be filtered too.
+        $empValue = trim((string) ($r['employment_status'] ?? ''));
+        if ($empValue === '') {
+            $empValue = 'Not set';
+        }
+        if ($empValue !== $filterEmployment) {
+            return false;
+        }
     }
     return true;
 }));
@@ -226,7 +280,28 @@ usort($filtered, static function (array $a, array $b): int {
 $totalFound = count($filtered);
 $totalPages = max(1, (int) ceil($totalFound / $perPage));
 $page = min($page, $totalPages);
-$pageRecords = array_slice($filtered, ($page - 1) * $perPage, $perPage);
+$pageRecordsLight = array_slice($filtered, ($page - 1) * $perPage, $perPage);
+
+// Full details for ONLY the youth on this page (max 10 rows).
+$pageRecords = $pageRecordsLight;
+if (!empty($pageRecordsLight)) {
+    $pageIdList = implode(',', array_map(static fn(array $r): string => urlencode((string) $r['id']), $pageRecordsLight));
+    $fullResult = supabase_select($accessToken, 'youth_records', 'select=' . YR_FULL_COLUMNS . '&id=in.(' . $pageIdList . ')');
+    if ($fullResult['ok'] ?? false) {
+        $fullById = [];
+        foreach ($fullResult['rows'] ?? [] as $fullRow) {
+            $fullById[(string) $fullRow['id']] = $fullRow;
+        }
+        $pageRecords = [];
+        foreach ($pageRecordsLight as $lightRow) {
+            $fullRow = $fullById[(string) $lightRow['id']] ?? $lightRow;
+            $fullRow['display_id'] = $lightRow['display_id'];
+            $pageRecords[] = $fullRow;
+        }
+    } elseif ($connectionError === null) {
+        $connectionError = $fullResult['error'] ?? 'Could not load the details for this page.';
+    }
+}
 
 // Training program enrollment, scoped to only the youth shown on THIS
 // page (not the whole dataset) -- same "only fetch what's actually
@@ -258,11 +333,10 @@ if (!empty($pageYouthIds)) {
 $editId = (string) ($_GET['edit'] ?? '');
 $editRecord = null;
 if ($editId !== '') {
-    foreach ($allRecords as $r) {
-        if ($r['id'] === $editId) {
-            $editRecord = $r;
-            break;
-        }
+    // Only this one record's full details are needed (the list above is light).
+    $editLookup = supabase_select_one($accessToken, 'youth_records', $editId, YR_FULL_COLUMNS);
+    if (($editLookup['ok'] ?? false) && is_array($editLookup['row'] ?? null)) {
+        $editRecord = $editLookup['row'];
     }
 }
 $showModal = $isFocal && (!empty($_GET['add']) || $editRecord !== null || $oldInput !== null);
@@ -276,14 +350,14 @@ $formValues = $oldInput ?? $editRecord ?? [
     'religion' => '', 'civil_status' => '', 'date_of_birth' => '',
     'father_name' => '', 'mother_name' => '', 'siblings' => '',
     'school_last_attended' => '', 'skills' => '', 'work_experience' => '', 'membership_orgs' => '',
-    'category' => '', 'employment_status' => 'Unemployed', 'mobile_number' => '',
+    'category' => 'Not set', 'employment_status' => 'Not set', 'mobile_number' => '',
 ];
 
 // Minimal record list for the live duplicate warning in the Add/Edit modal.
-// Only built when the modal is actually open, so normal page loads don't
-// carry it.
+// Built for the Focal Person on every load, because the Add modal now opens
+// in the browser without reloading the page.
 $dupCheckData = [];
-if ($showModal) {
+if ($isFocal) {
     foreach ($allRecords as $r) {
         $dupCheckData[] = [
             'id' => (string) $r['id'],
@@ -307,7 +381,7 @@ function qs(array $overrides = []): string
 
 $activeNav = 'youth_records';
 $recordsSubtitle = (int) $totalFound . ' record' . ($totalFound === 1 ? '' : 's') . ' found';
-dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboard/youth_records.css']);
+dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/assets/css/youth_records.css']);
 ?>
 
       <?php if ($connectionError): ?>
@@ -322,6 +396,15 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <?php if ($flashSuccess): ?>
         <div class="panel" style="border-color:#bfe0c8; background:#eaf3ec; margin-bottom:1.5rem;">
           <p style="margin:0; font-size:0.85rem; color:#2f6b46;"><?= htmlspecialchars($flashSuccess) ?></p>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($autoArchived > 0): ?>
+        <div class="panel" style="border-color:#f3dfa8; background:#fff9e0; margin-bottom:1.5rem;">
+          <p style="margin:0; font-size:0.85rem; color:#8a6d00;">
+           <strong><?= (int) $autoArchived ?> youth turned 31 and moved to the archive.</strong>
+            <a href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_archive.php" style="font-weight:700; color:var(--blue-700);">View archived records</a>
+          </p>
         </div>
       <?php endif; ?>
 
@@ -355,12 +438,17 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="panel yr-filters-panel">
         <form method="get" class="yr-filters" action="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">
           <div class="yr-filters-row1">
-            <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name, ID, address, or barangay…" class="yr-search">
+            <!-- Search box, Apply filters and Clear sit together. Results update live while typing. -->
+            <div class="yr-search-group">
+              <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" placeholder="Search by name or ID…" class="yr-search" autocomplete="off">
+              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php"<?= $hasActiveFilter ? '' : ' style="display:none;"' ?>>Clear</a>
+            </div>
 
             <div class="yr-filters-actions">
+              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_archive.php">🗄 Archived Records</a>
               <?php if ($isFocal): ?>
-                <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
-                <a class="yr-btn yr-btn-primary" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
+                <a class="yr-btn yr-btn-outline" data-modal-open="yr-import-modal-backdrop" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?import=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">⭱ Import Spreadsheet</a>
+                <a class="yr-btn yr-btn-primary" data-modal-open="yr-modal-backdrop" data-modal-title="Add youth record" data-modal-submit="Add youth" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php?add=1<?= $hasActiveFilter ? '&' . ltrim(qs(), '?') : '' ?>">+ Add Youth</a>
               <?php endif; ?>
             </div>
           </div>
@@ -374,32 +462,32 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
             </select>
 
             <select name="category">
-              <option value="">ISY / OSY / Graduated</option>
+              <option value="">Any classification</option>
               <option value="ISY" <?= $filterCategory === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
               <option value="OSY" <?= $filterCategory === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
               <option value="Graduated" <?= $filterCategory === 'Graduated' ? 'selected' : '' ?>>Graduated</option>
+              <option value="Not set" <?= $filterCategory === 'Not set' ? 'selected' : '' ?>>Not set</option>
             </select>
 
             <select name="employment_status">
               <option value="">Any employment status</option>
               <option value="Employed" <?= $filterEmployment === 'Employed' ? 'selected' : '' ?>>Employed</option>
               <option value="Unemployed" <?= $filterEmployment === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+              <option value="Not set" <?= $filterEmployment === 'Not set' ? 'selected' : '' ?>>Not set</option>
             </select>
 
             <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.82rem; color:var(--ink-600);">
               <input type="checkbox" name="duplicates" value="1" <?= $filterDup ? 'checked' : '' ?>>
               Possible duplicates only<?= $dupCount > 0 ? ' (' . (int) $dupCount . ')' : '' ?>
             </label>
-
-            <button type="submit" class="yr-btn yr-btn-outline">Apply filters</button>
-            <?php if ($hasActiveFilter): ?>
-              <a class="yr-btn yr-btn-outline" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php">Clear</a>
-            <?php endif; ?>
           </div>
         </form>
       </div>
 
       <div class="panel yr-table-panel">
+        <!-- Live record count: lives inside the panel so it refreshes with the table. -->
+        <p class="yr-count"><?= htmlspecialchars($recordsSubtitle) ?></p>
+
         <?php if (empty($pageRecords)): ?>
           <p style="font-size:0.85rem; color:var(--ink-500); margin:0;">
             <?= $totalFound === 0 && !$hasActiveFilter
@@ -407,7 +495,23 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                 : 'No records match your search or filters.' ?>
           </p>
         <?php else: ?>
-          <div class="yr-table-scroll">
+          <!-- SCROLL BAR AT THE TOP: this table has 20 columns, so the real
+               scrollbar sits far down at the bottom. This copy stays at the top
+               (and sticks to the top of the screen while scrolling), with
+               left/right buttons. It is kept in sync with the table by the
+               script at the bottom of this file. Hidden if the table fits. -->
+          <div class="yr-scroll-top" id="yr-scroll-top">
+            <div class="yr-scroll-top-row">
+
+              <span class="yr-scroll-btns">
+                <button type="button" class="yr-scroll-btn" data-yr-scroll="-1" aria-label="Scroll left" title="Scroll left">&#8249;</button>
+                <button type="button" class="yr-scroll-btn" data-yr-scroll="1" aria-label="Scroll right" title="Scroll right">&#8250;</button>
+              </span>
+            </div>
+            <div class="yr-topscroll" id="yr-topscroll" aria-hidden="true"><div class="yr-topscroll-inner"></div></div>
+          </div>
+
+          <div class="yr-table-scroll" id="yr-table-scroll">
             <table class="yr-table">
               <thead>
                 <tr>
@@ -451,19 +555,33 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                     <td><?= htmlspecialchars($r['sex'] !== null && $r['sex'] !== '' ? $r['sex'] : '—') ?></td>
                     <td><?= (int) $r['age'] ?> yrs</td>
                     <td><?= htmlspecialchars($r['barangay'] !== null && $r['barangay'] !== '' ? $r['barangay'] : '—') ?></td>
-                    <td><?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?>"><?= htmlspecialchars(($r['address'] ?? '') !== '' ? $r['address'] : '—') ?></div></td>
                     <td><?= htmlspecialchars($r['religion'] !== null && $r['religion'] !== '' ? $r['religion'] : '—') ?></td>
                     <td><?= htmlspecialchars($r['civil_status'] !== null && $r['civil_status'] !== '' ? $r['civil_status'] : '—') ?></td>
                     <td><?= htmlspecialchars(!empty($r['date_of_birth']) ? date('M j, Y', (int) strtotime((string) $r['date_of_birth'])) : '—') ?></td>
-                    <td><?= htmlspecialchars($r['father_name'] !== null && $r['father_name'] !== '' ? $r['father_name'] : '—') ?></td>
-                    <td><?= htmlspecialchars($r['mother_name'] !== null && $r['mother_name'] !== '' ? $r['mother_name'] : '—') ?></td>
-                    <td><?= htmlspecialchars($r['siblings'] !== null && $r['siblings'] !== '' ? $r['siblings'] : '—') ?></td>
-                    <td><?= htmlspecialchars($r['school_last_attended'] !== null && $r['school_last_attended'] !== '' ? $r['school_last_attended'] : '—') ?></td>
-                    <td class="yr-skills"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></td>
-                    <td class="yr-skills"><?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?></td>
-                    <td class="yr-skills"><?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?></td>
-                    <td><span class="pill <?= $r['category'] === 'ISY' ? 'green' : ($r['category'] === 'Graduated' ? 'blue' : 'gold') ?>"><?= htmlspecialchars($r['category']) ?></span></td>
-                    <td><span class="pill <?= $r['employment_status'] === 'Employed' ? 'blue' : 'gold' ?>"><?= htmlspecialchars($r['employment_status']) ?></span></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['father_name'] !== null && $r['father_name'] !== '' ? $r['father_name'] : '—') ?>"><?= htmlspecialchars($r['father_name'] !== null && $r['father_name'] !== '' ? $r['father_name'] : '—') ?></div></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['mother_name'] !== null && $r['mother_name'] !== '' ? $r['mother_name'] : '—') ?>"><?= htmlspecialchars($r['mother_name'] !== null && $r['mother_name'] !== '' ? $r['mother_name'] : '—') ?></div></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['siblings'] !== null && $r['siblings'] !== '' ? $r['siblings'] : '—') ?>"><?= htmlspecialchars($r['siblings'] !== null && $r['siblings'] !== '' ? $r['siblings'] : '—') ?></div></td>
+                    <td><div class="yr-clamp" title="<?= htmlspecialchars($r['school_last_attended'] !== null && $r['school_last_attended'] !== '' ? $r['school_last_attended'] : '—') ?>"><?= htmlspecialchars($r['school_last_attended'] !== null && $r['school_last_attended'] !== '' ? $r['school_last_attended'] : '—') ?></div></td>
+                    <td class="yr-skills"><div class="yr-clamp" title="<?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?>"><?= htmlspecialchars($r['skills'] !== null && $r['skills'] !== '' ? $r['skills'] : '—') ?></div></td>
+                    <td class="yr-skills"><div class="yr-clamp" title="<?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?>"><?= htmlspecialchars($r['work_experience'] !== null && $r['work_experience'] !== '' ? $r['work_experience'] : '—') ?></div></td>
+                    <td class="yr-skills"><div class="yr-clamp" title="<?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?>"><?= htmlspecialchars($r['membership_orgs'] !== null && $r['membership_orgs'] !== '' ? $r['membership_orgs'] : '—') ?></div></td>
+                    <?php
+                      // Blank or "Not set" shows a gray "Not set" pill.
+                      $catValue = trim((string) ($r['category'] ?? ''));
+                      if ($catValue === '') {
+                          $catValue = 'Not set';
+                      }
+                    ?>
+                    <td><span class="pill <?= $catValue === 'ISY' ? 'green' : ($catValue === 'Graduated' ? 'blue' : ($catValue === 'Not set' ? 'gray' : 'gold')) ?>"><?= htmlspecialchars($catValue) ?></span></td>
+                    <?php
+                      // Blank or "Not set" shows a gray "Not set" pill.
+                      $empStatus = trim((string) ($r['employment_status'] ?? ''));
+                      if ($empStatus === '') {
+                          $empStatus = 'Not set';
+                      }
+                    ?>
+                    <td><span class="pill <?= $empStatus === 'Employed' ? 'blue' : ($empStatus === 'Not set' ? 'gray' : 'gold') ?>"><?= htmlspecialchars($empStatus) ?></span></td>
                     <td><?= htmlspecialchars($r['mobile_number'] !== null && $r['mobile_number'] !== '' ? $r['mobile_number'] : '—') ?></td>
                     <td>
                       <?php $enrollments = $programsByYouth[$r['id']] ?? []; ?>
@@ -499,15 +617,30 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
           </div>
 
           <?php if ($totalPages > 1): ?>
+            <p style="text-align:center; font-size:0.78rem; color:var(--ink-500); margin:0.9rem 0 0.4rem;">
+              Showing <?= ($page - 1) * $perPage + 1 ?>–<?= min($totalFound, $page * $perPage) ?> of <?= (int) $totalFound ?> &middot; page <?= (int) $page ?> of <?= (int) $totalPages ?>
+            </p>
             <div class="yr-pagination">
               <div class="yr-pagination-pill">
+                <a
+                  class="yr-page-link yr-page-arrow<?= $page <= 1 ? ' is-disabled' : '' ?>"
+                  href="<?= $page <= 1 ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => 1]) ?>"
+                  aria-label="First page"
+                  title="First page"
+                  <?= $page <= 1 ? 'aria-disabled="true" tabindex="-1"' : '' ?>
+                >«</a>
                 <a
                   class="yr-page-link yr-page-arrow<?= $page <= 1 ? ' is-disabled' : '' ?>"
                   href="<?= $page <= 1 ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => $page - 1]) ?>"
                   aria-label="Previous page"
                   <?= $page <= 1 ? 'aria-disabled="true" tabindex="-1"' : '' ?>
                 >‹</a>
-                <?php for ($p = 1; $p <= $totalPages; $p++): ?>
+                <?php
+                  // Only 5 page numbers at a time (1-5, then 6-10 ...); use the arrows to move on.
+                  $windowStart = (int) (floor(($page - 1) / 5) * 5) + 1;
+                  $windowEnd = min($totalPages, $windowStart + 4);
+                ?>
+                <?php for ($p = $windowStart; $p <= $windowEnd; $p++): ?>
                   <a class="yr-page-link <?= $p === $page ? 'is-active' : '' ?>" href="<?= htmlspecialchars(BASE_URL) ?>/dashboard/youth_records.php<?= qs(['page' => $p]) ?>"><?= $p ?></a>
                 <?php endfor; ?>
                 <a
@@ -516,6 +649,13 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
                   aria-label="Next page"
                   <?= $page >= $totalPages ? 'aria-disabled="true" tabindex="-1"' : '' ?>
                 >›</a>
+                <a
+                  class="yr-page-link yr-page-arrow<?= $page >= $totalPages ? ' is-disabled' : '' ?>"
+                  href="<?= $page >= $totalPages ? '#' : htmlspecialchars(BASE_URL) . '/dashboard/youth_records.php' . qs(['page' => $totalPages]) ?>"
+                  aria-label="Last page"
+                  title="Last page"
+                  <?= $page >= $totalPages ? 'aria-disabled="true" tabindex="-1"' : '' ?>
+                >»</a>
               </div>
             </div>
           <?php endif; ?>
@@ -555,7 +695,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
           </select>
         </label>
         <label>Age
-          <input type="number" name="age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
+          <input type="number" name="age" id="yr-age" min="15" max="30" required value="<?= htmlspecialchars((string) ($formValues['age'] ?? '')) ?>">
         </label>
       </div>
 
@@ -590,8 +730,12 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
 
       <div class="yr-form-row">
         <label>Date of birth
-          <input type="date" name="date_of_birth" value="<?= htmlspecialchars((string) ($formValues['date_of_birth'] ?? '')) ?>">
+          <input type="date" name="date_of_birth" id="yr-dob"
+                 max="<?= date('Y-m-d') ?>"
+                 min="<?= date('Y-m-d', (int) strtotime('-31 years +1 day')) ?>"
+                 value="<?= htmlspecialchars((string) ($formValues['date_of_birth'] ?? '')) ?>">
         </label>
+        <p id="yr-age-hint" style="margin:0.35rem 0 0; font-size:0.75rem; color:var(--ink-500);" hidden>Age is calculated automatically from the date of birth.</p>
       </div>
 
       <div class="yr-form-row yr-form-grid">
@@ -636,7 +780,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       <div class="yr-form-row yr-form-grid">
         <label>Classification
           <select name="category" required>
-            <option value="">Select…</option>
+            <option value="Not set" <?= in_array(($formValues['category'] ?? 'Not set'), ['', 'Not set'], true) ? 'selected' : '' ?>>Not set</option>
             <option value="ISY" <?= ($formValues['category'] ?? '') === 'ISY' ? 'selected' : '' ?>>In-School (ISY)</option>
             <option value="OSY" <?= ($formValues['category'] ?? '') === 'OSY' ? 'selected' : '' ?>>Out-of-School (OSY)</option>
             <option value="Graduated" <?= ($formValues['category'] ?? '') === 'Graduated' ? 'selected' : '' ?>>Graduated</option>
@@ -644,7 +788,8 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
         </label>
         <label>Employment status
           <select name="employment_status" required>
-            <option value="Unemployed" <?= ($formValues['employment_status'] ?? 'Unemployed') === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
+            <option value="Not set" <?= in_array(($formValues['employment_status'] ?? 'Not set'), ['', 'Not set'], true) ? 'selected' : '' ?>>Not set</option>
+            <option value="Unemployed" <?= ($formValues['employment_status'] ?? '') === 'Unemployed' ? 'selected' : '' ?>>Unemployed</option>
             <option value="Employed" <?= ($formValues['employment_status'] ?? '') === 'Employed' ? 'selected' : '' ?>>Employed</option>
           </select>
         </label>
@@ -684,7 +829,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       Upload a <strong>.csv</strong> file laid out like the paper <em>PYAP Member Consolidated Data</em>
       sheet (see the template table below). Each row is checked
       against the same rules as the Add Youth form — required fields, age 15–30, valid gender and
-      classification — before it's saved. Any row that doesn't match is skipped and listed for you
+      classification — before it's saved. A blank ISY/OSY or Employment Status is saved as <strong>Not set</strong>. Any row that doesn't match is skipped and listed for you
       afterward; nothing is silently dropped. A single import is limited to <strong>500 records</strong>.
       If your file is an Excel <code>.xlsx</code>, save it as CSV first
       (<em>File → Save As → CSV UTF-8</em>).
@@ -697,7 +842,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
           ['Name', 'req'], ['Gender', 'req'], ['Age', 'req'], ['Address', 'opt'], ['Religion', 'opt'],
           ['Civil Status', 'opt'], ['Date of Birth', 'opt'], ['Father', 'opt'], ['Mother', 'opt'],
           ['Siblings', 'opt'], ['School Last Attended', 'opt'], ['Skills', 'opt'], ['Work Experience', 'opt'],
-          ['Membership', 'opt'], ['ISY', 'req'], ['OSY', 'req'],
+          ['Membership', 'opt'], ['ISY', 'opt'], ['OSY', 'opt'],
           ['Barangay', 'extra'], ['Mobile Number', 'extra'], ['Employment Status', 'extra'],
       ];
       // Two example rows (display only -- the downloadable template is the real file).
@@ -735,7 +880,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
       </table>
     </div>
     <p style="margin:0 0 1rem; font-size:0.72rem; color:var(--ink-500); display:flex; flex-wrap:wrap; gap:0.35rem 0.9rem;">
-      <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#e8eefc; border:1px solid #c5d3f5; border-radius:2px; vertical-align:-1px;"></span> * Required (Age can be replaced by Date of Birth; tick ISY or OSY)</span>
+      <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#e8eefc; border:1px solid #c5d3f5; border-radius:2px; vertical-align:-1px;"></span> * Required (Age can be replaced by Date of Birth). Leave ISY and OSY empty for "Not set"</span>
       <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#f3f5f8; border:1px solid #dde1e8; border-radius:2px; vertical-align:-1px;"></span> Optional</span>
       <span><span style="display:inline-block; width:0.7rem; height:0.7rem; background:#fff9e0; border:1px solid #f3dfa8; border-radius:2px; vertical-align:-1px;"></span> Extra columns not on the paper sheet</span>
     </p>
@@ -776,7 +921,194 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
   </div>
 </div>
 
-<?php if ($showModal): ?>
+<!-- Easier sideways scrolling for the wide table (top bar, arrow buttons, drag). -->
+<style>
+  /* Scroll bar copy that sticks under the top bar while the table is on screen.
+     If it leaves a gap or hides under the top bar, change `top` (64px = top bar height). */
+  .yr-scroll-top {
+    position: sticky;
+    top: 64px;
+    z-index: 5;
+    margin: 0 0 0.35rem;
+    padding-top: 0.2rem;
+    background: var(--white, #fff);
+    border-bottom: 1px solid var(--line, #e3e7ee);
+  }
+  .yr-scroll-top.is-hidden { display: none; }
+  .yr-scroll-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.75rem;
+    margin: 0 0 0.2rem;
+  }
+  .yr-scroll-hint { font-size: 0.74rem; color: var(--ink-500, #5b6472); }
+  .yr-scroll-btns { display: inline-flex; gap: 0.35rem; flex-shrink: 0; }
+  .yr-scroll-btn {
+    width: 34px;
+    height: 28px;
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line, #dcdfe6);
+    border-radius: 8px;
+    background: var(--white, #fff);
+    color: var(--blue-700, #0038a8);
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .yr-scroll-btn:hover { background: var(--blue-700, #0038a8); color: #fff; }
+  .yr-scroll-btn:focus-visible { outline: 3px solid rgba(0, 56, 168, 0.25); outline-offset: 2px; }
+
+  /* The copy of the scrollbar: a thick, easy-to-grab bar. */
+  .yr-topscroll { overflow-x: auto; overflow-y: hidden; height: 18px; }
+  .yr-topscroll-inner { height: 1px; }
+
+  /* Drag the table sideways with the mouse. */
+  .yr-table-scroll { cursor: grab; }
+  .yr-table-scroll.is-dragging { cursor: grabbing; user-select: none; }
+  .yr-table-scroll a, .yr-table-scroll button, .yr-table-scroll input, .yr-table-scroll select { cursor: pointer; }
+
+  @media screen and (max-width: 720px) {
+    .yr-scroll-hint { display: none; }
+    .yr-scroll-top-row { justify-content: flex-end; }
+  }
+</style>
+
+<script>
+// Wide-table helper: top scrollbar, arrow buttons and mouse drag.
+// window.yrInitScroll() can be called again after the table is replaced.
+(function () {
+  var dragging = false, moved = false, startX = 0, startLeft = 0;
+  var ro = null;
+
+  function els() {
+    return {
+      wrap: document.getElementById('yr-table-scroll'),
+      top: document.getElementById('yr-topscroll'),
+      bar: document.getElementById('yr-scroll-top')
+    };
+  }
+
+  function size() {
+    var e = els();
+    if (!e.wrap || !e.top || !e.bar) { return; }
+    e.top.firstElementChild.style.width = e.wrap.scrollWidth + 'px';
+    e.bar.classList.toggle('is-hidden', e.wrap.scrollWidth <= e.wrap.clientWidth + 1);
+  }
+
+  // Bound once for the whole page, they always look up the current table.
+  document.addEventListener('mousemove', function (ev) {
+    if (!dragging) { return; }
+    var wrap = els().wrap;
+    if (!wrap) { return; }
+    var dx = ev.pageX - startX;
+    if (!moved && Math.abs(dx) > 4) { moved = true; wrap.classList.add('is-dragging'); }
+    if (moved) { wrap.scrollLeft = startLeft - dx; ev.preventDefault(); }
+  });
+  document.addEventListener('mouseup', function () {
+    dragging = false;
+    var wrap = els().wrap;
+    if (wrap) { wrap.classList.remove('is-dragging'); }
+  });
+  window.addEventListener('resize', size);
+  window.addEventListener('load', size);
+
+  // Binds the (new) table elements. Safe to call after every update.
+  window.yrInitScroll = function () {
+    var e = els();
+    if (ro) { ro.disconnect(); ro = null; }
+    if (!e.wrap || !e.top || !e.bar) { return; }
+
+    e.top.addEventListener('scroll', function () {
+      if (e.wrap.scrollLeft !== e.top.scrollLeft) { e.wrap.scrollLeft = e.top.scrollLeft; }
+    });
+    e.wrap.addEventListener('scroll', function () {
+      if (e.top.scrollLeft !== e.wrap.scrollLeft) { e.top.scrollLeft = e.wrap.scrollLeft; }
+    });
+    e.bar.querySelectorAll('[data-yr-scroll]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var dir = Number(btn.getAttribute('data-yr-scroll')) || 1;
+        e.wrap.scrollBy({ left: dir * Math.max(300, e.wrap.clientWidth * 0.8), behavior: 'smooth' });
+      });
+    });
+    e.wrap.addEventListener('mousedown', function (ev) {
+      if (ev.button !== 0 || ev.target.closest('a, button, input, select, textarea, label')) { return; }
+      dragging = true; moved = false;
+      startX = ev.pageX; startLeft = e.wrap.scrollLeft;
+    });
+    if (window.ResizeObserver) {
+      ro = new ResizeObserver(size);
+      ro.observe(e.wrap);
+      var table = e.wrap.querySelector('table');
+      if (table) { ro.observe(table); }
+    }
+    size();
+  };
+
+  window.yrInitScroll();
+})();
+</script>
+
+<?php if ($isFocal): ?>
+<script>
+// Keeps Age and Date of birth in step. Once a birthday is picked, Age is
+// calculated from it and locked; a future date, or a date that makes the
+// youth younger than 15 or older than 30, is rejected. If the birthday is
+// cleared, Age can be typed by hand again.
+// UX only -- youth_save.php must enforce the same rule server-side.
+(function () {
+  var dob = document.getElementById('yr-dob');
+  var age = document.getElementById('yr-age');
+  var hint = document.getElementById('yr-age-hint');
+  if (!dob || !age) { return; }
+
+  // Whole years between the picked date and today (null if no valid date).
+  function calcAge(v) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    if (!m) { return null; }
+    var t = new Date();
+    var a = t.getFullYear() - Number(m[1]);
+    var tm = t.getMonth() + 1, td = t.getDate();
+    if (tm < Number(m[2]) || (tm === Number(m[2]) && td < Number(m[3]))) { a--; }
+    return a;
+  }
+
+  function sync() {
+    var a = calcAge(dob.value);
+    dob.setCustomValidity('');
+    if (a === null) {                    // no birthday: Age is typed by hand
+      age.readOnly = false;
+      if (hint) { hint.hidden = true; }
+      return;
+    }
+    if (hint) { hint.hidden = false; }
+    if (a < 0) {
+      age.readOnly = false;
+      dob.setCustomValidity('Date of birth cannot be in the future.');
+      return;
+    }
+    age.value = a;
+    age.readOnly = true;
+    if (a < 15 || a > 30) {
+      dob.setCustomValidity('That date of birth makes the youth ' + a + '. Youth records must be 15\u201330.');
+    }
+  }
+
+  dob.addEventListener('input', sync);
+  dob.addEventListener('change', sync);
+
+  // The Add button opens the modal without a reload, so re-sync each time.
+  var backdrop = document.getElementById('yr-modal-backdrop');
+  if (backdrop) {
+    backdrop.addEventListener('modal:opened', function () { setTimeout(sync, 0); });
+  }
+  sync();
+})();
+</script>
+
 <script>
 // Live duplicate check for the Add/Edit modal. While the person types, it
 // compares the form against every existing record using the same rules as
@@ -789,7 +1121,6 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
   var box = document.getElementById('yr-dup-warning');
   if (!form || !box) { return; }
 
-  var editingId = form.querySelector('[name="record_id"]').value;
   var nameEl = form.querySelector('[name="full_name"]');
   var dobEl = form.querySelector('[name="date_of_birth"]');
   var mobEl = form.querySelector('[name="mobile_number"]');
@@ -807,6 +1138,7 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
   // Returns every existing record (other than the one being edited) that
   // looks like the person currently typed into the form, with the reason.
   function findMatches() {
+    var editingId = form.querySelector('[name="record_id"]').value;  // read live: the same modal serves Add and Edit
     var n = normName(nameEl.value);
     var dob = dobEl.value.trim();
     var mob = normMobile(mobEl.value);
@@ -869,10 +1201,105 @@ dashboard_header('youth_records', 'Youth Records', $recordsSubtitle, ['/dashboar
     }
   });
 
+  // The Add button opens this modal in the browser: start from a clean warning.
+  var modalBox = document.getElementById('yr-modal-backdrop');
+  if (modalBox) {
+    modalBox.addEventListener('modal:opened', function () { render(); });
+  }
+
   render();
 })();
 </script>
 <?php endif; ?>
+
+<script>
+// Live filtering: results update as you type or change a dropdown, with no page reload.
+(function () {
+  var form = document.querySelector('form.yr-filters');
+  if (!form) { return; }
+
+  var search = form.querySelector('input[name="search"]');
+  var timer = null;
+  var controller = null;
+
+  function buildUrl() {
+    var params = new URLSearchParams();
+    new FormData(form).forEach(function (value, key) {
+      value = String(value).trim();
+      if (value !== '') { params.append(key, value); }
+    });
+    var qs = params.toString();
+    return form.getAttribute('action') + (qs ? '?' + qs : '');
+  }
+
+  function load() {
+    var url = buildUrl();
+    var panel = document.querySelector('.yr-table-panel');
+    if (!panel) { form.submit(); return; }
+
+    // A newer keystroke cancels the older request, so slow replies never overwrite newer ones.
+    if (controller) { controller.abort(); }
+    controller = new AbortController();
+    panel.style.opacity = '0.6';
+
+    fetch(url, { credentials: 'same-origin', signal: controller.signal })
+      .then(function (res) { return res.text(); })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var fresh = doc.querySelector('.yr-table-panel');
+        if (!fresh) { window.location.href = url; return; }   // e.g. session expired
+        panel.innerHTML = fresh.innerHTML;
+        panel.style.opacity = '';
+
+        // Keep the top-bar "N records found" in step with the table.
+        var freshSub = doc.querySelector('.topbar-subtitle');
+        var curSub = document.querySelector('.topbar-subtitle');
+        if (freshSub && curSub) { curSub.textContent = freshSub.textContent; }
+
+        history.replaceState(null, '', url);                  // keeps the URL shareable
+        if (window.yrInitScroll) { window.yrInitScroll(); }
+
+        // Show or hide the Clear button to match the new filters.
+        var hasFilter = new URLSearchParams(url.split('?')[1] || '').toString() !== '';
+        var clearBtn = form.querySelector('.yr-search-group a.yr-btn-outline');
+        if (clearBtn) { clearBtn.style.display = hasFilter ? '' : 'none'; }
+      })
+      .catch(function (err) {
+        if (err.name === 'AbortError') { return; }
+        panel.style.opacity = '';
+      });
+  }
+
+  // Every letter typed updates the results (short pause so we don't send one request per keystroke).
+  if (search) {
+    search.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(load, 250);
+    });
+  }
+
+  // Dropdowns and the checkbox update immediately.
+  form.querySelectorAll('select, input[type="checkbox"]').forEach(function (el) {
+    el.addEventListener('change', load);
+  });
+
+  // Enter or the Apply button also update in place.
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    clearTimeout(timer);
+    load();
+  });
+})();
+</script>
+
+<script src="<?= htmlspecialchars(BASE_URL) ?>/assets/js/modal_actions.js"></script>
+
+<?php
+// Realtime: shows a "New updates available -- Refresh" pill when youth records change.
+// 'banner' mode on purpose: this page loads every record, and a silent background
+// reload could wipe an open Add/Edit form or a duplicate warning.
+live_refresh_script(['youth_records'], '#live-region', 'banner');
+?>
 
 </body>
 </html>

@@ -635,10 +635,12 @@
 .rec-result-title strong {
   display: block;
   font-family: var(--font-display);
-  font-size: 1.02rem;
+  font-size: 0.88rem;
   font-weight: 560;
   color: var(--ink-900);
 }
+
+
 
 .rec-result-title span {
   display: block;
@@ -947,6 +949,8 @@
 .rec-history-btn-sm svg {
   flex-shrink: 0;
 }
+
+
 
 /* "See N more beyond this program's free slots" toggle inside the View
    Details dropdown -- same look/behavior as the other .rec-history-btn-sm
@@ -1457,5 +1461,272 @@
 
   .rec-filter-submit {
     min-height: 44px;
+  }
+}
+
+/* ---------- Suggest Programs table (AI, display only) ---------- */
+.rec-suggest-panel {
+  background: var(--white);
+  padding: 1rem;
+}
+
+.rec-suggest-status {
+  font-size: 0.8rem;
+  color: var(--ink-500);
+}
+
+.rec-suggest-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.rec-suggest-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.85rem;
+}
+
+.rec-suggest-table thead th {
+  text-align: left;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ink-500);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.7rem 0.9rem;
+  background: var(--paper-50);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.rec-suggest-table tbody td {
+  padding: 0.85rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  color: var(--ink-900);
+}
+
+.rec-suggest-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rec-suggest-table tbody tr:hover td {
+  background: #f7f9fd;
+}
+
+.rec-suggest-table .col-rank { width: 84px; }
+.rec-suggest-table .col-skill { width: 22%; }
+.rec-suggest-table .col-demand { width: 24%; }
+
+.rec-suggest-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 0.4rem;
+  border-radius: 50%;
+  background: var(--blue-50);
+  color: var(--blue-700);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.rec-suggest-skill {
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.rec-suggest-demand-num {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 0.35rem;
+}
+
+.rec-suggest-demand-bar {
+  display: block;
+  height: 6px;
+  max-width: 140px;
+  border-radius: 20px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.rec-suggest-demand-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 20px;
+  background: linear-gradient(90deg, var(--blue-700), #4a74d4);
+}
+
+.rec-suggest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.rec-suggest-chip {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-700);
+  background: var(--white);
+  border: 1px solid var(--line);
+  padding: 0.28rem 0.65rem;
+  border-radius: 6px;
+  line-height: 1.3;
+}
+
+.rec-suggest-chip.is-best {
+  color: var(--blue-900);
+  background: var(--blue-50);
+  border-color: rgba(0, 56, 168, 0.25);
+  font-weight: 700;
+}
+
+/* Overall top 3 suggested programs (by youth demand) */
+.rec-suggest-top {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1.1rem;
+}
+
+.rec-suggest-top-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 1rem 1.1rem 1.1rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--blue-700);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 16px rgba(11, 42, 99, 0.06);
+  min-width: 0;
+}
+
+.rec-suggest-top-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.rec-suggest-top-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--blue-50);
+  color: var(--blue-700);
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.rec-suggest-top-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ink-500);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.rec-suggest-top-name {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-900);
+  min-height: 2.6em;
+  overflow-wrap: anywhere;
+}
+
+.rec-suggest-top-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.rec-suggest-top-num {
+  font-family: var(--font-display);
+  font-size: 1.8rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--blue-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-suggest-top-unit {
+  font-size: 0.76rem;
+  color: var(--ink-500);
+}
+
+.rec-suggest-top-bar {
+  display: block;
+  height: 6px;
+  border-radius: 20px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.rec-suggest-top-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 20px;
+  background: linear-gradient(90deg, var(--blue-700), #4a74d4);
+}
+
+/* #1 is the highlighted card */
+.rec-suggest-top-card.place-1 {
+  background: linear-gradient(135deg, #0b2a63 0%, #0038a8 100%);
+  border-color: #0b2a63;
+  border-top-color: var(--gold-500);
+  box-shadow: 0 10px 24px rgba(11, 42, 99, 0.22);
+}
+
+.rec-suggest-top-card.place-1 .rec-suggest-top-rank {
+  background: var(--gold-500);
+  color: #0b2a63;
+}
+
+.rec-suggest-top-card.place-1 .rec-suggest-top-label,
+.rec-suggest-top-card.place-1 .rec-suggest-top-unit {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.rec-suggest-top-card.place-1 .rec-suggest-top-name,
+.rec-suggest-top-card.place-1 .rec-suggest-top-num {
+  color: #ffffff;
+}
+
+.rec-suggest-top-card.place-1 .rec-suggest-top-bar {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.rec-suggest-top-card.place-1 .rec-suggest-top-bar span {
+  background: var(--gold-500);
+}
+
+@media (max-width: 760px) {
+  .rec-suggest-top {
+    grid-template-columns: 1fr;
+  }
+
+  .rec-suggest-top-name {
+    min-height: 0;
   }
 }

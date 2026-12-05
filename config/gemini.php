@@ -15,3 +15,6 @@ declare(strict_types=1);
  * not full identifying records -- but it's still data leaving this
  * server, worth being aware of under the Data Privacy Act.
  */
+
+define('GEMINI_API_KEY', getenv('GEMINI_API_KEY') ?);
+define('GEMINI_MODEL', 'gemini-3.5-flash-lite');

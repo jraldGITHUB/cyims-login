@@ -25,11 +25,6 @@ if (!$authResult['ok']) {
     $loadError = $authResult['error'];
 }
 
-$profilesResult = accounts_list_profiles();
-if (!$profilesResult['ok'] && $loadError === null) {
-    $loadError = $profilesResult['error'];
-}
-
 // Youth records still waiting for a login (only needed on the Youth tab).
 $unlinkedYouth = [];
 if ($tab === 'youth') {
@@ -40,34 +35,32 @@ if ($tab === 'youth') {
     }
 }
 
-// Staff = profiles rows, enriched with the login email / last sign-in.
-$staff = [];
-$staffIds = [];
-foreach ($profilesResult['rows'] as $p) {
-    $id = (string) ($p['id'] ?? '');
-    $staffIds[$id] = true;
-    $au = $authUsers[$id] ?? [];
-    $staff[] = [
-        'id' => $id,
-        'name' => (string) ($p['full_name'] ?? ''),
-        'email' => (string) ($au['email'] ?? '—'),
-        'role' => (string) ($p['role'] ?? 'focal_person'),
-        'status' => (string) ($p['status'] ?? 'active'),
-        'last' => $au['last_sign_in_at'] ?? null,
-    ];
-}
+// Staff = Auth users whose app_metadata role is head / focal_person.
+$staff = accounts_staff_from_auth($authUsers);
+$staffIds = array_fill_keys(array_column($staff, 'id'), true);
 
 // Youth = auth users whose metadata role is "youth".
 $youth = [];
+$emailFixBudget = 40;   // max accounts repaired per page load
 foreach ($authUsers as $id => $au) {
     $meta = $au['user_metadata'] ?? $au['raw_user_meta_data'] ?? [];
     if (($meta['role'] ?? '') !== 'youth' || isset($staffIds[$id])) {
         continue;
     }
+    // Self-repair: a youth account created while the system was phone-only has no
+    // hidden login email and cannot sign in. Opening the Youth tab gives each such
+    // account its login key (accounts that already have one are never touched).
+    if ($tab === 'youth' && empty($au['email']) && $emailFixBudget > 0) {
+        $fixMobile = (string) ($meta['mobile_number'] ?? preg_replace('/^\+?63/', '0', (string) ($au['phone'] ?? '')));
+        if (preg_match('/^09\d{9}$/', $fixMobile) === 1) {
+            $emailFixBudget--;
+            supabase_admin_update_user((string) $id, ['email' => youth_synthetic_email($fixMobile), 'email_confirm' => true]);
+        }
+    }
     $youth[] = [
         'id' => (string) $id,
         'name' => (string) ($meta['full_name'] ?? $meta['name'] ?? '—'),
-        'mobile' => (string) ($meta['mobile_number'] ?? preg_replace('/@.*/', '', (string) ($au['email'] ?? ''))),
+        'mobile' => (string) ($meta['mobile_number'] ?? preg_replace('/^\+63/', '0', (string) ($au['phone'] ?? ''))),
         'disabled' => accounts_is_banned($au),
         'last' => $au['last_sign_in_at'] ?? null,
         'first_login' => !empty($meta['is_first_login']),
@@ -80,6 +73,7 @@ $disabledYouth = count(array_filter($youth, static fn (array $y): bool => $y['di
 
 $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES);
 $when = static fn (?string $ts): string => $ts ? relative_time($ts) : 'Never';
+$pwYear = youth_password_year();
 
 $activeNav = 'accounts';
 dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/assets/css/accounts.css']);
@@ -123,6 +117,12 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
             <button class="acc-btn acc-btn-primary" type="button" onclick="document.getElementById('dlg-create').showModal()">Add staff account</button>
           <?php else: ?>
             <button class="acc-btn acc-btn-primary" type="button" onclick="document.getElementById('dlg-youth-create').showModal()">Add youth account</button>
+            <?php if (!empty($unlinkedYouth)): ?>
+              <button class="acc-btn" type="button" onclick="document.getElementById('dlg-youth-bulk').showModal()">Create all missing logins (<?= count($unlinkedYouth) ?>)</button>
+            <?php endif; ?>
+            <?php if (!empty($youth)): ?>
+              <button class="acc-btn" type="button" onclick="document.getElementById('dlg-youth-reset-all').showModal()">Reset all passwords to last name</button>
+            <?php endif; ?>
           <?php endif; ?>
         </div>
 
@@ -251,13 +251,48 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
             </label>
             <label>Starting password
               <input name="password" type="text" minlength="6" required autocomplete="off">
-              <small>At least 6 characters. Your convention is the youth's last name. They'll be asked to change it on first sign-in.</small>
+              <small>At least 6 characters. Type the youth's last name and it is saved as the last name plus the year (for example <code>cruz<?= $h($pwYear) ?></code>). They'll be asked to change it on first sign-in.</small>
             </label>
             <div class="acc-dialog-actions">
               <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
               <button class="acc-btn acc-btn-primary" type="submit">Create login</button>
             </div>
           <?php endif; ?>
+        </form>
+      </dialog>
+
+      <!-- Create logins for every youth record that has none yet -->
+      <dialog class="acc-dialog" id="dlg-youth-bulk">
+        <form method="post" action="<?= $h(BASE_URL) ?>/dashboard/ManageAccounts/accounts_action.php">
+          <input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
+          <input type="hidden" name="action" value="youth_bulk_create">
+          <h2>Create all missing logins</h2>
+          <p>This creates a login for every youth record that has none yet and has both a valid mobile number and a last name.</p>
+          <p><strong>Username:</strong> the mobile number<br><strong>Starting password:</strong> the last name plus the year, e.g. <code>cruz<?= $h($pwYear) ?></code> (they are asked to change it at first sign-in)</p>
+          <small>Records without a mobile number are skipped. Up to 60 logins are created per click; click again if more are waiting.</small>
+          <div class="acc-dialog-actions">
+            <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
+            <button class="acc-btn acc-btn-primary" type="submit">Create logins</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- Reset every youth password back to the last name + year -->
+      <dialog class="acc-dialog" id="dlg-youth-reset-all">
+        <form method="post" action="<?= $h(BASE_URL) ?>/dashboard/ManageAccounts/accounts_action.php">
+          <input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
+          <input type="hidden" name="action" value="youth_bulk_reset_passwords">
+          <h2>Reset all passwords to last name</h2>
+          <p>Sets each youth's password to their last name plus the year (for example <code>cruz<?= $h($pwYear) ?></code>) and asks them to change it at their next sign-in.</p>
+          <p><small>By default, youth who already signed in and changed their own password are skipped, so nobody's chosen password is overwritten. Up to 40 are reset per click; click again if more are waiting.</small></p>
+          <label style="display:flex; align-items:center; gap:0.45rem;">
+            <input type="checkbox" name="include_changed" value="1">
+            Also reset youth who changed their own password
+          </label>
+          <div class="acc-dialog-actions">
+            <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
+            <button class="acc-btn acc-btn-danger" type="submit">Reset passwords</button>
+          </div>
         </form>
       </dialog>
 
@@ -292,8 +327,8 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
           <input type="hidden" name="full_name" id="reset-name">
           <h2>Reset password</h2>
           <p id="reset-who" class="acc-who"></p>
-          <label>New password <input name="password" type="text" minlength="8" required autocomplete="off">
-            <small>At least 8 characters. Share it with the account owner directly.</small></label>
+          <label>New password <input name="password" id="reset-pw" type="text" minlength="8" required autocomplete="off">
+            <small id="reset-hint">At least 8 characters. Share it with the account owner directly.</small></label>
           <div class="acc-dialog-actions">
             <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
             <button class="acc-btn acc-btn-primary" type="submit">Reset password</button>
@@ -310,7 +345,7 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
           <input type="hidden" name="full_name" id="delete-name">
           <h2>Delete staff account</h2>
           <p id="delete-who" class="acc-who"></p>
-          <p>This removes their login and profile permanently. To keep the record but block access, set the account to Inactive instead.</p>
+          <p>This removes their login permanently. To keep the record but block access, set the account to Inactive instead.</p>
           <div class="acc-dialog-actions">
             <button class="acc-btn" type="button" onclick="this.closest('dialog').close()">Cancel</button>
             <button class="acc-btn acc-btn-danger" type="submit">Delete account</button>
@@ -336,10 +371,16 @@ dashboard_header('accounts', 'Manage Accounts', 'Staff and youth logins', ['/ass
           document.getElementById('edit-status').disabled = false;
         });
         function accReset(b) {
+          var isYouth = b.dataset.action === 'youth_reset_password';
+          var min = isYouth ? 6 : 8;
           document.getElementById('reset-action').value = b.dataset.action;
           document.getElementById('reset-id').value = b.dataset.id;
           document.getElementById('reset-name').value = b.dataset.name;
           document.getElementById('reset-who').textContent = b.dataset.name;
+          document.getElementById('reset-pw').minLength = min;
+          document.getElementById('reset-hint').textContent = 'At least ' + min + ' characters. '
+            + (isYouth ? 'A plain last name is saved as the last name plus the year. ' : '')
+            + 'Share it with the account owner directly.';
           document.getElementById('dlg-reset').showModal();
         }
         function accDelete(b) {

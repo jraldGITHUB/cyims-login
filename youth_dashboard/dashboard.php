@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../includes/session_guard.php';
 require_once __DIR__ . '/../includes/supabase_client.php';
+require_once __DIR__ . '/../includes/live_refresh.php';
 require_once __DIR__ . '/youth_layout.php';
 
 require_role(['youth']);
@@ -15,9 +16,18 @@ if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 $csrfToken = $_SESSION['csrf_token'];
-$flashError = $_SESSION['flash_error'] ?? null;
-$flashSuccess = $_SESSION['flash_success'] ?? null;
-unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+
+// Background refreshes (live_refresh.js) must NOT swallow a one-time message
+// that a normal page load is meant to show.
+$isLiveRefresh = ($_SERVER['HTTP_X_LIVE_REFRESH'] ?? '') === '1';
+if ($isLiveRefresh) {
+    $flashError = null;
+    $flashSuccess = null;
+} else {
+    $flashError = $_SESSION['flash_error'] ?? null;
+    $flashSuccess = $_SESSION['flash_success'] ?? null;
+    unset($_SESSION['flash_error'], $_SESSION['flash_success']);
+}
 
 // ---- Load everything needed for this page in one round trip ----
 // RLS scopes each table to this youth via their own access_token.
@@ -150,10 +160,16 @@ youth_header('My Dashboard', $displayName);
     <h1>Hi, <?= htmlspecialchars(explode(' ', trim($displayName))[0] ?: 'there') ?>!</h1>
     <p>Here's your profile, the training programs that fit you best, and where you stand.</p>
   </div>
-  <a class="yd-settings-link" href="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/settings.php">
-    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></svg>
-    Settings
-  </a>
+  <div style="display:flex; gap:.6rem; flex-wrap:wrap;">
+    <a class="yd-settings-link" href="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/my_followup.php">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
+      My Follow-up
+    </a>
+    <a class="yd-settings-link" href="<?= htmlspecialchars(BASE_URL) ?>/youth_dashboard/settings.php">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></svg>
+      Settings
+    </a>
+  </div>
 </div>
 
 <?php if ($flashSuccess): ?>
@@ -166,6 +182,9 @@ youth_header('My Dashboard', $displayName);
   <div class="flash flash-error" role="alert"><?= htmlspecialchars($loadError) ?></div>
 <?php endif; ?>
 
+<!-- LIVE REGION: live_refresh.js replaces everything inside this div when an
+     invitation or enrollment changes, so no manual refresh is needed. -->
+<div id="live-region">
 <?php if ($youth !== null): ?>
 
   <div class="yd-grid">
@@ -256,7 +275,7 @@ youth_header('My Dashboard', $displayName);
       <?php endif; ?>
 
       <?php if (!empty($schedule)): ?>
-      <!-- NEW: where & when for programs this youth has joined -->
+      <!-- where & when for programs this youth has joined -->
       <div class="yd-panel">
         <p class="yd-panel-title">Where &amp; when</p>
         <p class="yd-panel-sub">Your programs. Tap Get directions to open Google Maps. Your browser may ask to allow location so the route can start from where you are.</p>
@@ -428,8 +447,9 @@ youth_header('My Dashboard', $displayName);
   </div>
 
 <?php endif; ?>
+</div><!-- /#live-region -->
 
-<!-- Drop confirmation dialog -->
+<!-- Drop confirmation dialog (outside the live region so it survives swaps) -->
 <div class="yd-modal-backdrop" id="yd-drop-modal" hidden>
   <div class="yd-modal" role="dialog" aria-modal="true" aria-labelledby="yd-drop-title" aria-describedby="yd-drop-text">
     <div class="yd-modal-icon" aria-hidden="true">
@@ -445,6 +465,10 @@ youth_header('My Dashboard', $displayName);
 </div>
 
 <script>
+// All handlers below use EVENT DELEGATION on document, so they keep working
+// after live_refresh.js replaces the contents of #live-region.
+
+// ---- Drop confirmation dialog ----
 (function () {
   var modal = document.getElementById('yd-drop-modal');
   if (!modal) { return; }
@@ -468,8 +492,12 @@ youth_header('My Dashboard', $displayName);
     if (lastFocus && lastFocus.focus) { lastFocus.focus(); }
   }
 
-  document.querySelectorAll('form.yd-drop-form').forEach(function (f) {
-    f.addEventListener('submit', function (e) { e.preventDefault(); open(f); });
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (f && f.matches && f.matches('form.yd-drop-form')) {
+      e.preventDefault();
+      open(f);
+    }
   });
   cancelBtn.addEventListener('click', close);
   confirmBtn.addEventListener('click', function () {
@@ -490,73 +518,59 @@ youth_header('My Dashboard', $displayName);
     }
   });
 })();
+
+// ---- "View details" dropdown on each matched program ----
+document.addEventListener('click', function (e) {
+  var btn = e.target.closest && e.target.closest('.yd-match-toggle');
+  if (!btn) { return; }
+  var panel = document.getElementById(btn.getAttribute('data-toggle-panel'));
+  if (!panel) { return; }
+  var open = btn.getAttribute('aria-expanded') === 'true';
+  btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+  panel.hidden = open;
+});
+
+// ---- "Get directions": ask for the youth's location first, then open Maps ----
+// The location is only used to build the Maps link in the browser -- it is
+// never sent to our server or saved. If location isn't available, is blocked,
+// or the page isn't HTTPS, the link just opens Google Maps normally.
+document.addEventListener('click', function (e) {
+  var btn = e.target.closest && e.target.closest('a.yd-loc-btn[data-geo]');
+  if (!btn) { return; }
+  if (!navigator.geolocation || !window.isSecureContext) { return; } // normal link
+  e.preventDefault();
+
+  var label = btn.querySelector('.yd-loc-btn-text');
+  var original = label ? label.textContent : '';
+
+  function done() {
+    btn.style.opacity = '';
+    btn.style.pointerEvents = '';
+    btn.removeAttribute('aria-busy');
+    if (label) { label.textContent = original; }
+  }
+  function openMaps(finalUrl) {
+    var tab = window.open(finalUrl, '_blank', 'noopener,noreferrer');
+    if (!tab) { window.location.href = finalUrl; }
+    done();
+  }
+
+  btn.style.opacity = '0.7';
+  btn.style.pointerEvents = 'none';
+  btn.setAttribute('aria-busy', 'true');
+  if (label) { label.textContent = 'Getting your location…'; }
+
+  var url = btn.href;
+  navigator.geolocation.getCurrentPosition(
+    function (pos) {
+      openMaps(url + '&origin=' + encodeURIComponent(pos.coords.latitude + ',' + pos.coords.longitude));
+    },
+    function () { openMaps(url); },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+  );
+});
 </script>
 
-<script>
-// "View details" dropdown on each matched program: show/hide of content
-// that is already on the page. No new request.
-(function () {
-  document.querySelectorAll('.yd-match-toggle').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var panel = document.getElementById(btn.getAttribute('data-toggle-panel'));
-      if (!panel) { return; }
-      var open = btn.getAttribute('aria-expanded') === 'true';
-      btn.setAttribute('aria-expanded', open ? 'false' : 'true');
-      panel.hidden = open;
-    });
-  });
-})();
-</script>
-
-<script>
-// "Get directions": ask the browser for the youth's location first (the browser
-// shows its own "Allow location" prompt on this page), then open Google Maps
-// with that as the starting point. The location is only used to build the Maps
-// link in the browser -- it is never sent to our server or saved. If location
-// isn't available, is blocked, or the page isn't HTTPS, the link just opens
-// Google Maps normally (Maps then asks for the starting point itself).
-(function () {
-  document.querySelectorAll('a.yd-loc-btn[data-geo]').forEach(function (btn) {
-    var label = btn.querySelector('.yd-loc-btn-text');
-    var original = label ? label.textContent : '';
-
-    function done() {
-      btn.style.opacity = '';
-      btn.style.pointerEvents = '';
-      btn.removeAttribute('aria-busy');
-      if (label) { label.textContent = original; }
-    }
-
-    function openMaps(finalUrl) {
-      // Try a new tab; if the browser blocks it (common on mobile after an
-      // async permission prompt), fall back to opening in the same tab.
-      var tab = window.open(finalUrl, '_blank', 'noopener,noreferrer');
-      if (!tab) { window.location.href = finalUrl; }
-      done();
-    }
-
-    btn.addEventListener('click', function (e) {
-      if (!navigator.geolocation || !window.isSecureContext) { return; } // normal link
-      e.preventDefault();
-
-      btn.style.opacity = '0.7';
-      btn.style.pointerEvents = 'none';
-      btn.setAttribute('aria-busy', 'true');
-      if (label) { label.textContent = 'Getting your location…'; }
-
-      var url = btn.href;
-      navigator.geolocation.getCurrentPosition(
-        function (pos) {
-          openMaps(url + '&origin=' + encodeURIComponent(pos.coords.latitude + ',' + pos.coords.longitude));
-        },
-        function () {
-          openMaps(url); // denied / unavailable / timed out
-        },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
-      );
-    });
-  });
-})();
-</script>
+<?php live_refresh_script(['training_invitations', 'training_enrollments'], '#live-region', 'swap'); ?>
 
 <?php youth_footer(); ?>

@@ -319,9 +319,9 @@ function supabase_select_shape(array $rawResult): array
 }
 
 /**
- * Sign in with email + password against Supabase Auth.
+ * Sign in with email + password against Supabase Auth (staff).
  *
- * @return array{ok: bool, access_token: ?string, refresh_token: ?string, user_id: ?string, user_metadata: array, error: ?string}
+ * @return array{ok: bool, access_token: ?string, refresh_token: ?string, user_id: ?string, user_metadata: array, app_metadata: array, error: ?string}
  */
 function supabase_sign_in(string $email, string $password): array
 {
@@ -337,6 +337,7 @@ function supabase_sign_in(string $email, string $password): array
             'refresh_token' => null,
             'user_id' => null,
             'user_metadata' => [],
+            'app_metadata' => [],
             'error' => $result['error'] ?? 'Invalid email or password.',
         ];
     }
@@ -352,8 +353,63 @@ function supabase_sign_in(string $email, string $password): array
         // role/full_name/is_first_login from here. Accepts either key
         // name (user_metadata or raw_user_meta_data).
         'user_metadata' => $user['user_metadata'] ?? $user['raw_user_meta_data'] ?? [],
+        // Staff role + status live here (app_metadata can only be changed by the
+        // admin API, never by the signed-in user).
+        'app_metadata' => $user['app_metadata'] ?? $user['raw_app_meta_data'] ?? [],
         'error' => null,
     ];
+}
+
+/**
+ * Sign in with mobile number + password against Supabase Auth (youth).
+ * Accepts 09XXXXXXXXX or +639XXXXXXXXX. Same return shape as
+ * supabase_sign_in(), so youth_login_process.php only needs to swap the call.
+ *
+ * @return array{ok: bool, access_token: ?string, refresh_token: ?string, user_id: ?string, user_metadata: array, error: ?string}
+ */
+function supabase_sign_in_phone(string $mobileNumber, string $password): array
+{
+    $clean = preg_replace('/[\s-]+/', '', $mobileNumber);
+    $result = supabase_request('POST', '/auth/v1/token?grant_type=password', [], [
+        'phone' => mobile_to_e164_ph((string) $clean),
+        'password' => $password,
+    ]);
+
+    if (!$result['ok']) {
+        return [
+            'ok' => false,
+            'access_token' => null,
+            'refresh_token' => null,
+            'user_id' => null,
+            'user_metadata' => [],
+            'error' => $result['error'] ?? 'Invalid mobile number or password.',
+        ];
+    }
+
+    $user = $result['data']['user'] ?? [];
+
+    return [
+        'ok' => true,
+        'access_token' => $result['data']['access_token'] ?? null,
+        'refresh_token' => $result['data']['refresh_token'] ?? null,
+        'user_id' => $user['id'] ?? null,
+        'user_metadata' => $user['user_metadata'] ?? $user['raw_user_meta_data'] ?? [],
+        'error' => null,
+    ];
+}
+
+/**
+ * Sign in a youth with their mobile number + password. Supabase needs an
+ * email-shaped identifier, so the mobile number is turned into the hidden
+ * login key (see youth_synthetic_email()). Same return shape as
+ * supabase_sign_in().
+ *
+ * @return array{ok: bool, access_token: ?string, refresh_token: ?string, user_id: ?string, user_metadata: array, app_metadata: array, error: ?string}
+ */
+function supabase_sign_in_youth(string $mobileNumber, string $password): array
+{
+    $clean = (string) preg_replace('/[\s-]+/', '', $mobileNumber);
+    return supabase_sign_in(youth_synthetic_email($clean), $password);
 }
 
 /**
@@ -536,18 +592,9 @@ function supabase_get_dashboard_stats(string $accessToken): array
 }
 
 /**
- * Turns a youth's mobile number into the synthetic email Supabase Auth
- * stores for them. Never actually emailed -- purely an internal login key.
- */
-function youth_synthetic_email(string $mobileNumber): string
-{
-    return $mobileNumber . '@youth.mswdo.local';
-}
-
-/**
  * Converts a local PH mobile number (09XXXXXXXXX) to E.164 format
  * (+639XXXXXXXXX), which is what Supabase Auth's phone field expects.
- * Only used so the Phone column displays correctly in Studio.
+ * This is now the youth's login identifier (no email is used).
  */
 function mobile_to_e164_ph(string $mobileNumber): string
 {
@@ -557,9 +604,21 @@ function mobile_to_e164_ph(string $mobileNumber): string
 }
 
 /**
- * Creates a Supabase Auth account for a newly added youth record, via
- * the Admin API (bypasses email confirmation). Called from
- * youth_save.php (on add) and youth_import.php (per imported row).
+ * The hidden login key Supabase Auth stores for a youth (their mobile number
+ * plus a fixed made-up domain). Youth never see it or type it: they sign in
+ * with their mobile number and password, and the system builds this behind
+ * the scenes. It is never emailed. Using it keeps youth logins free, because
+ * phone logins in Supabase need a paid SMS provider.
+ */
+function youth_synthetic_email(string $mobileNumber): string
+{
+    return $mobileNumber . '@youth.mswdo.local';
+}
+
+/**
+ * Creates a Supabase Auth account for a newly added youth record, via the
+ * Admin API (no confirmation email is sent). Called from youth_save.php (on
+ * add), youth_import.php (per imported row) and accounts_helpers.php.
  * user_metadata.is_first_login is set to true so youth_login_process.php
  * offers the one-time "change your password?" prompt.
  *
@@ -588,17 +647,18 @@ function supabase_admin_create_youth_user(string $mobileNumber, string $initialP
     }
 
     $userId = $result['data']['id'] ?? null;
-
-    // Best-effort, separate call: populates Studio's "Phone" column.
-    // Ignored on failure, on purpose.
-    if ($userId !== null) {
-        supabase_admin_request('PUT', '/auth/v1/admin/users/' . urlencode($userId), [
-            'phone' => mobile_to_e164_ph($mobileNumber),
-            'phone_confirm' => true,
-        ]);
+    if ($userId === null) {
+        return ['ok' => false, 'user_id' => null, 'error' => 'Supabase did not return the new user id.'];
     }
 
-    return ['ok' => true, 'user_id' => $userId, 'error' => null];
+    // Best-effort, separate call: shows the number in Studio's "Phone" column.
+    // Ignored on failure, on purpose (nobody signs in with it).
+    supabase_admin_request('PUT', '/auth/v1/admin/users/' . urlencode((string) $userId), [
+        'phone' => mobile_to_e164_ph($mobileNumber),
+        'phone_confirm' => true,
+    ]);
+
+    return ['ok' => true, 'user_id' => (string) $userId, 'error' => null];
 }
 
 /**
@@ -641,4 +701,124 @@ function supabase_update_own_password(string $accessToken, string $newPassword):
     ]);
 
     return ['ok' => $result['ok'], 'error' => $result['error']];
+}
+
+/*
+ * ---- Youth starting-password rule ----
+ * Shared by Manage Accounts (single + bulk create, resets), the Add Youth form
+ * and the youth login. Each function is declared only if it does not already
+ * exist, so a copy defined elsewhere in your project is never duplicated.
+ *
+ * Rule: the youth's LAST NAME (lowercase, accents removed, letters/digits only)
+ * followed by the YEAR, e.g.
+ *   "Juan Dela Cruz" -> cruz2026     "Ana Reyes Jr." -> reyes2026
+ * The year is the current year unless you set it yourself, once, in config/app.php:
+ *   define('YOUTH_PASSWORD_YEAR', '2026');
+ * Anything shorter than 6 characters is padded with 0s (Supabase's minimum).
+ */
+
+if (!function_exists('youth_ascii_lower')) {
+    /** Lowercase, accents removed, everything except a-z and 0-9 dropped. */
+    function youth_ascii_lower(string $s): string
+    {
+        $s = mb_strtolower($s, 'UTF-8');
+        if (class_exists('Normalizer')) {
+            $d = \Normalizer::normalize($s, \Normalizer::FORM_D);
+            if (is_string($d)) {
+                $s = (string) preg_replace('/\p{Mn}+/u', '', $d);
+            }
+        } else {
+            $s = strtr($s, [
+                'á' => 'a', 'à' => 'a', 'â' => 'a', 'ä' => 'a', 'ã' => 'a',
+                'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e',
+                'í' => 'i', 'ì' => 'i', 'î' => 'i', 'ï' => 'i',
+                'ó' => 'o', 'ò' => 'o', 'ô' => 'o', 'ö' => 'o', 'õ' => 'o',
+                'ú' => 'u', 'ù' => 'u', 'û' => 'u', 'ü' => 'u',
+                'ñ' => 'n', 'ç' => 'c',
+            ]);
+        }
+        return (string) preg_replace('/[^a-z0-9]/', '', $s);
+    }
+}
+
+if (!function_exists('youth_last_name_of')) {
+    /** Last word of a full name, ignoring a trailing Jr/Sr/II/III/IV and any "Last, First" comma part. */
+    function youth_last_name_of(string $fullName): string
+    {
+        $name = trim((string) preg_replace('/\s+/', ' ', $fullName));
+        if (strpos($name, ',') !== false) {
+            $name = trim((string) explode(',', $name, 2)[0]);
+        }
+        $parts = $name === '' ? [] : explode(' ', $name);
+        $suffixes = ['jr', 'sr', 'ii', 'iii', 'iv'];
+        while (count($parts) > 1 && in_array(rtrim(mb_strtolower((string) end($parts), 'UTF-8'), '.'), $suffixes, true)) {
+            array_pop($parts);
+        }
+        return $parts === [] ? '' : (string) end($parts);
+    }
+}
+
+if (!function_exists('youth_password_year')) {
+    /** The year added to every starting password (YOUTH_PASSWORD_YEAR if set, else the current year). */
+    function youth_password_year(): string
+    {
+        return defined('YOUTH_PASSWORD_YEAR') ? (string) YOUTH_PASSWORD_YEAR : date('Y');
+    }
+}
+
+if (!function_exists('youth_default_password')) {
+    /** The starting password for a youth, from their full name: last name + year (see the rule above). */
+    function youth_default_password(string $fullName): string
+    {
+        $last = youth_ascii_lower(youth_last_name_of($fullName));
+        if ($last === '') {
+            $last = 'youth';
+        }
+        return str_pad($last . youth_password_year(), 6, '0');
+    }
+}
+
+if (!function_exists('youth_normalize_default_password')) {
+    /**
+     * A password typed as a plain last name (letters only) becomes the standard
+     * form (cruz -> cruz2026). Anything with digits or symbols is left exactly as typed.
+     */
+    function youth_normalize_default_password(string $typed): string
+    {
+        $t = trim($typed);
+        if ($t !== '' && preg_match('/^[\p{L}\s\'.\-]+$/u', $t) === 1) {
+            $norm = youth_ascii_lower($t);
+            if ($norm !== '') {
+                return str_pad($norm . youth_password_year(), 6, '0');
+            }
+        }
+        return $typed;
+    }
+}
+
+if (!function_exists('youth_password_candidates')) {
+    /**
+     * Every form of a typed password the youth login should try. A password with
+     * digits/symbols (like cruz2026) is tried exactly as typed. A plain last name
+     * is tried as typed, with the year added, lowercase, Title-Case, and in the
+     * older zero-padded form (cruz00) so accounts made before the year rule still work.
+     *
+     * @return string[]
+     */
+    function youth_password_candidates(string $typed): array
+    {
+        if (preg_match('/^[\p{L}\s\'.\-]+$/u', trim($typed)) !== 1) {
+            return [$typed];
+        }
+        $lower = mb_strtolower($typed, 'UTF-8');
+        $plain = youth_ascii_lower($typed);
+        $candidates = [
+            $typed,
+            youth_normalize_default_password($typed),
+            $lower,
+            mb_convert_case($lower, MB_CASE_TITLE, 'UTF-8'),
+            $plain !== '' ? str_pad($plain, 6, '0') : '',
+        ];
+        return array_values(array_unique(array_filter($candidates, static fn (string $v): bool => $v !== '')));
+    }
 }
